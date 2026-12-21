@@ -25,7 +25,7 @@ xref:security-requirements.adoc[Security Requirements]::
 Security-specific requirements addressing OWASP Top 10, CVE patterns, and threat mitigation strategies.
 
 xref:specification/specification.adoc[Architecture Specification]::
-HTTP/URL path traversal security architecture leveraging Java 21+ built-in types with performance optimization strategies.
+HTTP/URL path traversal security architecture leveraging Java 25+ built-in types with performance optimization strategies.
 
 xref:specification/pipeline-architecture-standards.adoc[Pipeline Architecture Standards]::
 Detailed standards for validation pipeline selection, configuration, and implementation patterns.

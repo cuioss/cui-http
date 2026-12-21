@@ -6,7 +6,7 @@ This file provides guidance to AI coding agents when working with the CUI-HTTP p
 
 CUI-HTTP is a security-focused HTTP utilities library providing secure validation pipelines, SSL/TLS context management, and HTTP client handlers. The library emphasizes security validation of HTTP components (paths, parameter names and values, headers, content types and cookies). Attack pattern detection (`PatternMatchingStage`) applies to URL paths and parameter names and values only; header, content-type and cookie validation rely on length, character, allow/block-list and prefix rules. No factory-built body pipeline exists (`PipelineFactory.createPipeline` rejects `ValidationType.BODY`); `DecodingStage`, `CharacterValidationStage` and `LengthValidationStage` can be constructed directly with `ValidationType.BODY` for their decoding, character and body-size checks, and semantic body content validation remains an application-layer responsibility.
 
-- **Language**: Java 21 with JPMS module system (`module de.cuioss.http`)
+- **Language**: Java 25 with JPMS module system (`module de.cuioss.http`)
 - **Build System**: Maven — invoked via the canonical build-executor commands documented in `CLAUDE.md` (Build Commands), for example `python3 .plan/execute-script.py plan-marshall:build-maven:maven run --command-args "verify"`. Do not hard-code `./mvnw` or `mvn` while that executor is available; without plan-marshall, use the `./mvnw` equivalents listed in the same section.
 - **Testing**: JUnit 5 (no Mockito, PowerMock, or Hamcrest)
 - **Code Quality**: SonarCloud integration with a mandatory pre-commit run (auto-fixes: it rewrites files in place)
@@ -85,7 +85,7 @@ Annotation hierarchy (preferred order):
 
 ### Java Standards
 
-- Use Java 21+ features (records, switch expressions, text blocks, pattern matching)
+- Use Java 25+ features (records, switch expressions, text blocks, pattern matching)
 - Use sealed classes for restricted hierarchies
 - Stream API for complex data transformations
 - Method references over lambdas when possible

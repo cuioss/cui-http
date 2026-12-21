@@ -32,7 +32,7 @@ The HTTP security validation system must:
 
 * Must integrate with existing CUI HTTP infrastructure
 * Must maintain backward compatibility with existing APIs
-* Must support Java 21+ features and module system
+* Must support Java 25+ features and module system
 * Must achieve minimum 80% test coverage
 
 [#_architecture]
