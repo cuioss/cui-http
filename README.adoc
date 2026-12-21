@@ -10,6 +10,7 @@
 
 image:https://github.com/cuioss/cui-http/actions/workflows/maven.yml/badge.svg[Java CI with Maven,link=https://github.com/cuioss/cui-http/actions/workflows/maven.yml]
 image:https://github.com/cuioss/cui-http/actions/workflows/codeql.yml/badge.svg[CodeQL,link=https://github.com/cuioss/cui-http/actions/workflows/codeql.yml]
+image:https://img.shields.io/badge/Java-25-ed8b00[Java 25,link=https://openjdk.org/projects/jdk/25/]
 image:http://img.shields.io/:license-apache-blue.svg[License,link=http://www.apache.org/licenses/LICENSE-2.0.html]
 image:https://img.shields.io/maven-central/v/de.cuioss/cui-http.svg?label=Maven%20Central["Maven Central", link="https://central.sonatype.com/artifact/de.cuioss/cui-http"]
 
@@ -188,7 +189,7 @@ clone does not contain it — and run the `./mvnw` equivalents above instead.
 
 == Dependencies
 
-* Java 21+
+* Java 25+
 * cui-java-tools
 * JSpecify (null-safety)
 * Lombok (code generation)
