@@ -38,6 +38,8 @@ gaps are being closed one by one; each gap section states its status.
   (xref:../../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).
 * xref:#gap-2[GAP-2] - closed for `strict` and `paranoid`, which reject a line break in a
   parameter value; `default` and `lenient` keep the form-data carve-out by policy.
+* xref:#gap-4[GAP-4] - closed: every preset rejects U+2028 and U+2029, percent-encoded in a path
+  or parameter and raw in a header value.
 
 === Method
 
@@ -355,6 +357,11 @@ and a cookie *name*.
 [#gap-4]
 === GAP-4: decoded U+2028 and U+2029 are accepted (medium, beyond the article)
 
+*Status: closed.* A decoded U+2028 or U+2029 is rejected with `INVALID_CHARACTER` in a URL path,
+a parameter name and a parameter value under every preset, and a raw one is rejected in a header
+value under every preset, `lenient` included (xref:../../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).
+The text below describes the behaviour measured before the fix.
+
 `DecodingStage` rejects decoded `Cc` (controls, NEL included), `Cf` and non-ASCII `Zs` code
 points. U+2028 (category `Zl`) and U+2029 (`Zp`) fall through all three rules and are accepted in
 a path and a parameter value under every preset. Several runtimes treat both as line
@@ -539,8 +546,9 @@ filters its input.
 
 |`Mutations`
 |Double-encoded -> `DOUBLE_ENCODING`, overlong -> `INVALID_ENCODING`, NEL ->
- `CONTROL_CHARACTERS`, truncation look-alikes accepted and returned un-truncated; every spelling
- in lower and upper case, path and parameter value, all four presets
+ `CONTROL_CHARACTERS`, U+2028 and U+2029 -> `INVALID_CHARACTER`, truncation look-alikes accepted
+ and returned un-truncated; every spelling in lower and upper case, path and parameter value,
+ all four presets
 
 |`FalsePositives`
 |`ValidURLPathGenerator`, `ValidURLParameterStringGenerator`, `ValidHTTPHeaderValueGenerator`
@@ -573,8 +581,8 @@ to be flipped in the same change.
  content type, cookie value and cookie name
 
 |xref:#gap-4[GAP-4]
-|All four presets accept a decoded U+2028 and a decoded U+2029, each pinned separately, in a
- path and in a parameter value
+|Closed. The pin was flipped: `Mutations` asserts the rejection of both code points, in every
+ spelling, in a path and in a parameter value under all four presets, and of their raw form
 
 |xref:#gap-5[GAP-5]
 |All four presets accept `/%20HTTP/1.1` and return `/ HTTP/1.1`
@@ -625,7 +633,9 @@ separate change that flips its `KnownGaps` test.
 |Additive
 
 |GAP-4
-|Reject decoded U+2028 and U+2029 unconditionally in `DecodingStage`
+|*Done* (xref:../../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).
+ `DecodingStage` rejects a decoded U+2028 and U+2029 unconditionally; `CharacterValidationStage`
+ rejects the raw form in header and cookie types
 |Behaviour change, all presets
 |===
 

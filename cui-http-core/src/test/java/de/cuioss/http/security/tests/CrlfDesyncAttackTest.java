@@ -102,10 +102,8 @@ class CrlfDesyncAttackTest {
             "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinatesUnderAllPresets";
     private static final String LINE_BREAKS_UNDER_ALL_PRESETS =
             "de.cuioss.http.security.tests.CrlfDesyncAttackTest#lineBreaksUnderAllPresets";
-    private static final String SETTLED_MUTATION_SPELLINGS_UNDER_ALL_PRESETS =
-            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#settledMutationSpellingsUnderAllPresets";
-    private static final String LINE_SEPARATOR_SPELLINGS_UNDER_ALL_PRESETS =
-            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#lineSeparatorSpellingsUnderAllPresets";
+    private static final String MUTATION_SPELLINGS_UNDER_ALL_PRESETS =
+            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#mutationSpellingsUnderAllPresets";
 
     /** The four presets of {@link SecurityConfiguration}. */
     enum Preset {
@@ -169,24 +167,12 @@ class CrlfDesyncAttackTest {
         return Stream.of(LineBreak.values()).map(lineBreak -> Arguments.of(preset, lineBreak));
     }
 
-    /**
-     * Every spelling, in lower and upper case, of every mutation whose verdict is settled.
-     * {@link Mutation#LINE_SEPARATOR} is left out: its acceptance is GAP-4 and is asserted by
-     * {@link KnownGaps}.
-     */
-    static Stream<Arguments> settledMutationSpellingsUnderAllPresets() {
+    /** Every spelling, in lower and upper case, of every mutation. */
+    static Stream<Arguments> mutationSpellingsUnderAllPresets() {
         return Stream.of(Preset.values())
                 .flatMap(preset -> Stream.of(Mutation.values())
-                        .filter(mutation -> mutation != Mutation.LINE_SEPARATOR)
                         .flatMap(mutation -> spellingsInBothCases(mutation)
                                 .map(spelling -> Arguments.of(preset, mutation, spelling))));
-    }
-
-    /** Every spelling of {@link Mutation#LINE_SEPARATOR}, in lower and upper case. */
-    static Stream<Arguments> lineSeparatorSpellingsUnderAllPresets() {
-        return Stream.of(Preset.values())
-                .flatMap(preset -> spellingsInBothCases(Mutation.LINE_SEPARATOR)
-                        .map(spelling -> Arguments.of(preset, spelling)));
     }
 
     private static Stream<String> spellingsInBothCases(Mutation mutation) {
@@ -396,7 +382,7 @@ class CrlfDesyncAttackTest {
     class Mutations {
 
         @ParameterizedTest(name = "{0}: {1} {2}")
-        @MethodSource(SETTLED_MUTATION_SPELLINGS_UNDER_ALL_PRESETS)
+        @MethodSource(MUTATION_SPELLINGS_UNDER_ALL_PRESETS)
         @DisplayName("every spelling of each mutation earns its verdict in a URL path under every preset")
         void shouldJudgeMutationInPath(Preset preset, Mutation mutation, String spelling) {
             LineBreakMutationGenerator generator = new LineBreakMutationGenerator();
@@ -407,13 +393,29 @@ class CrlfDesyncAttackTest {
         }
 
         @ParameterizedTest(name = "{0}: {1} {2}")
-        @MethodSource(SETTLED_MUTATION_SPELLINGS_UNDER_ALL_PRESETS)
+        @MethodSource(MUTATION_SPELLINGS_UNDER_ALL_PRESETS)
         @DisplayName("every spelling of each mutation earns its verdict in a parameter value under every preset")
         void shouldJudgeMutationInParameterValue(Preset preset, Mutation mutation, String spelling) {
             LineBreakMutationGenerator generator = new LineBreakMutationGenerator.ForParameterValue();
             for (int draw = 0; draw < DRAWS_PER_COORDINATE; draw++) {
                 assertMutationVerdict(counter -> new URLParameterValidationPipeline(preset.configuration(), counter),
                         mutation, spelling, generator.generate(mutation, spelling));
+            }
+        }
+
+        /**
+         * ADR-0017: the raw spelling of a Unicode line terminator earns the verdict of its encoded
+         * spelling, under every preset.
+         */
+        @ParameterizedTest
+        @EnumSource(Preset.class)
+        @DisplayName("a raw U+2028 or U+2029 earns the verdict of its encoded spelling")
+        void shouldRejectRawUnicodeLineTerminator(Preset preset) {
+            for (String separator : List.of("\u2028", "\u2029")) {
+                assertRejected(counter -> new URLPathValidationPipeline(preset.configuration(), counter),
+                        "/a" + separator + "X-Injected:1", UrlSecurityFailureType.INVALID_CHARACTER);
+                assertRejected(counter -> new URLParameterValidationPipeline(preset.configuration(), counter),
+                        "abc" + separator + "X-Injected:1", UrlSecurityFailureType.INVALID_CHARACTER);
             }
         }
 
@@ -435,8 +437,9 @@ class CrlfDesyncAttackTest {
                             () -> "Both look-alike code points %s must be returned whole and in order: %s"
                                     .formatted(visible(lookAlikePair), visible(returned)));
                 }
-                case LINE_SEPARATOR ->
-                    fail("LINE_SEPARATOR has no settled verdict; it is GAP-4 and belongs to KnownGaps");
+                // ADR-0026: U+2028 and U+2029 are line terminators to Unicode and to every consumer
+                // that follows it. The verdict is the one their raw spelling earns.
+                case LINE_SEPARATOR -> assertRejected(pipeline, value, UrlSecurityFailureType.INVALID_CHARACTER);
             }
         }
     }
@@ -533,30 +536,6 @@ class CrlfDesyncAttackTest {
                             contentType)),
                     () -> assertDoesNotThrow(() -> stage.validateCookie(
                             new Cookie("sess" + lineBreak.spelling() + "X", "abc", ""))));
-        }
-
-        @ParameterizedTest(name = "{0}: {1}")
-        @MethodSource(LINE_SEPARATOR_SPELLINGS_UNDER_ALL_PRESETS)
-        @DisplayName("GAP-4: every preset accepts a decoded U+2028 and a decoded U+2029 in a path and a parameter value")
-        void shouldAcceptDecodedLineAndParagraphSeparator(Preset preset, String spelling) {
-            String separator = URLDecoder.decode(spelling, StandardCharsets.UTF_8);
-            assertTrue("\u2028".equals(separator) || "\u2029".equals(separator),
-                    () -> "The spelling must encode U+2028 or U+2029: " + spelling);
-            LineBreakMutationGenerator forPath = new LineBreakMutationGenerator();
-            LineBreakMutationGenerator forValue = new LineBreakMutationGenerator.ForParameterValue();
-            for (int draw = 0; draw < DRAWS_PER_COORDINATE; draw++) {
-                String inPath = assertAccepted(
-                        counter -> new URLPathValidationPipeline(preset.configuration(), counter),
-                        forPath.generate(Mutation.LINE_SEPARATOR, spelling));
-                String inValue = assertAccepted(
-                        counter -> new URLParameterValidationPipeline(preset.configuration(), counter),
-                        forValue.generate(Mutation.LINE_SEPARATOR, spelling));
-                assertAll(
-                        () -> assertTrue(inPath.contains(separator),
-                                () -> "GAP-4: returned path carries the separator: " + visible(inPath)),
-                        () -> assertTrue(inValue.contains(separator),
-                                () -> "GAP-4: returned value carries the separator: " + visible(inValue)));
-            }
         }
 
         @ParameterizedTest

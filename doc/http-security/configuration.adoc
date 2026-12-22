@@ -78,14 +78,17 @@ so it takes effect only through a directly constructed `LengthValidationStage` f
 | `normalizeUnicode`        | true  | true  | true  | false | `DecodingStage`
 |===
 
-Three character rules hold regardless of these flags: for header and cookie names and values every
+Four character rules hold regardless of these flags: for header and cookie names and values every
 C0 control character except the HTAB a header value admits is rejected whatever
 `allowControlCharacters` says
 (xref:../adr/0020-Header_and_cookie_character_gates_ignore_preset_flags_when_no_later_stage_can_re-check_them.adoc[ADR-0020]);
 a URL path rejects CR and LF, raw and percent-encoded, whatever `allowControlCharacters` says
 (xref:../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]);
-and `CharacterValidationStage` rejects the C1 range (128-159) for every validation type whatever
-`allowExtendedAscii` says.
+`CharacterValidationStage` rejects the C1 range (128-159) for every validation type whatever
+`allowExtendedAscii` says; and the Unicode line terminators U+2028 and U+2029 are rejected,
+percent-encoded in a URL path, parameter name or parameter value by `DecodingStage` and raw in a
+header or cookie name or value by `CharacterValidationStage`
+(xref:../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).
 
 `allowLineBreaksInParameterValues` decides whether a decoded CR or LF is accepted in a query
 parameter value. `defaults()` and `lenient()` accept it, because a line break is ordinary form

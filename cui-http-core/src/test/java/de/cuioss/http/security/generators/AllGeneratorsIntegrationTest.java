@@ -762,14 +762,14 @@ class AllGeneratorsIntegrationTest {
 
     /**
      * The verdict claimed for a mutated line break. A truncation look-alike is legitimate
-     * international text and is accepted. No verdict is claimed for U+2028 / U+2029: their
-     * acceptance is a recorded gap, pinned by {@code CrlfDesyncAttackTest}, not a contract.
+     * international text and is accepted; every other mutation is rejected, U+2028 / U+2029
+     * included (ADR-0026).
      */
     private static Optional<Verdict> lineBreakMutationClaim(String value) {
         return switch (LineBreakMutationGenerator.mutationOf(value)) {
-            case DOUBLE_ENCODED, NESTED_DOUBLE_ENCODED, OVERLONG_UTF8, NEXT_LINE -> Optional.of(Verdict.REJECTED);
+            case DOUBLE_ENCODED, NESTED_DOUBLE_ENCODED, OVERLONG_UTF8, NEXT_LINE, LINE_SEPARATOR ->
+                Optional.of(Verdict.REJECTED);
             case TRUNCATION_LOOKALIKE -> Optional.of(Verdict.ACCEPTED);
-            case LINE_SEPARATOR -> Optional.empty();
         };
     }
 

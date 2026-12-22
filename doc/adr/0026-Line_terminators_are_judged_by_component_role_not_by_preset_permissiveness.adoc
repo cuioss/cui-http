@@ -4,7 +4,7 @@
 :sectnums:
 
 // adr-metadata
-// summary: Whether a CR or LF is accepted is decided by the role of the HTTP component it arrives in. In a URL path it is rejected under every preset, raw and percent-encoded, because a path has no legitimate use for it and a forwarded path that carries one ends the request line. In a parameter value, where it is legitimate form data, it is a policy: accepted by defaults() and lenient(), rejected by strict() and paranoid().
+// summary: Whether a CR or LF is accepted is decided by the role of the HTTP component it arrives in. In a URL path it is rejected under every preset, raw and percent-encoded, because a path has no legitimate use for it and a forwarded path that carries one ends the request line. In a parameter value, where it is legitimate form data, it is a policy: accepted by defaults() and lenient(), rejected by strict() and paranoid(). The Unicode line terminators U+2028 and U+2029 are rejected under every preset wherever the library sees them.
 // tags: security, crlf-injection, request-splitting, url-path, presets, fail-secure
 // affects: cui-http-core
 // supersedes:
@@ -79,8 +79,28 @@ The rule is scoped to CR and LF. Every other C0 control character in a URL path 
 `allowControlCharacters`: they are not message delimiters, and the flag keeps the meaning it has
 for them.
 
-For a parameter value the role permits it, so the answer is a policy and the presets give it by
-their strictness:
+"Line terminator" includes the two Unicode ones that are not control characters, U+2028 LINE
+SEPARATOR and U+2029 PARAGRAPH SEPARATOR. The Unicode newline guidelines list them next to CR, LF
+and NEL, and ECMAScript and several log and header parsers treat them as line breaks, while HTTP
+itself does not - exactly the kind of disagreement between two consumers that a splitting attack
+uses. The library already rejected NEL (U+0085) unconditionally for that reason; U+2028 and
+U+2029 fell through because they are in categories `Zl` and `Zp`, which no existing rule covered.
+They are rejected under every preset, with `INVALID_CHARACTER`:
+
+* `DecodingStage` rejects a decoded U+2028 or U+2029 for every validation type it serves, so in a
+  URL path, a parameter name and a parameter value. The raw spelling was already rejected there
+  by the wire-form stage, so the encoded spelling now earns the same verdict (ADR-0017).
+* `CharacterValidationStage` rejects a raw U+2028 or U+2029 in a header or cookie name or value,
+  whatever `allowExtendedAscii` is set to. Only a header value could carry them, under that flag,
+  and the stage is its only character gate (ADR-0020).
+
+Unlike CR and LF, these two are not admitted in a parameter value by
+`allowLineBreaksInParameterValues`. Form submission does not produce them, and the library
+already treats the comparable invisible characters - NEL, the non-ASCII space separators, the
+format characters - as never acceptable in a decoded value.
+
+For a parameter value the role permits a CR or LF, so the answer is a policy and the presets give
+it by their strictness:
 
 * `defaults()` and `lenient()` keep `allowLineBreaksInParameterValues` at `true`. A decoded CR or
   LF is accepted and returned as form data.
@@ -121,11 +141,19 @@ their strictness:
 * `allowControlCharacters` no longer means the same for every C0 control in a path; its
   documentation has to name the exception.
 
+* A legitimate value that carries U+2028 or U+2029 - text pasted from a tool that emits them - is
+  rejected under every preset, percent-encoded in a path or parameter and raw in a header value.
+  This goes beyond the two reference filters for parameter values: they reject the two code
+  points in the request path only.
+
 === Risks
 
-* The decision names CR and LF. A consumer that treats another code point as a line terminator is
-  not covered by this rule; such code points are decided by the rules for control and invisible
-  characters in `DecodingStage`.
+* The decision names CR, LF, U+2028 and U+2029; NEL was already covered. A consumer that treats
+  yet another code point as a line terminator - VT and FF are the usual candidates - is not
+  covered by this rule. Those are control characters and follow the control-character rules.
+* `CharacterValidationStage` does not apply the Unicode rule to `BODY`. A directly constructed
+  body stage under `allowExtendedAscii` still accepts a raw U+2028; body content is an
+  application-layer concern.
 
 == Alternatives Considered
 
@@ -162,12 +190,17 @@ the difference between form data and an attack is the application's own output h
 * https://www.rfc-editor.org/rfc/rfc9112#section-3[RFC 9112, section 3] - the request line and
   its request-target.
 * OWASP Core Rule Set, `REQUEST-921-PROTOCOL-ATTACK.conf`, rules 921190 (request filename),
-  921150 (argument names) and 921151 (GET argument values, paranoia level 2).
+  921150 (argument names), 921151 (GET argument values, paranoia level 2) and 921290 (U+0085,
+  U+2028 and U+2029 in the request filename).
 * Spring Security, `StrictHttpFirewall`: `FORBIDDEN_CR` and `FORBIDDEN_LF` for the URL,
+  `FORBIDDEN_LINE_SEPARATOR` and `FORBIDDEN_PARAGRAPH_SEPARATOR` for the decoded path,
   `ALLOWED_PARAMETER_NAMES` and `ALLOWED_PARAMETER_VALUES` for parameters.
+* The Unicode Standard, section 5.8, Newline Guidelines.
 * `de.cuioss.http.security.config.SecurityDefaults` - the presets.
 * `de.cuioss.http.security.validation.DecodingStage` and
   `de.cuioss.http.security.validation.CharacterValidationStage` - the two gates.
-* `CrlfDesyncAttackTest.UrlPath`, `CrlfDesyncAttackTest.ParameterValue` and
-  `CharacterValidationStageTest.shouldRejectRawLineBreakInUrlPathUnderEveryPreset` - the tests
-  that pin the decision.
+* `CrlfDesyncAttackTest.UrlPath`, `CrlfDesyncAttackTest.ParameterValue`,
+  `CrlfDesyncAttackTest.Mutations` and the `CharacterValidationStageTest` methods
+  `shouldRejectRawLineBreakInUrlPathUnderEveryPreset` and
+  `shouldRejectRawUnicodeLineTerminatorInHeaderValueUnderEveryPreset` - the tests that pin the
+  decision.

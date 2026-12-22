@@ -320,6 +320,40 @@ class CharacterValidationStageTest {
     }
 
     /**
+     * U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR are line terminators to Unicode and to
+     * every consumer that follows it. A header value is the one header or cookie type that can
+     * carry non-ASCII text at all - under {@code allowExtendedAscii}, which {@code lenient()} sets -
+     * and this stage is its only character gate (ADR-0020), so the two code points are rejected
+     * there whatever the flag says (ADR-0026).
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"value\u2028X-Injected: 1", "value\u2029X-Injected: 1"})
+    void shouldRejectRawUnicodeLineTerminatorInHeaderValueUnderEveryPreset(String headerValue) {
+        for (SecurityConfiguration preset : SHARED_GATE_PRESETS) {
+            CharacterValidationStage stage = new CharacterValidationStage(preset, ValidationType.HEADER_VALUE);
+
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                    () -> stage.validate(headerValue),
+                    "A Unicode line terminator must be rejected in a header value under " + preset);
+
+            assertEquals(UrlSecurityFailureType.INVALID_CHARACTER, exception.getFailureType());
+            assertEquals(ValidationType.HEADER_VALUE, exception.getValidationType());
+        }
+    }
+
+    /**
+     * Positive control for the rule above: it removes the two line terminators only. Other
+     * non-ASCII text stays accepted in a header value under {@code lenient()}.
+     */
+    @Test
+    void shouldStillAcceptOtherUnicodeInLenientHeaderValue() throws Exception {
+        CharacterValidationStage lenient = new CharacterValidationStage(SecurityConfiguration.lenient(),
+                ValidationType.HEADER_VALUE);
+
+        assertEquals("caf\u00E9 \u4F60\u597D", lenient.validate("caf\u00E9 \u4F60\u597D").orElseThrow());
+    }
+
+    /**
      * A raw CR or LF is never part of a URL path (RFC 3986 admits neither, RFC 9112 forbids
      * whitespace in the request-target), and a path that carries one ends the request line of every
      * HTTP/1.1 message it is written into. The verdict therefore does not depend on

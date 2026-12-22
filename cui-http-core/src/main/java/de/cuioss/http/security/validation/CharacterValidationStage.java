@@ -452,6 +452,14 @@ public final class CharacterValidationStage implements HttpSecurityValidator {
         if (CharacterValidationConstants.isCombiningMark(ch)) {
             return false;
         }
+        // U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR are line terminators to Unicode and
+        // to every consumer that follows it. This stage is the only character gate of the header
+        // and cookie types (ADR-0020), so allowExtendedAscii must not admit them there (ADR-0026).
+        // The URL types need no rule here: the final rule below rejects their raw non-ASCII under
+        // every preset, and DecodingStage rejects the percent-encoded spelling.
+        if (isHeaderOrCookieType() && (ch == 0x2028 || ch == 0x2029)) {
+            return false;
+        }
         // The allowExtendedAscii flag controls both extended ASCII and Unicode for applicable validation types
         return allowExtendedAscii && supportsUnicodeCharacters();
     }

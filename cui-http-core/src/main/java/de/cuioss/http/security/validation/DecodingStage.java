@@ -553,6 +553,10 @@ ValidationType validationType) implements HttpSecurityValidator {
      *       e.g. {@code U+00A0} NBSP) - always rejected, for the same reason: they render as
      *       whitespace but are not the ASCII SP the parsers and the character sets reason about.
      *       ASCII SP itself is excluded from this rule and keeps its existing per-type treatment</li>
+     *   <li><strong>Unicode line terminators</strong> ({@code U+2028} LINE SEPARATOR, category
+     *       {@code Zl}, and {@code U+2029} PARAGRAPH SEPARATOR, category {@code Zp}) - always
+     *       rejected. They are line breaks to Unicode and to every consumer that follows it, and
+     *       no category above covers them (ADR-0026)</li>
      *   <li><strong>Decoded parameter-name delimiters</strong> ({@code = &amp; ; # space}) - rejected
      *       for parameter <em>names</em> only, since a decoded delimiter would split the name and
      *       enable parameter injection</li>
@@ -598,6 +602,20 @@ ValidationType validationType) implements HttpSecurityValidator {
                         .validationType(validationType)
                         .originalInput(originalInput)
                         .detail("Decoded invisible character (" + escaped(cp) + AT_POSITION_SUFFIX + i)
+                        .build();
+            }
+
+            // U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR are the two Unicode line
+            // terminators outside category Cc, so neither the control check below nor the
+            // invisible-character rule above sees them. They are rejected unconditionally, like
+            // NEL (U+0085), and with the verdict their raw spelling earns in the wire-form stage
+            // (ADR-0017, ADR-0026).
+            if (isUnicodeLineTerminator(cp)) {
+                throw UrlSecurityException.builder()
+                        .failureType(UrlSecurityFailureType.INVALID_CHARACTER)
+                        .validationType(validationType)
+                        .originalInput(originalInput)
+                        .detail("Decoded Unicode line terminator (" + escaped(cp) + AT_POSITION_SUFFIX + i)
                         .build();
             }
 
@@ -650,6 +668,24 @@ ValidationType validationType) implements HttpSecurityValidator {
         int type = Character.getType(ch);
         return type == Character.FORMAT
                 || (type == Character.SPACE_SEPARATOR && ch > 0x7F);
+    }
+
+    /**
+     * Whether a decoded code point is one of the two Unicode line terminators that are not
+     * control characters: {@code U+2028} LINE SEPARATOR (category {@code Zl}) and {@code U+2029}
+     * PARAGRAPH SEPARATOR (category {@code Zp}). They are the only members of their categories.
+     *
+     * <p>The Unicode newline guidelines list both, next to CR, LF and NEL, as characters a
+     * conforming process treats as a line break, and ECMAScript, JSON-in-script consumers and
+     * several log and header parsers do. A value that carries one is therefore split into lines by
+     * some consumers and not by others - the discrepancy a splitting attack needs.</p>
+     *
+     * @param ch the decoded code point to classify
+     * @return {@code true} for {@code U+2028} and {@code U+2029}
+     */
+    private static boolean isUnicodeLineTerminator(int ch) {
+        int type = Character.getType(ch);
+        return type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
     }
 
     /**
