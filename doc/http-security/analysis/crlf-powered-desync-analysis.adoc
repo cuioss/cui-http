@@ -1,0 +1,626 @@
+= CRLF-Powered Desync Attacks: Beheading HTTP Streams - Security Analysis
+:toc: left
+:toclevels: 3
+:toc-title: Table of Contents
+:sectnums:
+:icons: font
+:source-highlighter: highlight.js
+
+xref:../README.adoc[← Back to Documentation Index]
+
+== Overview
+
+This document analyzes the PortSwigger research "CRLF-Powered Desync Attacks: Beheading HTTP
+Streams" (https://portswigger.net/research/crlf-powered-desync-attacks) by Tom Stacey
+(PortSwigger) and Tobia Righi (TurtleSec), published 5 August 2026 and updated 11 November 2026.
+Each technique is assessed for applicability to `de.cuioss.http.security`, the existing coverage
+is measured, and the gaps are listed. The final section is the plan for the generator and test
+suite that must exist before any gap is closed.
+
+*Result in one paragraph.* Under the `strict`, `default` and `paranoid` presets the URL-path
+pipeline rejects every path-shaped vector of the article, and the header, cookie and
+parameter-name surfaces reject every raw line break. Coverage is nevertheless incomplete in four
+places: the `lenient` preset accepts all path vectors and hands the caller the decoded path with
+real CR/LF in it (xref:#gap-1[GAP-1]); parameter values accept a decoded CR/LF in every preset
+(xref:#gap-2[GAP-2]); header, cookie and content-type values are never decoded, so a
+percent-encoded line break passes them unseen (xref:#gap-3[GAP-3]); and a decoded U+2028 or
+U+2029 passes the path and parameter pipelines in every preset (xref:#gap-4[GAP-4]). The test
+suite pins the path behaviour for `defaults()` only, with hand-enumerated values and no
+generator.
+
+=== Method
+
+* The article was read in full. Statements about its content are taken from the page; anything
+  that goes beyond it is marked _beyond the article_.
+* Library behaviour was *measured*, not inferred: 97 payloads were run through every
+  factory-built pipeline and through `CookiePrefixValidationStage.validateCookie`, under the four
+  presets and under `defaults()` with `allowLineBreaksInParameterValues(false)`. The measurement
+  was taken at commit `98ab5ae` with a temporary JUnit test that is not part of the repository;
+  the suite described in xref:#_plan_generator_and_test_suite[the plan] makes it permanent.
+* The article publishes no CVE identifier and no product version. Apart from Nginx, OpenResty,
+  Tengine, Cloudflare, Discord and TikTok its targets are anonymised.
+
+== The Attack Class
+
+=== Root cause
+
+A front-end *percent-decodes* attacker-controlled bytes and then writes the decoded result into
+the HTTP/1.1 request it sends upstream. The article's canonical case is the Nginx configuration
+`proxy_pass http://backend$uri;`: `$uri` is the decoded, normalized path, so `%0d%0a` in the
+request path becomes a real line break in the upstream request line. The same primitive appears
+in `return 302 https://example.com$uri;` (response side), in `$document_uri`, and in any variable
+captured by a regular expression that does not exclude whitespace.
+
+Everything else in the article is exploitation of that one primitive:
+
+. A decoded space plus a version token (`%20HTTP/1.1`) ends the request line early.
+. One decoded CRLF starts an attacker-chosen header (request header injection).
+. Two decoded CRLFs end the header block, so what follows is a complete second request
+  (request splitting). The article stresses that this stays inside the RFC: it is a regular
+  request boundary, not a parser discrepancy.
+. A trailing pad header (`X: x`) absorbs the rest of the original request line.
+
+=== Relevance to this library
+
+The library validates HTTP *components*; it does not proxy, frame or route. It therefore cannot
+defend against a desync between two intermediaries in front of it. It is relevant in two other
+roles:
+
+Defence in depth behind the proxy::
+A request whose path, query, cookie or header carries an encoded line break is an attack probe
+whether or not the proxy in front is vulnerable. Rejecting it is the library's job.
+
+The library as the decoding component::
+`URLPathValidationPipeline` and `URLParameterValidationPipeline` *return the decoded value*.
+A gateway, filter or client that validates a component with this library and then forwards the
+returned value is in exactly the position of `$uri`. If the pipeline accepts a decoded line
+break, the library has produced the dangerous string itself. This is why xref:#gap-1[GAP-1] and
+xref:#gap-2[GAP-2] weigh more than a missed detection.
+
+== Technique Catalogue and Coverage
+
+Verdict legend: *Rejected* = `UrlSecurityException` under `strict`, `default` and `paranoid`;
+*Gap* = accepted, see the referenced gap; *Infrastructure* = no component-level signal exists.
+
+[cols="3,4,2,3",options="header"]
+|===
+|Technique (article section) |Mechanism |Injection point |Library coverage
+
+|Request header injection (Request Header Injection)
+|Encoded space, version token and CRLF in the path end the request line and add a header
+|Path
+|Rejected, `CONTROL_CHARACTERS`. xref:#gap-1[GAP-1] under `lenient`
+
+|Detection probes (Detecting Request Header Injection, AI-Generated Detection Techniques)
+|Injected invalid version token (expects 505), invalid `Transfer-Encoding` (501),
+ invalid `Expect` (417), single harmless header (200)
+|Path
+|Rejected: each probe needs the encoded line break. xref:#gap-1[GAP-1] under `lenient`
+
+|Request splitting and response queue poisoning (HTTP Request Splitting, RQP)
+|Double CRLF ends the header block; a full second request (`TRACE`, `GET`, `OPTIONS`) follows
+|Path
+|Rejected at the first decoded line break. xref:#gap-1[GAP-1] under `lenient`
+
+|Injection into a custom upstream header (Header Injection via Custom Upstream Header)
+|The proxy copies the decoded path into a header such as `X-Original-Url`
+|Path
+|Rejected. Seen from the back-end the copied header still carries the *encoded* form:
+ xref:#gap-3[GAP-3]
+
+|Non-path insertion points (Header Injection via Non-Path Insertion Points)
+|Encoded CRLF inside a `Cookie` value that an intermediary decodes into the upstream path
+|Cookie header value
+|*Gap*: xref:#gap-3[GAP-3]. A query parameter as insertion point: xref:#gap-2[GAP-2]
+
+|CRLF-powered CL.TE and 0.CL (CRLF-Powered CL.TE Desync Attacks, Browser-Powered 0.CL)
+|Injected `Transfer-Encoding: chunked` or `Content-Length` creates a classic framing conflict
+|Path
+|Rejected. The framing conflict itself is Infrastructure
+
+|Request tunnelling, blind-tunnelling bypass (HTTP Request Tunnelling)
+|Injected `Expect: 100-continue` makes the front-end read until close and return the tunnelled
+ response
+|Path
+|Rejected. `Expect` handling is Infrastructure
+
+|Access-control bypass (Bypassing Access Controls via Request Tunnelling)
+|Allowed prefix such as `/robots.txt`, then a tunnelled request to a blocked path
+|Path
+|Rejected
+
+|HEAD and `Range` over-read (Cache Poisoning & HEAD Gadget, HEAD + Range)
+|A `HEAD` response, sized with `Range`, makes the front-end over-read into the next response
+|Path, then response handling
+|Injection rejected. Over-read is Infrastructure
+
+|HTTP/2 front-end, HTTP/1.1 back-end (Browser-Powered IP-Locked Desyncs)
+|Same injection with an `HTTP/2` version token; the downgrade re-creates the HTTP/1.1 stream
+|Path
+|Rejected
+
+|Bypassing response header removal (Bypassing Response Header Removal)
+|Injected `Expect: 100-continue` stops the front-end from stripping internal response headers
+|Path
+|Rejected. Header stripping is Infrastructure
+
+|Response header injection, cookie tossing, XSS on a redirect (Response Header Injection ff.)
+|`return 302 ...$uri` writes the decoded path into `Location`; `Set-Cookie`,
+ `CDN-Cache-Control` and a response body follow
+|Path
+|Rejected. xref:#gap-1[GAP-1] under `lenient`. The `ISO-2022-JP` charset used as WAF bypass is
+ accepted by the content-type pipeline unless the application configures an allow-list
+
+|Reverse desync (Reverse Desync Attacks)
+|Injected `Content-Length: 0` and a double CRLF split the *response*
+|Path
+|Rejected. The article reports the technique as usually blocked by response over-read
+
+|Browser delivery, desync worm, connection- and IP-locked variants
+|`fetch()` and navigations deliver the same encoded path from a victim's browser
+|Path
+|Delivery vehicle only; the path verdict above applies
+
+|Reflected markup in a header (The Nested Response Mystery)
+|A reflected request header carries an HTML payload into a nested response
+|Header value
+|Accepted by design: output-context escaping is out of scope
+ (xref:../../adr/0011-CharacterValidationStage_validates_the_wire_form_DecodingStage_owns_decoded-character_safety.adoc[ADR-0011])
+
+|Mutated CRLF and Unicode normalization (Further Research)
+|Named as future work; the article gives no byte sequences
+|Any
+|_Beyond the article_: xref:#gap-4[GAP-4] and xref:#gap-6[GAP-6]
+|===
+
+== Measured Behaviour
+
+`S/D/P` stands for the `strict`, `default` and `paranoid` presets, which agreed on every payload.
+"Accept" means the pipeline returned a value.
+
+=== URL path (`URLPathValidationPipeline`)
+
+[cols="5,3,3",options="header"]
+|===
+|Payload class |S/D/P |`lenient`
+
+|All 16 article vectors, e.g. `/%20HTTP/1.1%0d%0aContent-Length:%20X%0d%0aX:%20x`
+|`CONTROL_CHARACTERS`
+|*Accept*, returned with real CR/LF
+
+|Upper-case hex, fully encoded header block, bare `%0a`, bare `%0d`, reversed `%0a%0d`,
+ CRLF followed by TAB
+|`CONTROL_CHARACTERS`
+|*Accept*
+
+|Raw CR/LF in the path
+|`CONTROL_CHARACTERS`
+|*Accept*
+
+|`%0b` (VT), `%0c` (FF)
+|`CONTROL_CHARACTERS`
+|*Accept*
+
+|Double-encoded `%250d%250a` and nested `%25%30%64%25%30%61`
+|`DOUBLE_ENCODING`
+|`DOUBLE_ENCODING`
+
+|Overlong UTF-8 `%c0%8d%c0%8a`
+|`INVALID_ENCODING`
+|`INVALID_ENCODING`
+
+|`%C2%85` (NEL)
+|`CONTROL_CHARACTERS`
+|`CONTROL_CHARACTERS`
+
+|`%E2%80%A8` (U+2028), `%E2%80%A9` (U+2029)
+|*Accept*
+|*Accept*
+
+|`%C4%8D%C4%8A` (U+010D U+010A), `%E5%98%8D%E5%98%8A` (U+560D U+560A)
+|Accept (pinned, xref:#gap-6[GAP-6])
+|Accept
+
+|`/%20HTTP/1.1` (request-line terminator, no line break)
+|Accept
+|Accept
+|===
+
+=== Parameter value and parameter name
+
+[cols="5,2,2,3",options="header"]
+|===
+|Payload class |S/D/P |`lenient` |`defaults()` + `allowLineBreaksInParameterValues(false)`
+
+|Value with encoded CRLF, bare `%0a`, bare `%0d`, e.g.
+ `abc%0d%0aTransfer-Encoding:%20notchunked%0d%0aX:%20x`
+|*Accept*, decoded
+|*Accept*, decoded
+|`CONTROL_CHARACTERS`
+
+|Value with a raw LF
+|`CONTROL_CHARACTERS`
+|*Accept*
+|`CONTROL_CHARACTERS`
+
+|Value with `%E2%80%A8` (U+2028)
+|*Accept*
+|*Accept*
+|*Accept*
+
+|Value, double-encoded / overlong / NEL
+|Rejected
+|Rejected
+|Rejected
+
+|Name with encoded or raw CRLF, bare `%0a`
+|`CONTROL_CHARACTERS`
+|`CONTROL_CHARACTERS`
+|`CONTROL_CHARACTERS`
+|===
+
+=== Header, cookie and content-type surfaces
+
+These surfaces compose no `DecodingStage`. The verdict is identical in all five configurations
+unless noted.
+
+[cols="5,4",options="header"]
+|===
+|Payload class |Verdict
+
+|Raw CR, LF, CRLF, obs-fold or VT in a header name, header value or content type
+|`INVALID_CHARACTER`
+
+|Raw CR/LF in a cookie name or value
+|`CONTROL_CHARACTERS`
+
+|*Percent-encoded* CRLF in a header value, e.g. the article's
+ `sess=abc%0d%0aTransfer-Encoding:%20notchunked%0d%0aX:%20x`
+|*Accept*, returned unchanged
+
+|Percent-encoded CRLF in a header name, cookie name, cookie value or content type
+|*Accept*, returned unchanged
+
+|Double-encoded CRLF in a header or cookie value
+|Accept, returned unchanged
+
+|Raw U+2028, U+010D U+010A or U+560D U+560A in a header value
+|`INVALID_CHARACTER`; *Accept* under `lenient`
+
+|Raw NEL in a header value
+|`INVALID_CHARACTER`
+|===
+
+== Gaps
+
+[#gap-1]
+=== GAP-1: `lenient` accepts line breaks in a URL path (high)
+
+`DecodingStage.decodedControlCharacterForbidden` defers to `allowControlCharacters` for
+`URL_PATH`, and `LENIENT_CONFIGURATION` sets that flag. All path vectors of the article are
+accepted and returned decoded, so `/%20HTTP/1.1%0d%0aTransfer-Encoding:%20chunked%0d%0aX:%20x`
+comes back as a string holding a request-line terminator, a line break and a framing header.
+The preset's Javadoc states that it "permits control characters" but not that this turns the
+returned path into a header-injection primitive for any caller that forwards it.
+
+A URL path has no legitimate use for a line break. Headers, cookies and parameter names already
+reject CR/LF regardless of the flag
+(xref:../../adr/0020-Header_and_cookie_character_gates_ignore_preset_flags_when_no_later_stage_can_re-check_them.adoc[ADR-0020]);
+the path is the one structural component left out.
+
+[#gap-2]
+=== GAP-2: parameter values accept a decoded CR/LF in every preset (medium)
+
+`allowLineBreaksInParameterValues` is `true` in all four presets, `strict` and `paranoid`
+included. The carve-out is deliberate and documented (multi-line form data), and the flag closes
+it. The exposure in the light of this article: a query parameter is a "non-path insertion point",
+and the pipeline returns the decoded header block to the caller. A deployment that chose
+`paranoid` still accepts `x=abc%0d%0a%0d%0aGET%20/%20HTTP/1.1`.
+
+[#gap-3]
+=== GAP-3: header and cookie surfaces are blind to an encoded line break (medium, by design)
+
+`HTTPHeaderValidationPipeline`, `ContentTypeValidationPipeline` and
+`CookiePrefixValidationStage` validate the wire form only and never decode
+(xref:../../adr/0011-CharacterValidationStage_validates_the_wire_form_DecodingStage_owns_decoded-character_safety.adoc[ADR-0011]).
+The article's payment-provider case injects through exactly this spelling: an encoded CRLF in a
+`Cookie` value that an intermediary decodes later. The library returns the value unchanged, so
+it does not create the hazard, but it also gives the application no signal. `%` is a legal
+`tchar` and a legal `cookie-octet`, so an encoded line break is admitted even in a header *name*
+and a cookie *name*.
+
+[#gap-4]
+=== GAP-4: decoded U+2028 and U+2029 are accepted (medium, beyond the article)
+
+`DecodingStage` rejects decoded `Cc` (controls, NEL included), `Cf` and non-ASCII `Zs` code
+points. U+2028 (category `Zl`) and U+2029 (`Zp`) fall through all three rules and are accepted in
+a path and a parameter value under every preset. Several runtimes treat both as line
+terminators, which is the reason the stage gives for rejecting NEL unconditionally; the
+library's own log-safety pattern (`[\x00-\x1F\x7F-\u009F\u2028\u2029]`) already lists them. The
+raw form is rejected in a path, so this is a raw-versus-encoded asymmetry in the sense of
+xref:../../adr/0017-DecodingStage_security_gates_must_not_create_a_raw-versus-encoded_verdict_asymmetry.adoc[ADR-0017].
+Under `lenient` the raw form is also accepted in a header value.
+
+[#gap-5]
+=== GAP-5: request-line terminator without a line break (low)
+
+`/%20HTTP/1.1` is accepted and returned as `/ HTTP/1.1`. Without a line break no header can be
+injected, but a forwarded decoded space truncates the upstream request line. The Nginx space-URI
+entries of `NginxCVEAttackDatabase` cover a neighbouring shape. Recorded so the test suite pins
+the verdict; no change proposed.
+
+[#gap-6]
+=== GAP-6: truncation look-alikes (accepted by design, beyond the article)
+
+U+010D U+010A and U+560D U+560A become CR LF only in a consumer that truncates a code point to
+its low byte. Both are ordinary letters or ideographs and cannot be blocked without rejecting
+legitimate international text. Acceptance is already pinned by
+`URLPathValidationPipelineTest.shouldAcceptDecodedCodePointAbove255` and its parameter
+counterparts. No change proposed; the new suite must not contradict those tests.
+
+=== Test-coverage gaps
+
+The findings describe the test tree before the suite of
+xref:#_plan_generator_and_test_suite[the plan] was added; the plan names the step that closes
+each of them.
+
+[cols="1,6",options="header"]
+|===
+|ID |Finding
+
+|TG-1
+|No generator emits a *path-shaped* encoded-CRLF payload. `HttpRequestSmugglingAttackGenerator`
+ has header-shaped (raw) and query-shaped (encoded) families only. Path coverage is the
+ hand-enumerated `@ValueSource` lists of `Http1VulnerabilitiesTest`.
+
+|TG-2
+|No test payload carries the article's request-line terminator (space and version token before
+ the first line break). Existing payloads append the header block directly to a path segment.
+
+|TG-3
+|`Http1VulnerabilitiesTest` builds its pipeline from `defaults()` only. No test was found that
+ pins the path verdict for an encoded line break under `strict`, `paranoid` or `lenient`.
+
+|TG-4
+|No test was found that pins the verdict for a *percent-encoded* line break on the header-value,
+ header-name, cookie or content-type surface.
+
+|TG-5
+|Article-specific families are absent: the invalid-version and invalid-`Expect` probes, HEAD
+ with `Range`, the `HTTP/2` token, the trailing double CRLF of response header injection,
+ `CDN-Cache-Control`, and the charset bypass. `Expect: 100-continue`, an invalid
+ `Transfer-Encoding` and routing-header injection exist as fixed values.
+
+|TG-6
+|Encoded U+2028 and U+2029 are untested; `UnicodeControlCharacterAttackTest` covers the raw form.
+|===
+
+=== Documentation gaps
+
+* xref:http1-vulnerabilities-analysis.adoc[http1-vulnerabilities-analysis.adoc] listed "CRLF
+  injection detection in headers and URLs" without the `lenient` and encoded-header
+  qualifications measured here. Step 6 of the plan added them.
+* `SecurityDefaults.LENIENT_CONFIGURATION` and `SecurityConfigurationBuilder.allowControlCharacters`
+  do not name the forwarding hazard of xref:#gap-1[GAP-1].
+
+== Outside the Library's Scope
+
+The following parts of the article have no component-level signal and stay infrastructure
+responsibilities: `Content-Length` versus `Transfer-Encoding` resolution, `Expect: 100-continue`
+handling, response over-read after `HEAD` and `Range`, connection reuse and response queue
+order, cache keying, and front-end stripping of internal response headers. The article's
+defences address that layer:
+
+* Never use `$uri` or `$document_uri` in an Nginx `proxy_pass` or `return` directive; the same
+  applies to OpenResty and Tengine.
+* Never build a variable from a regular-expression match that fails to exclude whitespace.
+* Use HTTP/2 for the upstream connection.
+
+== Plan: Generator and Test Suite
+
+The suite comes first and changes no production code. It pins today's verdicts, including the
+accepted ones, so that every later fix is a visible, reviewed flip of an assertion.
+
+*Status: Steps 1 to 6 are implemented.* The steps below describe what was built; where the
+implementation departs from the first draft of this plan, the step says so.
+
+=== Step 1: `CrlfDesyncAttackGenerator`
+
+Location: `cui-http-core/src/test/java/de/cuioss/http/security/generators/injection/`, shipped in
+the `generators` classifier like its siblings.
+
+* `TypedGenerator<String>` composed from `Generators` selectors only (no `Random`, no fixed
+  value list), following `HttpRequestSmugglingAttackGenerator`.
+* A payload is *composed*, not picked: benign prefix of the surface, optional request-line
+  terminator (`HTTP/1.1`, `HTTP/1.0`, `HTTP/2`, `HTTP/13.37`), header block of the family, optional second
+  request, pad header.
+* Three public coordinates:
+** `Family`, one constant per article technique: request header injection, detection probe,
+   request splitting, framing header (CL.TE and 0.CL), `Expect` tunnelling, HEAD with `Range`,
+   routing header, response header injection (including cookie tossing, redirect body and reverse
+   desync), HTTP/2 token.
+** `LineBreak` for the spelling: `%0d%0a`, `%0D%0A`, mixed case, and - _beyond the article_ -
+   bare `%0a`, bare `%0d`, reversed `%0a%0d`.
+** `Encoding`: `MINIMAL` encodes only what the surface forbids as a literal, `FULL`
+   percent-encodes every byte of the injected block.
+* One `Surface` per instance - `URL_PATH` (the default), `PARAMETER_VALUE`, `HEADER_VALUE`,
+  `COOKIE_VALUE` - reported by `getSurface()`, with the nested subclasses `ForParameterValue`,
+  `ForHeaderValue` and `ForCookieValue` that give `@TypeGeneratorSource` its no-argument
+  constructors. On every surface the line break stays percent-encoded and every other character
+  is legal for that surface.
+* `generate(Family, LineBreak, Encoding)` builds a payload from fixed coordinates. A test can
+  therefore iterate over all 108 combinations instead of sampling and guarding for them; this
+  replaces the `AttackFamilyGuard` of the first draft.
+* Static fingerprints `familyOf(String)`, `lineBreakOf(String)`, `encodingOf(String)` and
+  `decode(String)` that read the payload and never consult a pipeline.
+
+=== Step 2: `LineBreakMutationGenerator`
+
+Location: `.../generators/encoding/`. Covers the article's "Further Research" axis, kept apart
+because its verdicts differ per mutation: double-encoded, nested double-encoded, overlong UTF-8,
+NEL, U+2028/U+2029, truncation look-alikes. Public `Mutation` enum, `generate(Mutation)` and
+`mutationOf(String)`; path-shaped by default, nested `ForParameterValue`.
+
+=== Step 3: generator contract tests
+
+* `CrlfDesyncAttackGeneratorTest` and `LineBreakMutationGeneratorTest` with
+  `@EnableGeneratorController` and `@GeneratorSeed`, using `GeneratorContractAssertions`.
+* Properties: `generate` reports exactly the coordinates it was given, on every surface; every
+  coordinate and every `Mutation` is reachable by `next()`; a value holds only characters legal
+  for its surface; the percent-decoded form of every desync value holds a line break followed by
+  a header; foreign values are refused by the fingerprints.
+* All six generators (four surfaces, two mutation shapes) are registered in
+  `AllGeneratorsIntegrationTest`, each with its arms and a verdict claim.
+
+=== Step 4: `CrlfDesyncAttackDatabase`
+
+Location: `.../database/`. Eighteen curated `AttackTestCase` entries, one per article technique,
+each with `CONTROL_CHARACTERS` as expected failure type and the article section in its
+description. The payloads reproduce the structure of the technique; they are not byte-for-byte
+copies of the article's listings. `CrlfDesyncAttackDatabaseTest` checks the verdict under
+`strict`, `default` and `paranoid` and the constant names with `AttackNameClaims`
+(xref:../../adr/0009-Attack-database_entries_verified_structurally_independent_of_pipeline_short-circuit.adoc[ADR-0009]).
+
+=== Step 5: `CrlfDesyncAttackTest`
+
+Location: `.../tests/`. One `@Nested` class per surface, exact failure types, the preserved
+original input and exactly one recorded security event per rejection, no event per acceptance.
+No test filters its input.
+
+[cols="3,5",options="header"]
+|===
+|Nested class |Assertions
+
+|`UrlPath`
+|Every `Family` x `LineBreak` x `Encoding` rejected with `CONTROL_CHARACTERS` under `strict`,
+ `default` and `paranoid`, wire form `PathWireForm.WIRE_CLEAN`; raw line breaks rejected under
+ the same presets (closes TG-1, TG-2, TG-3, TG-5)
+
+|`ParameterName`
+|Encoded and raw line breaks rejected with `CONTROL_CHARACTERS` under all four presets
+
+|`ParameterValue`
+|Every coordinate rejected with `CONTROL_CHARACTERS` under each of the four presets once
+ `allowLineBreaksInParameterValues` is `false` and nothing else is changed
+
+|`RawHeaderAndCookie`
+|Decoded form of the payloads rejected as header value; raw line breaks rejected in header name,
+ content type, cookie name and cookie value - under all presets, `lenient` included
+
+|`Mutations`
+|Double-encoded -> `DOUBLE_ENCODING`, overlong -> `INVALID_ENCODING`, NEL ->
+ `CONTROL_CHARACTERS`, truncation look-alikes accepted and returned un-truncated; path and
+ parameter value, all four presets
+
+|`FalsePositives`
+|`ValidURLPathGenerator`, `ValidURLParameterStringGenerator`, `ValidHTTPHeaderValueGenerator`
+ and `ValidCookieGenerator` values still accepted; multi-line form text still accepted at
+ `default` and `lenient`
+
+|`KnownGaps`
+|Characterization of GAP-1 to GAP-5, see below (closes TG-4, TG-6)
+|===
+
+`KnownGaps` asserts acceptance instead of using `@Disabled`: a disabled test does not notice when
+behaviour changes, a characterization test fails the moment a fix lands and forces the assertion
+to be flipped in the same change.
+
+[cols="1,6",options="header"]
+|===
+|Gap |What `KnownGaps` pins as accepted today
+
+|xref:#gap-1[GAP-1]
+|`lenient` accepts every generated path payload and every database entry and returns it with a
+ real line break; it also accepts a raw line break in a path
+
+|xref:#gap-2[GAP-2]
+|All four presets accept every generated parameter value and return it with a real line break
+
+|xref:#gap-3[GAP-3]
+|All four presets accept an encoded line break, unchanged, in a header value, header name,
+ content type, cookie value and cookie name
+
+|xref:#gap-4[GAP-4]
+|All four presets accept a decoded U+2028 or U+2029 in a path and in a parameter value
+
+|xref:#gap-5[GAP-5]
+|All four presets accept `/%20HTTP/1.1` and return `/ HTTP/1.1`
+|===
+
+xref:#gap-6[GAP-6] is behaviour by design and is asserted as such in `Mutations`, not in
+`KnownGaps`.
+
+=== Step 6: documentation
+
+* `CrlfDesyncAttackDatabase` added to the database list in
+  `doc/http-security/specification/testing.adoc`, `CrlfDesyncAttackTest` to the test list in
+  `doc/http-security/specification/specification.adoc`, the generators to
+  `doc/test-framework-structure.adoc`.
+* The CRLF statement in `http1-vulnerabilities-analysis.adoc` is qualified with the measured
+  limits.
+* This section records which gaps the suite pins.
+
+=== Verification
+
+`./mvnw test -pl cui-http-core -am`, then the pre-commit quality gate
+(`./mvnw verify -Ppre-commit`), with the executor equivalents where available.
+
+=== Decisions that follow the suite
+
+These change production behaviour and are deliberately not part of the plan above. Each one is a
+separate change that flips its `KnownGaps` test.
+
+[cols="1,5,3",options="header"]
+|===
+|Gap |Proposed change |Compatibility
+
+|GAP-1
+|Reject decoded and raw CR/LF in `URL_PATH` regardless of `allowControlCharacters`, as ADR-0020
+ does for headers; new ADR
+|Behaviour change for `lenient` only
+
+|GAP-2
+|Set `allowLineBreaksInParameterValues(false)` in `strict` and `paranoid`; keep `default` and
+ `lenient`
+|Behaviour change for two presets
+
+|GAP-3
+|Opt-in configuration flag that rejects a percent-encoded CR or LF in header and cookie
+ components; alternatively document the limitation only
+|Additive
+
+|GAP-4
+|Reject decoded U+2028 and U+2029 unconditionally in `DecodingStage`
+|Behaviour change, all presets
+|===
+
+== References
+
+=== Primary research
+
+* link:https://portswigger.net/research/crlf-powered-desync-attacks[PortSwigger: CRLF-Powered Desync Attacks: Beheading HTTP Streams]
+* link:https://turtlesec.io/blog/posts/crlf-powered-desync-attacks/[TurtleSec: CRLF-Powered Desync Attacks]
+* link:https://portswigger.net/research/making-http-header-injection-critical-via-response-queue-poisoning[PortSwigger: Making HTTP header injection critical via response queue poisoning]
+* link:https://portswigger.net/research/http1-must-die[PortSwigger: HTTP/1.1 Must Die] - see xref:http1-vulnerabilities-analysis.adoc[HTTP/1.x Protocol Vulnerabilities]
+* link:https://portswigger.net/research/browser-powered-desync-attacks[PortSwigger: Browser-Powered Desync Attacks]
+
+=== Tooling named by the article
+
+* link:https://github.com/t0xodile/crlf-powered-desync-scanner[crlf-powered-desync-scanner] (Burp Suite extension)
+* link:https://github.com/turtlesec-software/crlf-desyncs[crlf-desyncs] (Nuclei templates)
+
+=== Standards
+
+* link:https://datatracker.ietf.org/doc/html/rfc9112[RFC 9112 - HTTP/1.1]
+* link:https://datatracker.ietf.org/doc/html/rfc3986[RFC 3986 - URI Generic Syntax]
+* link:https://cwe.mitre.org/data/definitions/93.html[CWE-93: Improper Neutralization of CRLF Sequences]
+* link:https://cwe.mitre.org/data/definitions/113.html[CWE-113: Improper Neutralization of CRLF Sequences in HTTP Headers]
+* link:https://cwe.mitre.org/data/definitions/444.html[CWE-444: Inconsistent Interpretation of HTTP Requests]
+
+=== Library sources
+
+* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/DecodingStage.java[DecodingStage] - decoded-character rules (`decodedControlCharacterForbidden`)
+* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/CharacterValidationStage.java[CharacterValidationStage] - wire-form rules
+* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/config/SecurityDefaults.java[SecurityDefaults] - presets
+* link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/Http1VulnerabilitiesTest.java[Http1VulnerabilitiesTest] - existing path-shaped coverage
+* link:../../../cui-http-core/src/test/java/de/cuioss/http/security/generators/injection/HttpRequestSmugglingAttackGenerator.java[HttpRequestSmugglingAttackGenerator] - existing header- and query-shaped coverage

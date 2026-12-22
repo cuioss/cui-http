@@ -185,6 +185,7 @@ Attack databases implement the `AttackDatabase` interface providing curated coll
 * `SpringCVEAttackDatabase` - Spring Cloud Config Server CVE-2020-5410 traversal
 * `OWASPTop10AttackDatabase` - OWASP Top 10 2021 attack vectors
 * `ModSecurityCRSAttackDatabase` - ModSecurity Core Rule Set patterns
+* `CrlfDesyncAttackDatabase` - Path-shaped vectors of the PortSwigger research "CRLF-Powered Desync Attacks" (see xref:../analysis/crlf-powered-desync-analysis.adoc[analysis])
 * `OWASPZAPAttackDatabase` - OWASP ZAP scanner patterns
 * `HomographAttackDatabase` - Unicode homograph attacks
 * `IPv6AttackDatabase` - IPv6-specific patterns

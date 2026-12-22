@@ -44,6 +44,9 @@ Detailed analysis of critical CVEs from 2019-2024 and real-world breach case stu
 xref:analysis/http1-vulnerabilities-analysis.adoc[HTTP/1.x Protocol Vulnerabilities]::
 Comprehensive analysis of HTTP/1.x protocol vulnerabilities including request smuggling (CL.TE, TE.CL, CL.0), Expect header desync attacks, parser differentials, and upstream connection reuse exploits. Based on PortSwigger research "HTTP/1 Must Die".
 
+xref:analysis/crlf-powered-desync-analysis.adoc[CRLF-Powered Desync Attacks]::
+Analysis of request header injection, request splitting and response header injection through percent-encoded line breaks, with the measured verdict of every pipeline and preset, the open gaps, and the generator and test-suite plan. Based on PortSwigger research "CRLF-Powered Desync Attacks: Beheading HTTP Streams".
+
 xref:analysis/cookie-chaos-analysis.adoc[Cookie Security Analysis]::
 In-depth analysis of RFC 6265bis Cookie Chaos vulnerabilities, prefix validation issues, domain security, and cookie injection attacks. Includes defense strategies and validation requirements.
 

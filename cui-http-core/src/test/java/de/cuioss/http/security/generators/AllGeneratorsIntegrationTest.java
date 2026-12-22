@@ -29,7 +29,10 @@ import de.cuioss.http.security.data.URLParameter;
 import de.cuioss.http.security.exceptions.UrlSecurityException;
 import de.cuioss.http.security.generators.cookie.*;
 import de.cuioss.http.security.generators.encoding.*;
+import de.cuioss.http.security.generators.encoding.LineBreakMutationGenerator.Mutation;
 import de.cuioss.http.security.generators.header.*;
+import de.cuioss.http.security.generators.injection.CrlfDesyncAttackGenerator;
+import de.cuioss.http.security.generators.injection.CrlfDesyncAttackGenerator.LineBreak;
 import de.cuioss.http.security.generators.injection.HttpRequestSmugglingAttackGenerator;
 import de.cuioss.http.security.generators.injection.ProtocolHandlerAttackGenerator;
 import de.cuioss.http.security.generators.url.*;
@@ -96,7 +99,7 @@ import static org.junit.jupiter.api.Assertions.*;
  *       value for every draw without throwing.</li>
  * </ul>
  *
- * <p>Most registrations claim one verdict for every value. Four generators deliberately mix
+ * <p>Most registrations claim one verdict for every value. Some generators deliberately mix
  * families that are not uniformly rejected - a merely long path is not an attack - and claim a
  * verdict only for the families that are unambiguous; the round-trip test requires every
  * registration to make at least one claim, so none of them is left unchecked.</p>
@@ -153,6 +156,35 @@ class AllGeneratorsIntegrationTest {
 
     private static final List<String> INVALID_ESCAPES = List.of("%ZZ", "%GG", "%invalid", "%encoding");
     private static final Set<String> SYSTEM_PATHS = Set.of("/health", "/metrics", "/status", "/info");
+
+    /**
+     * The arms of every {@link CrlfDesyncAttackGenerator} registration: each line-break spelling
+     * and both encodings. The header- and cookie-shaped registrations claim their verdict for the
+     * percent-decoded value, because that is the form in which the value is an attack on those
+     * surfaces - their pipelines do not decode.
+     */
+    private static final Map<String, Predicate<String>> CRLF_DESYNC_ARMS = Map.of(
+            "crlf-lower", value -> CrlfDesyncAttackGenerator.lineBreakOf(value) == LineBreak.CRLF_LOWER,
+            "crlf-upper", value -> CrlfDesyncAttackGenerator.lineBreakOf(value) == LineBreak.CRLF_UPPER,
+            "crlf-mixed", value -> CrlfDesyncAttackGenerator.lineBreakOf(value) == LineBreak.CRLF_MIXED,
+            "bare-line-feed", value -> CrlfDesyncAttackGenerator.lineBreakOf(value) == LineBreak.BARE_LF,
+            "bare-carriage-return", value -> CrlfDesyncAttackGenerator.lineBreakOf(value) == LineBreak.BARE_CR,
+            "reversed", value -> CrlfDesyncAttackGenerator.lineBreakOf(value) == LineBreak.REVERSED,
+            "minimally-encoded",
+            value -> CrlfDesyncAttackGenerator.encodingOf(value) == CrlfDesyncAttackGenerator.Encoding.MINIMAL,
+            "fully-encoded",
+            value -> CrlfDesyncAttackGenerator.encodingOf(value) == CrlfDesyncAttackGenerator.Encoding.FULL);
+
+    /** One arm per {@link Mutation} of {@link LineBreakMutationGenerator}. */
+    private static final Map<String, Predicate<String>> LINE_BREAK_MUTATION_ARMS = Map.of(
+            "double-encoded", value -> LineBreakMutationGenerator.mutationOf(value) == Mutation.DOUBLE_ENCODED,
+            "nested-double-encoded",
+            value -> LineBreakMutationGenerator.mutationOf(value) == Mutation.NESTED_DOUBLE_ENCODED,
+            "overlong-utf8", value -> LineBreakMutationGenerator.mutationOf(value) == Mutation.OVERLONG_UTF8,
+            "next-line", value -> LineBreakMutationGenerator.mutationOf(value) == Mutation.NEXT_LINE,
+            "line-separator", value -> LineBreakMutationGenerator.mutationOf(value) == Mutation.LINE_SEPARATOR,
+            "truncation-lookalike",
+            value -> LineBreakMutationGenerator.mutationOf(value) == Mutation.TRUNCATION_LOOKALIKE);
 
     /** The one verdict a production route reaches for a value. */
     private enum Verdict {
@@ -314,6 +346,28 @@ class AllGeneratorsIntegrationTest {
                         Map.of("query-shaped", value -> !carriesRawLineBreak(value) && value.contains("%0d%0a")),
                         always(Verdict.REJECTED),
                         through(AllGeneratorsIntegrationTest::lineBreakRejectingParameterPipeline)),
+                strings(CrlfDesyncAttackGenerator.class, CrlfDesyncAttackGenerator::new, DRAWS,
+                        CRLF_DESYNC_ARMS, always(Verdict.REJECTED),
+                        through(AllGeneratorsIntegrationTest::pathPipeline)),
+                strings(CrlfDesyncAttackGenerator.ForParameterValue.class,
+                        CrlfDesyncAttackGenerator.ForParameterValue::new, DRAWS,
+                        CRLF_DESYNC_ARMS, always(Verdict.REJECTED),
+                        through(AllGeneratorsIntegrationTest::lineBreakRejectingParameterPipeline)),
+                strings(CrlfDesyncAttackGenerator.ForHeaderValue.class,
+                        CrlfDesyncAttackGenerator.ForHeaderValue::new, DRAWS,
+                        CRLF_DESYNC_ARMS, always(Verdict.REJECTED),
+                        value -> verdictOf(headerValuePipeline(), CrlfDesyncAttackGenerator.decode(value))),
+                strings(CrlfDesyncAttackGenerator.ForCookieValue.class,
+                        CrlfDesyncAttackGenerator.ForCookieValue::new, DRAWS,
+                        CRLF_DESYNC_ARMS, always(Verdict.REJECTED),
+                        value -> cookieVerdict(new Cookie("sess", CrlfDesyncAttackGenerator.decode(value), ""))),
+                strings(LineBreakMutationGenerator.class, LineBreakMutationGenerator::new, DRAWS,
+                        LINE_BREAK_MUTATION_ARMS, AllGeneratorsIntegrationTest::lineBreakMutationClaim,
+                        through(AllGeneratorsIntegrationTest::pathPipeline)),
+                strings(LineBreakMutationGenerator.ForParameterValue.class,
+                        LineBreakMutationGenerator.ForParameterValue::new, DRAWS,
+                        LINE_BREAK_MUTATION_ARMS, AllGeneratorsIntegrationTest::lineBreakMutationClaim,
+                        through(AllGeneratorsIntegrationTest::parameterPipeline)),
                 strings(ProtocolHandlerAttackGenerator.class, ProtocolHandlerAttackGenerator::new, DRAWS,
                         Map.of("javascript", value -> value.startsWith("javascript:"),
                                 "vbscript", value -> value.startsWith("vbscript:"),
@@ -699,6 +753,19 @@ class AllGeneratorsIntegrationTest {
         boolean withinGrammar = COOKIE_NAME_TOKEN.matcher(cookie.name()).matches()
                 && COOKIE_OCTETS.matcher(cookie.value()).matches();
         return Optional.of(withinGrammar ? Verdict.ACCEPTED : Verdict.REJECTED);
+    }
+
+    /**
+     * The verdict claimed for a mutated line break. A truncation look-alike is legitimate
+     * international text and is accepted. No verdict is claimed for U+2028 / U+2029: their
+     * acceptance is a recorded gap, pinned by {@code CrlfDesyncAttackTest}, not a contract.
+     */
+    private static Optional<Verdict> lineBreakMutationClaim(String value) {
+        return switch (LineBreakMutationGenerator.mutationOf(value)) {
+            case DOUBLE_ENCODED, NESTED_DOUBLE_ENCODED, OVERLONG_UTF8, NEXT_LINE -> Optional.of(Verdict.REJECTED);
+            case TRUNCATION_LOOKALIKE -> Optional.of(Verdict.ACCEPTED);
+            case LINE_SEPARATOR -> Optional.empty();
+        };
     }
 
     private static Verdict forwardedHostVerdict(String host) {

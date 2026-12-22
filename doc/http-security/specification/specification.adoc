@@ -287,6 +287,7 @@ is the authoritative inventory — browse the `pipeline`, `validation` and `test
 * link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/UnicodePathTraversalAttackTest.java[UnicodePathTraversalAttackTest] - Unicode attack tests
 * link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/HttpHeaderInjectionAttackTest.java[HttpHeaderInjectionAttackTest] - Header injection tests
 * link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/HttpRequestSmugglingAttackTest.java[HttpRequestSmugglingAttackTest] - Request smuggling tests
+* link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/CrlfDesyncAttackTest.java[CrlfDesyncAttackTest] - CRLF-powered desync tests: percent-encoded line breaks on every component and preset, with the known gaps pinned
 
 == Performance Optimization
 

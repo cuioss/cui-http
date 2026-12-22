@@ -28,9 +28,9 @@ The security test framework lives under `cui-http-core/src/test/java/de/cuioss/h
 == Generator Sub-Packages
 
 * link:../cui-http-core/src/test/java/de/cuioss/http/security/generators/cookie[generators/cookie] — cookie name and value generators, both attack and legitimate.
-* link:../cui-http-core/src/test/java/de/cuioss/http/security/generators/encoding[generators/encoding] — percent-encoding, double-encoding, boundary-fuzzing, and Unicode generators.
+* link:../cui-http-core/src/test/java/de/cuioss/http/security/generators/encoding[generators/encoding] — percent-encoding, double-encoding, boundary-fuzzing, line-break mutation, and Unicode generators.
 * link:../cui-http-core/src/test/java/de/cuioss/http/security/generators/header[generators/header] — HTTP header name and value generators, both injection payloads and valid inputs.
-* link:../cui-http-core/src/test/java/de/cuioss/http/security/generators/injection[generators/injection] — protocol-level injection generators: request smuggling, protocol handlers, and length-limit attacks.
+* link:../cui-http-core/src/test/java/de/cuioss/http/security/generators/injection[generators/injection] — protocol-level injection generators: request smuggling, CRLF-powered desync, protocol handlers, and length-limit attacks.
 * link:../cui-http-core/src/test/java/de/cuioss/http/security/generators/url[generators/url] — URL path and parameter generators, both attack and legitimate.
 
 == See Also
