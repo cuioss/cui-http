@@ -473,16 +473,21 @@ xref:security-readme.adoc[`SecurityConfiguration`] knobs the pipeline actually c
   `CharacterValidationStage`; for a header value `allowControlCharacters` no longer widens
   anything, because every C0 control except HTAB is rejected regardless of it (ADR-0020).
 * `allowEncodedLineBreaksInHeadersAndCookies` — read by `CharacterValidationStage`; at its `false`
-  default the pipeline rejects a forwarded header value that carries a percent-encoded CR or LF
-  (`%0d`, `%0a`) anywhere, like the raw character
+  default the pipeline rejects a value that carries a percent-encoded CR or LF (`%0d`, `%0a`),
+  like the raw character
   (xref:adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).
-  The pipeline judges the whole header value; the field guards judge only the selected nearest-hop
-  token. With the setting at `true`, as under `lenient()`, the two therefore differ:
-  ** A *selected* host or context-path token that carries the sequence is still dropped, because
-     the host grammar and the context-path guard reject a percent sign on their own.
-  ** A header that carries the sequence in *another* token is no longer dropped as a whole:
-     `X-Forwarded-Host: bad%0d, app.example.com` resolves to no host under the default and to
-     `app.example.com` once the setting is `true`.
+  What the setting changes depends on what the pipeline is given, and that differs by field:
+  ** *Scheme, host and port.* The pipeline judges the whole header value, the field guard only the
+     selected nearest-hop token. A selected token that carries the sequence is dropped under every
+     configuration, because no field guard admits a percent sign. A header that carries it in
+     *another* token is dropped as a whole under the default and honored once the setting is
+     `true`: `X-Forwarded-Host: bad%0d, app.example.com` resolves to no host under the default and
+     to `app.example.com` under `lenient()`.
+  ** *Context-path.* The nearest-hop token is selected first and only that token is sanitized, so
+     the setting changes nothing: a selected token that carries the sequence is dropped under
+     every configuration, because the context-path guard admits no percent sign, and an earlier
+     token is never judged - `X-Forwarded-Prefix: /bad%0d, /app` resolves to `/app` under the
+     default as well.
 
 A `Forwarded` header that the pipeline rejects for a percent-encoded line break is treated like one
 rejected for any other reason: it yields no directive and so contests no field

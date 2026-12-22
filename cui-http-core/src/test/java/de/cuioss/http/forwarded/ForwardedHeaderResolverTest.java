@@ -1114,6 +1114,20 @@ class ForwardedHeaderResolverTest {
                     "lenient admits the header value, and the selected token is clean");
         }
 
+        /**
+         * The context path differs from the host: its nearest-hop token is selected before
+         * sanitization, so an earlier token is never judged and the setting changes nothing.
+         */
+        @Test
+        @DisplayName("an encoded line break in an earlier prefix token leaves the selected prefix honored")
+        void encodedLineBreakInAnEarlierPrefixTokenIsNeverJudged() {
+            var earlierTokenTainted = headers(Map.of("X-Forwarded-Prefix", "/bad%0d%0a, /app"));
+
+            assertAll(
+                    () -> assertEquals("/app", trustAllResolver().resolve(earlierTokenTainted).contextPath()),
+                    () -> assertEquals("/app", lenientResolver().resolve(earlierTokenTainted).contextPath()));
+        }
+
         @Test
         @DisplayName("rejects a backslash-bearing prefix")
         void rejectsBackslash() {
