@@ -73,7 +73,7 @@ so it takes effect only through a directly constructed `LengthValidationStage` f
 | `allowDoubleEncoding`     | false | false | false | true  | none (no longer read; see above)
 | `allowNullBytes`          | false | false | false | false | `CharacterValidationStage`, `DecodingStage`
 | `allowControlCharacters`  | false | false | false | true  | `CharacterValidationStage`, `DecodingStage`
-| `allowLineBreaksInParameterValues` | true | true | true | true | `DecodingStage`
+| `allowLineBreaksInParameterValues` | true | false | false | true | `DecodingStage`
 | `allowExtendedAscii`      | false | false | false | true  | `CharacterValidationStage`
 | `normalizeUnicode`        | true  | true  | true  | false | `DecodingStage`
 |===
@@ -85,7 +85,16 @@ C0 control character except the HTAB a header value admits is rejected whatever
 a URL path rejects CR and LF, raw and percent-encoded, whatever `allowControlCharacters` says
 (xref:../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]);
 and `CharacterValidationStage` rejects the C1 range (128-159) for every validation type whatever
-`allowExtendedAscii` says. For `HEADER_VALUE`,
+`allowExtendedAscii` says.
+
+`allowLineBreaksInParameterValues` decides whether a decoded CR or LF is accepted in a query
+parameter value. `defaults()` and `lenient()` accept it, because a line break is ordinary form
+data (a multi-line `textarea`); `strict()` and `paranoid()` reject it with `CONTROL_CHARACTERS`,
+because a value that is reflected into a response header then splits the response
+(xref:../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).
+`SecurityConfiguration.withLineBreaksInParameterValues(boolean)` changes the policy on any preset,
+for example `SecurityConfiguration.strict().withLineBreaksInParameterValues(true)`. An application
+that accepts line breaks must never write a parameter value unescaped into a response header. For `HEADER_VALUE`,
 `allowExtendedAscii` also gates all Unicode above 255, so at the `false` default a header value is
 ASCII-only.
 

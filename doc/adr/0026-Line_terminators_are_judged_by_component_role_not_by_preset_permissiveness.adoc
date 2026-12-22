@@ -4,7 +4,7 @@
 :sectnums:
 
 // adr-metadata
-// summary: Whether a CR or LF is accepted is decided by the role of the HTTP component it arrives in. In a URL path it is rejected under every preset, raw and percent-encoded, because a path has no legitimate use for it and a forwarded path that carries one ends the request line.
+// summary: Whether a CR or LF is accepted is decided by the role of the HTTP component it arrives in. In a URL path it is rejected under every preset, raw and percent-encoded, because a path has no legitimate use for it and a forwarded path that carries one ends the request line. In a parameter value, where it is legitimate form data, it is a policy: accepted by defaults() and lenient(), rejected by strict() and paranoid().
 // tags: security, crlf-injection, request-splitting, url-path, presets, fail-secure
 // affects: cui-http-core
 // supersedes:
@@ -50,6 +50,17 @@ leniency. The OWASP Core Rule Set rejects a CR or LF in the URL-decoded request 
 paranoia level 1 (rule 921190), and Spring Security's `StrictHttpFirewall` rejects `\r`, `\n`,
 `%0d` and `%0a` in the request URL by default, behind dedicated setters.
 
+A parameter value is the opposite case. A line break is ordinary content there: HTML form
+submission encodes the line breaks of a multi-line `textarea` as `%0D%0A`. It becomes an attack
+only when the application writes the value into a response header, which the library cannot see.
+`allowLineBreaksInParameterValues` already expressed that as a policy, but every preset shipped
+with the permissive answer, so `strict()` and `paranoid()` accepted and returned a decoded CR LF
+like `defaults()` did. The same two references draw the line by strictness: the Core Rule Set
+blocks a bare CR or LF in an argument *name* at paranoia level 1 (rule 921150) and in a GET
+argument *value* only from paranoia level 2 on (rule 921151), and `StrictHttpFirewall` rejects
+control characters in parameter names while its default predicate for parameter values accepts
+everything.
+
 == Decision
 
 **Whether a line terminator is accepted is decided by the role of the component, and a general
@@ -68,6 +79,16 @@ The rule is scoped to CR and LF. Every other C0 control character in a URL path 
 `allowControlCharacters`: they are not message delimiters, and the flag keeps the meaning it has
 for them.
 
+For a parameter value the role permits it, so the answer is a policy and the presets give it by
+their strictness:
+
+* `defaults()` and `lenient()` keep `allowLineBreaksInParameterValues` at `true`. A decoded CR or
+  LF is accepted and returned as form data.
+* `strict()` and `paranoid()` set it to `false`. A decoded CR or LF in a parameter value is
+  rejected with `CONTROL_CHARACTERS`.
+* `SecurityConfiguration.withLineBreaksInParameterValues(boolean)` derives the other policy from
+  any preset, so the choice does not force an integrator to rebuild a preset by hand.
+
 == Consequences
 
 === Positive
@@ -76,16 +97,27 @@ for them.
   returns a path that carries a line terminator, so no preset turns the validator into the source
   of an injection primitive.
 * URL path, parameter name, header and cookie now follow one rule: a component whose role has no
-  use for a line terminator rejects it unconditionally.
+  use for a line terminator rejects it unconditionally. The parameter value is the one component
+  whose role has a use for it, and it is the one place where the answer is a setting.
 * `allowControlCharacters` keeps one honest meaning - tolerate non-delimiting control characters
   where a later stage or the component's role makes that safe - instead of also being the
   off-switch for request-splitting protection.
+
+* The hardened presets no longer hand an application a parameter value that splits a response
+  when it is reflected into a header. The preset an integrator picks for strictness now covers
+  the one residual risk the carve-out leaves open.
 
 === Negative
 
 * A behaviour change for `lenient()` and for every custom configuration that sets
   `allowControlCharacters(true)`: a URL path with a raw or percent-encoded CR or LF, accepted
   before, is rejected. There is no flag that restores the acceptance.
+* A behaviour change for `strict()` and `paranoid()`: a query parameter that carries multi-line
+  text, accepted before, is rejected. An application that needs it derives its configuration with
+  `withLineBreaksInParameterValues(true)` and takes over the duty never to write such a value
+  unescaped into a response header.
+* Under `defaults()` and `lenient()` the residual risk stays where it was: the library accepts
+  the value, and response-splitting safety depends on the application.
 * `allowControlCharacters` no longer means the same for every C0 control in a path; its
   documentation has to name the exception.
 
@@ -111,6 +143,15 @@ for a vulnerability.
 is not taken here because it removes what `allowControlCharacters` exists for without a matching
 threat: the other control characters do not delimit a message.
 
+**Reject a line break in a parameter value under every preset.** This removes the residual risk
+everywhere. It is rejected because it breaks correct applications by default: a multi-line form
+field submitted with GET is standard behaviour, and neither reference filter rejects it at its
+default level.
+
+**Leave every preset permissive and keep the flag opt-in.** This was the shipped behaviour. It is
+rejected because it leaves `strict()` no stricter than `defaults()` on the one input class where
+the difference between form data and an attack is the application's own output handling.
+
 == References
 
 * https://portswigger.net/research/crlf-powered-desync-attacks[CRLF-Powered Desync Attacks:
@@ -120,10 +161,13 @@ threat: the other control characters do not delimit a message.
   path may hold.
 * https://www.rfc-editor.org/rfc/rfc9112#section-3[RFC 9112, section 3] - the request line and
   its request-target.
-* OWASP Core Rule Set, `REQUEST-921-PROTOCOL-ATTACK.conf`, rule 921190.
-* Spring Security, `StrictHttpFirewall`, `FORBIDDEN_CR` and `FORBIDDEN_LF`.
+* OWASP Core Rule Set, `REQUEST-921-PROTOCOL-ATTACK.conf`, rules 921190 (request filename),
+  921150 (argument names) and 921151 (GET argument values, paranoia level 2).
+* Spring Security, `StrictHttpFirewall`: `FORBIDDEN_CR` and `FORBIDDEN_LF` for the URL,
+  `ALLOWED_PARAMETER_NAMES` and `ALLOWED_PARAMETER_VALUES` for parameters.
+* `de.cuioss.http.security.config.SecurityDefaults` - the presets.
 * `de.cuioss.http.security.validation.DecodingStage` and
   `de.cuioss.http.security.validation.CharacterValidationStage` - the two gates.
-* `CrlfDesyncAttackTest.UrlPath` and
+* `CrlfDesyncAttackTest.UrlPath`, `CrlfDesyncAttackTest.ParameterValue` and
   `CharacterValidationStageTest.shouldRejectRawLineBreakInUrlPathUnderEveryPreset` - the tests
   that pin the decision.

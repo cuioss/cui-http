@@ -311,7 +311,7 @@ Many infrastructure components reuse upstream connections for performance. If re
 
 The cui-http library provides HTTP **component** validation (headers, paths, parameters), not full HTTP **request/response** parsing and routing:
 
-1. ✓ CRLF injection detection in headers and URLs, with the limits measured in xref:crlf-powered-desync-analysis.adoc#_gaps[CRLF-Powered Desync Analysis]: parameter values accept a decoded line break unless `allowLineBreaksInParameterValues` is `false`, and the header and cookie surfaces see only a *raw* line break, never a percent-encoded one
+1. ✓ CRLF injection detection in headers and URLs, with the limits measured in xref:crlf-powered-desync-analysis.adoc#_gaps[CRLF-Powered Desync Analysis]: parameter values accept a decoded line break under `default` and `lenient` (`strict` and `paranoid` set `allowLineBreaksInParameterValues` to `false`), and the header and cookie surfaces see only a *raw* line break, never a percent-encoded one
 2. ✓ Control character validation
 3. ✓ Header value syntax validation
 4. ✓ Comprehensive request smuggling pattern testing

@@ -252,13 +252,29 @@ class SecurityConfigurationTest {
     }
 
     @Test
-    void everyPresetShouldAllowLineBreaksInParameterValuesByDefault() {
-        // The option is opt-in hardening below the strict baseline: no preset turns it on,
-        // so the historical behaviour is preserved everywhere until a caller opts in.
+    void presetsShouldDecideLineBreaksInParameterValuesByTheirStrictness() {
+        // ADR-0026: a line break in a parameter value is form data under the balanced and the
+        // permissive preset, and a response-splitting risk the hardened presets do not take.
         assertTrue(SecurityConfiguration.defaults().allowLineBreaksInParameterValues());
-        assertTrue(SecurityConfiguration.strict().allowLineBreaksInParameterValues());
         assertTrue(SecurityConfiguration.lenient().allowLineBreaksInParameterValues());
-        assertTrue(SecurityConfiguration.paranoid().allowLineBreaksInParameterValues());
+        assertFalse(SecurityConfiguration.strict().allowLineBreaksInParameterValues());
+        assertFalse(SecurityConfiguration.paranoid().allowLineBreaksInParameterValues());
+    }
+
+    @Test
+    void shouldDeriveAConfigurationThatDiffersOnlyInTheLineBreakPolicy() {
+        SecurityConfiguration strict = SecurityConfiguration.strict();
+
+        SecurityConfiguration admitting = strict.withLineBreaksInParameterValues(true);
+
+        assertTrue(admitting.allowLineBreaksInParameterValues());
+        assertNotEquals(strict, admitting);
+        // Setting the one component back restores an equal record, so nothing else moved
+        assertEquals(strict, admitting.withLineBreaksInParameterValues(false));
+        assertEquals(strict, strict.withLineBreaksInParameterValues(false));
+        assertEquals(SecurityConfiguration.defaults(),
+                SecurityConfiguration.defaults().withLineBreaksInParameterValues(false)
+                        .withLineBreaksInParameterValues(true));
     }
 
     private static SecurityConfigurationBuilder strictBuilder() {

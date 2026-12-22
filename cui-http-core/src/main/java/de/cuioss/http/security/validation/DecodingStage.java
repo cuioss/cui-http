@@ -710,8 +710,9 @@ ValidationType validationType) implements HttpSecurityValidator {
      *
      * <p>For {@code PARAMETER_VALUE} that carve-out is now <strong>closable</strong>: setting
      * {@code allowLineBreaksInParameterValues(false)} rejects a decoded CR or LF in a parameter
-     * value with {@code CONTROL_CHARACTERS}. The flag defaults to {@code true} in every preset, so
-     * the stage behaves exactly as before unless a deployment opts in. {@code BODY} retains the
+     * value with {@code CONTROL_CHARACTERS}. The flag is {@code true} in {@code defaults()} and
+     * {@code lenient()} and {@code false} in {@code strict()} and {@code paranoid()} (ADR-0026).
+     * {@code BODY} retains the
      * unconditional carve-out and has <strong>no lever</strong> - a form-encoded body is line-break
      * carrying content by construction. TAB ({@code U+0009}) is never gated by the flag for either
      * type: it terminates nothing and splits no header.</p>
@@ -732,7 +733,7 @@ ValidationType validationType) implements HttpSecurityValidator {
      * of that class. Its subject is a <em>policy</em> - which characters this deployment permits
      * inside a parameter value - which is the same question {@code allowControlCharacters} answers,
      * not a question about how a character was spelled on the wire. It can also only ever move the
-     * verdict in the safe direction: at its {@code true} default the stage behaves exactly as it
+     * verdict in the safe direction: at {@code true} the stage behaves exactly as it
      * did before the flag existed, and setting it {@code false} <em>removes</em> the pre-existing
      * encoded-softer-than-raw gap (a raw CR is already rejected by
      * {@link CharacterValidationStage} under the strict character set while its {@code %0D}

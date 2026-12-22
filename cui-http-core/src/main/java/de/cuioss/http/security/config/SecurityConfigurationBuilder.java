@@ -328,8 +328,11 @@ public class SecurityConfigurationBuilder {
      * multi-line header values legitimately carry line breaks. TAB ({@code U+0009}) is never gated
      * by this flag.</p>
      *
-     * <p>Default: {@code true} (the historical behaviour). Set it to {@code false} to opt into
-     * rejecting decoded line breaks in parameter values.</p>
+     * <p>Default: {@code true}, as in {@code defaults()} and {@code lenient()} - a line break is
+     * ordinary form data, for example a multi-line {@code textarea}. Set it to {@code false} to
+     * reject decoded line breaks in parameter values, as {@code strict()} and {@code paranoid()}
+     * do (ADR-0026). An application that leaves it {@code true} must never write a parameter value
+     * unescaped into a response header.</p>
      *
      * @param allow true to tolerate decoded CR/LF in parameter values, false to reject them
      * @return This builder for method chaining

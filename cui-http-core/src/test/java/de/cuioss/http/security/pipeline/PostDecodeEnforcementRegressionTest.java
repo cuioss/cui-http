@@ -277,7 +277,6 @@ class PostDecodeEnforcementRegressionTest {
         @DisplayName("strict() rejects a scheme hidden behind parser-ignored leading whitespace")
         @ValueSource(strings = {
                 "%09javascript%3Aalert(1)",
-                "%0d%0ajavascript%3Aalert(1)",
                 "%20javascript%3Aalert(1)",
                 "ja%09vascript%3Aalert(1)",
                 "%09data%3Atext"})
@@ -291,6 +290,30 @@ class PostDecodeEnforcementRegressionTest {
                             + "protocol-handler URL to every browser");
 
             assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED, exception.getFailureType());
+        }
+
+        /**
+         * A scheme behind a leading CR LF. {@code strict()} no longer lets a decoded line break
+         * reach {@code PatternMatchingStage} (ADR-0026), so it rejects the value one stage earlier.
+         * The scheme anchor must still see through the line break for every configuration that
+         * admits one, which the strict-based configuration with the carve-out re-opened shows.
+         */
+        @Test
+        @DisplayName("a scheme behind a leading CR LF is rejected with and without the line-break carve-out")
+        void schemeBehindLineBreakIsRejectedByWhicheverStageSeesItFirst() {
+            String parameterValue = "%0d%0ajavascript%3Aalert(1)";
+            HttpSecurityValidator strict = parameterPipeline(SecurityConfiguration.strict());
+            HttpSecurityValidator strictAdmittingLineBreaks = parameterPipeline(
+                    SecurityConfiguration.strict().withLineBreaksInParameterValues(true));
+
+            assertEquals(UrlSecurityFailureType.CONTROL_CHARACTERS,
+                    assertThrows(UrlSecurityException.class, () -> strict.validate(parameterValue)).getFailureType(),
+                    "strict() rejects the decoded line break itself");
+            assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED,
+                    assertThrows(UrlSecurityException.class,
+                            () -> strictAdmittingLineBreaks.validate(parameterValue)).getFailureType(),
+                    "a URL parser removes CR and LF before it reads the scheme, so with the carve-out "
+                            + "open this is a protocol-handler URL");
         }
 
         @ParameterizedTest

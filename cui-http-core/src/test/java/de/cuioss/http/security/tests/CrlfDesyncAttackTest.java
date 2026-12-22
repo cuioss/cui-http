@@ -94,6 +94,10 @@ class CrlfDesyncAttackTest {
     private static final int DRAWS_PER_COORDINATE = 3;
 
     private static final String COORDINATES = "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinates";
+    private static final String COORDINATES_UNDER_LINE_BREAK_REJECTING_PRESETS =
+            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinatesUnderLineBreakRejectingPresets";
+    private static final String COORDINATES_UNDER_LINE_BREAK_ADMITTING_PRESETS =
+            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinatesUnderLineBreakAdmittingPresets";
     private static final String COORDINATES_UNDER_ALL_PRESETS =
             "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinatesUnderAllPresets";
     private static final String LINE_BREAKS_UNDER_ALL_PRESETS =
@@ -115,6 +119,15 @@ class CrlfDesyncAttackTest {
                 case LENIENT -> SecurityConfiguration.lenient();
             };
         }
+
+        /**
+         * Whether the preset keeps the form-data carve-out: a decoded CR or LF is ordinary content
+         * of a parameter value under {@code default} and {@code lenient}, and rejected under
+         * {@code strict} and {@code paranoid} (ADR-0026).
+         */
+        boolean admitsLineBreaksInParameterValues() {
+            return this == DEFAULT || this == LENIENT;
+        }
     }
 
     static Stream<Arguments> coordinates() {
@@ -127,6 +140,16 @@ class CrlfDesyncAttackTest {
             }
         }
         return coordinates.stream();
+    }
+
+    static Stream<Arguments> coordinatesUnderLineBreakRejectingPresets() {
+        return Stream.of(Preset.values()).filter(preset -> !preset.admitsLineBreaksInParameterValues())
+                .flatMap(CrlfDesyncAttackTest::coordinatesUnder);
+    }
+
+    static Stream<Arguments> coordinatesUnderLineBreakAdmittingPresets() {
+        return Stream.of(Preset.values()).filter(Preset::admitsLineBreaksInParameterValues)
+                .flatMap(CrlfDesyncAttackTest::coordinatesUnder);
     }
 
     static Stream<Arguments> coordinatesUnderAllPresets() {
@@ -241,20 +264,64 @@ class CrlfDesyncAttackTest {
     }
 
     @Nested
-    @DisplayName("Parameter value with the line-break carve-out closed")
+    @DisplayName("Parameter value")
     class ParameterValue {
+
+        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
+        @MethodSource(COORDINATES_UNDER_LINE_BREAK_REJECTING_PRESETS)
+        @DisplayName("strict and paranoid reject every technique as shipped")
+        void shouldRejectEveryTechniqueUnderStrictAndParanoid(Preset preset, Family family, LineBreak lineBreak,
+                Encoding encoding) {
+            CrlfDesyncAttackGenerator generator = new CrlfDesyncAttackGenerator(Surface.PARAMETER_VALUE);
+            for (int draw = 0; draw < DRAWS_PER_COORDINATE; draw++) {
+                assertRejected(counter -> new URLParameterValidationPipeline(preset.configuration(), counter),
+                        generator.generate(family, lineBreak, encoding), UrlSecurityFailureType.CONTROL_CHARACTERS);
+            }
+        }
 
         @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
         @MethodSource(COORDINATES_UNDER_ALL_PRESETS)
         @DisplayName("every preset rejects every technique once allowLineBreaksInParameterValues is false")
         void shouldRejectEveryTechniqueInEverySpelling(Preset preset, Family family, LineBreak lineBreak,
                 Encoding encoding) {
-            SecurityConfiguration configuration = withLineBreakCarveOutClosed(preset.configuration());
+            SecurityConfiguration configuration = preset.configuration().withLineBreaksInParameterValues(false);
             CrlfDesyncAttackGenerator generator = new CrlfDesyncAttackGenerator(Surface.PARAMETER_VALUE);
             for (int draw = 0; draw < DRAWS_PER_COORDINATE; draw++) {
                 assertRejected(counter -> new URLParameterValidationPipeline(configuration, counter),
                         generator.generate(family, lineBreak, encoding), UrlSecurityFailureType.CONTROL_CHARACTERS);
             }
+        }
+
+        /**
+         * The form-data carve-out, kept by policy and not a gap: under {@code default} and
+         * {@code lenient} a decoded line break is ordinary content of a parameter value (a
+         * multi-line {@code textarea}), so these payloads are accepted and returned decoded. The
+         * residual risk is the application's: it must not write such a value unescaped into a
+         * response header (ADR-0026).
+         */
+        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
+        @MethodSource(COORDINATES_UNDER_LINE_BREAK_ADMITTING_PRESETS)
+        @DisplayName("default and lenient keep the form-data carve-out and return the line break decoded")
+        void shouldAcceptEveryTechniqueUnderDefaultAndLenient(Preset preset, Family family, LineBreak lineBreak,
+                Encoding encoding) {
+            String value = new CrlfDesyncAttackGenerator(Surface.PARAMETER_VALUE).generate(family, lineBreak, encoding);
+            String returned = assertAccepted(
+                    counter -> new URLParameterValidationPipeline(preset.configuration(), counter), value);
+            assertTrue(returned.contains(lineBreak.raw()),
+                    () -> "The returned value carries the decoded line break: " + visible(returned));
+        }
+
+        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
+        @MethodSource(COORDINATES_UNDER_LINE_BREAK_REJECTING_PRESETS)
+        @DisplayName("strict and paranoid accept the payloads again once the carve-out is re-opened")
+        void shouldAcceptEveryTechniqueOnceTheCarveOutIsReopened(Preset preset, Family family, LineBreak lineBreak,
+                Encoding encoding) {
+            SecurityConfiguration configuration = preset.configuration().withLineBreaksInParameterValues(true);
+            String value = new CrlfDesyncAttackGenerator(Surface.PARAMETER_VALUE).generate(family, lineBreak, encoding);
+            String returned = assertAccepted(counter -> new URLParameterValidationPipeline(configuration, counter),
+                    value);
+            assertTrue(returned.contains(lineBreak.raw()),
+                    () -> "The returned value carries the decoded line break: " + visible(returned));
         }
 
         @ParameterizedTest
@@ -432,18 +499,6 @@ class CrlfDesyncAttackTest {
 
         @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
         @MethodSource(COORDINATES_UNDER_ALL_PRESETS)
-        @DisplayName("GAP-2: every preset accepts a parameter value and returns it with a real line break")
-        void shouldAcceptEveryParameterPayloadUnderEveryPreset(Preset preset, Family family, LineBreak lineBreak,
-                Encoding encoding) {
-            String value = new CrlfDesyncAttackGenerator(Surface.PARAMETER_VALUE).generate(family, lineBreak, encoding);
-            String returned = assertAccepted(
-                    counter -> new URLParameterValidationPipeline(preset.configuration(), counter), value);
-            assertTrue(returned.contains(lineBreak.raw()),
-                    () -> "GAP-2: the returned value carries the decoded line break: " + visible(returned));
-        }
-
-        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
-        @MethodSource(COORDINATES_UNDER_ALL_PRESETS)
         @DisplayName("GAP-3: every preset accepts an encoded line break in a header value, unchanged")
         void shouldAcceptEncodedPayloadAsHeaderValue(Preset preset, Family family, LineBreak lineBreak,
                 Encoding encoding) {
@@ -521,27 +576,6 @@ class CrlfDesyncAttackTest {
 
     private static SecurityConfiguration lineBreakRejectingConfiguration() {
         return SecurityConfiguration.builder().allowLineBreaksInParameterValues(false).build();
-    }
-
-    /**
-     * Copies a preset with {@code allowLineBreaksInParameterValues} set to {@code false} and every
-     * other setting untouched, so the verdict is attributable to that one flag.
-     */
-    private static SecurityConfiguration withLineBreakCarveOutClosed(SecurityConfiguration base) {
-        return new SecurityConfiguration(
-                base.maxPathLength(), base.allowDoubleEncoding(),
-                base.maxParameterNameLength(), base.maxParameterValueLength(),
-                base.maxHeaderNameLength(), base.maxHeaderValueLength(),
-                base.maxCookieNameLength(), base.maxCookieValueLength(),
-                base.maxBodySize(),
-                base.allowNullBytes(), base.allowControlCharacters(), false,
-                base.allowExtendedAscii(), base.normalizeUnicode(),
-                base.caseSensitiveComparison(), base.failOnSuspiciousPatterns(),
-                base.requireSecureCookies(), base.requireHttpOnlyCookies(),
-                base.maxParameterCount(), base.maxHeaderCount(), base.maxCookieCount(),
-                base.allowedHeaderNames(), base.blockedHeaderNames(),
-                base.allowedContentTypes(), base.blockedContentTypes(),
-                base.blockedPathPatterns(), base.blockedParameterNames());
     }
 
     /**

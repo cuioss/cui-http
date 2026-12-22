@@ -71,9 +71,11 @@ import java.util.Set;
  *        relax the unconditional rules: header and cookie names and values and parameter names
  *        reject them regardless, and a URL path rejects CR and LF regardless (ADR-0026)
  * @param allowLineBreaksInParameterValues Whether decoded CR ({@code U+000D}) and LF
- *        ({@code U+000A}) are tolerated inside query-parameter values. <strong>Defaults to
- *        {@code true} in every preset</strong>, which preserves the historical behaviour; set it to
- *        {@code false} to opt into rejecting decoded line breaks. It is consulted by
+ *        ({@code U+000A}) are tolerated inside query-parameter values. <strong>{@code true} in
+ *        {@link #defaults()} and {@link #lenient()}</strong>, where a line break is form data,
+ *        and <strong>{@code false} in {@link #strict()} and {@link #paranoid()}</strong>, which
+ *        do not take the response-splitting risk of a reflected value (ADR-0026);
+ *        {@link #withLineBreaksInParameterValues(boolean)} changes it on any preset. It is consulted by
  *        {@code DecodingStage} for {@code PARAMETER_VALUE} <em>only</em> - {@code BODY} and every
  *        header and cookie type are unaffected by it, because form-encoded bodies and multi-line
  *        header values legitimately carry line breaks. TAB ({@code U+0009}) is never gated by this
@@ -296,6 +298,47 @@ Set<String> blockedParameterNames
      */
     public static SecurityConfiguration defaults() {
         return SecurityDefaults.DEFAULT_CONFIGURATION;
+    }
+
+    /**
+     * Returns a copy of this configuration with a different line-break policy for parameter
+     * values.
+     *
+     * <p>Every other setting is taken from {@code this}. The method exists because the policy is
+     * the one setting on which the presets differ for a reason an application has to decide for
+     * itself: {@link #strict()} and {@link #paranoid()} reject a decoded CR or LF in a parameter
+     * value, {@link #defaults()} and {@link #lenient()} accept it as form data (ADR-0026).</p>
+     *
+     * <pre>
+     * // strict(), for an application whose query parameters carry multi-line text. The
+     * // application must then never write such a value unescaped into a response header.
+     * SecurityConfiguration config = SecurityConfiguration.strict()
+     *         .withLineBreaksInParameterValues(true);
+     *
+     * // defaults(), hardened against line breaks in parameter values
+     * SecurityConfiguration hardened = SecurityConfiguration.defaults()
+     *         .withLineBreaksInParameterValues(false);
+     * </pre>
+     *
+     * @param allow {@code true} to accept a decoded CR or LF in a parameter value, {@code false}
+     *        to reject it with {@code CONTROL_CHARACTERS}
+     * @return A new SecurityConfiguration identical to this one except for
+     *         {@code allowLineBreaksInParameterValues}
+     */
+    public SecurityConfiguration withLineBreaksInParameterValues(boolean allow) {
+        return new SecurityConfiguration(
+                maxPathLength, allowDoubleEncoding,
+                maxParameterNameLength, maxParameterValueLength,
+                maxHeaderNameLength, maxHeaderValueLength,
+                maxCookieNameLength, maxCookieValueLength,
+                maxBodySize,
+                allowNullBytes, allowControlCharacters, allow,
+                allowExtendedAscii, normalizeUnicode,
+                caseSensitiveComparison, failOnSuspiciousPatterns,
+                requireSecureCookies, requireHttpOnlyCookies,
+                maxParameterCount, maxHeaderCount, maxCookieCount,
+                allowedHeaderNames, blockedHeaderNames, allowedContentTypes, blockedContentTypes,
+                blockedPathPatterns, blockedParameterNames);
     }
 
     /**

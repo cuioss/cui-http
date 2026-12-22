@@ -285,6 +285,14 @@ public final class SecurityDefaults {
      * <p>Single source of truth for strict preset semantics -
      * {@link SecurityConfiguration#strict()} delegates to this constant.</p>
      *
+     * <p><strong>Line breaks in parameter values are rejected.</strong> A decoded CR or LF in a
+     * parameter value is legitimate form data, and it is also what turns a value that is reflected
+     * into a response header into a response-splitting attack. This preset does not take that
+     * risk: {@code allowLineBreaksInParameterValues} is {@code false} here and in
+     * {@link #PARANOID_CONFIGURATION}, which is derived from it (ADR-0026). An application that
+     * needs multi-line text in a query parameter derives its configuration with
+     * {@link SecurityConfiguration#withLineBreaksInParameterValues(boolean)}.</p>
+     *
      * <p><strong>Why {@code caseSensitiveComparison} is {@code false} here.</strong>
      * Case-insensitive comparison lowercases both the input and the pattern set, so it matches a
      * superset of what case-sensitive comparison matches - enabling case sensitivity can only
@@ -303,7 +311,7 @@ public final class SecurityDefaults {
             MAX_HEADER_NAME_LENGTH_STRICT, MAX_HEADER_VALUE_LENGTH_STRICT,
             MAX_COOKIE_NAME_LENGTH_STRICT, MAX_COOKIE_VALUE_LENGTH_STRICT,
             MAX_BODY_SIZE_STRICT,
-            false, false, true, false, true, // no null bytes, no control chars, line breaks allowed in parameter values, no extended ASCII, normalize Unicode
+            false, false, false, false, true, // no null bytes, no control chars, no line breaks in parameter values, no extended ASCII, normalize Unicode
             false, true, // case-insensitive comparison (detects a superset), fail on suspicious patterns
             false, false, // requireSecureCookies, requireHttpOnlyCookies (opt-in)
             MAX_PARAMETER_COUNT_STRICT, MAX_HEADER_COUNT_STRICT, MAX_COOKIE_COUNT_STRICT,

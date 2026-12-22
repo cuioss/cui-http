@@ -36,6 +36,8 @@ gaps are being closed one by one; each gap section states its status.
 
 * xref:#gap-1[GAP-1] - closed: every preset rejects a line break in a URL path
   (xref:../../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).
+* xref:#gap-2[GAP-2] - closed for `strict` and `paranoid`, which reject a line break in a
+  parameter value; `default` and `lenient` keep the form-data carve-out by policy.
 
 === Method
 
@@ -324,6 +326,14 @@ the path is the one structural component left out.
 [#gap-2]
 === GAP-2: parameter values accept a decoded CR/LF in every preset (medium)
 
+*Status: closed for `strict` and `paranoid`.* Both presets now ship with
+`allowLineBreaksInParameterValues(false)` and reject a decoded CR or LF in a parameter value with
+`CONTROL_CHARACTERS`. `default` and `lenient` keep the form-data carve-out by policy; this matches
+the OWASP Core Rule Set, which blocks a bare CR/LF in a GET argument value only from paranoia
+level 2 on (rule 921151). `SecurityConfiguration.withLineBreaksInParameterValues(boolean)` changes
+the policy on any preset (xref:../../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).
+The text below describes the behaviour measured before the fix.
+
 `allowLineBreaksInParameterValues` is `true` in all four presets, `strict` and `paranoid`
 included. The carve-out is deliberate and documented (multi-line form data), and the flag closes
 it. The exposure in the light of this article: a query parameter is a "non-path insertion point",
@@ -518,8 +528,10 @@ filters its input.
 |Encoded and raw line breaks rejected with `CONTROL_CHARACTERS` under all four presets
 
 |`ParameterValue`
-|Every coordinate rejected with `CONTROL_CHARACTERS` under each of the four presets once
- `allowLineBreaksInParameterValues` is `false` and nothing else is changed
+|Every coordinate rejected with `CONTROL_CHARACTERS` under `strict` and `paranoid` as shipped,
+ and under each of the four presets once `allowLineBreaksInParameterValues` is `false` and
+ nothing else is changed; accepted and returned decoded under `default` and `lenient`, and under
+ `strict` and `paranoid` once the carve-out is re-opened
 
 |`RawHeaderAndCookie`
 |Decoded form of the payloads rejected as header value; raw line breaks rejected in header name,
@@ -552,7 +564,9 @@ to be flipped in the same change.
  every database entry and a raw line break under all four presets
 
 |xref:#gap-2[GAP-2]
-|All four presets accept every generated parameter value and return it with a real line break
+|Closed for `strict` and `paranoid`. The pin was flipped: `ParameterValue` asserts the rejection
+ under both presets as shipped, and the acceptance under `default` and `lenient` as the form-data
+ carve-out the policy keeps
 
 |xref:#gap-3[GAP-3]
 |All four presets accept an encoded line break, unchanged, in a header value, header name,
@@ -600,8 +614,9 @@ separate change that flips its `KnownGaps` test.
 |Behaviour change for `lenient` and for custom configurations with `allowControlCharacters(true)`
 
 |GAP-2
-|Set `allowLineBreaksInParameterValues(false)` in `strict` and `paranoid`; keep `default` and
- `lenient`
+|*Done* (xref:../../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).
+ `strict` and `paranoid` set `allowLineBreaksInParameterValues(false)`; `default` and `lenient`
+ keep the carve-out; `withLineBreaksInParameterValues(boolean)` derives the other policy
 |Behaviour change for two presets
 
 |GAP-3
