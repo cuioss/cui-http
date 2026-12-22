@@ -202,7 +202,7 @@ class SecurityConfigurationTest {
         assertThrows(IllegalArgumentException.class, () -> new SecurityConfiguration(
                 pathLength, false, paramNameLength, paramValueLength,
                 headerNameLength, headerValueLength, cookieNameLength, cookieValueLength,
-                bodySize, false, false, false, true, false, false, false,
+                bodySize, false, false, false, false, true, false, false, false,
                 false, false, 100, 50, 20,
                 Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of()));
     }
@@ -259,6 +259,36 @@ class SecurityConfigurationTest {
         assertTrue(SecurityConfiguration.lenient().allowLineBreaksInParameterValues());
         assertFalse(SecurityConfiguration.strict().allowLineBreaksInParameterValues());
         assertFalse(SecurityConfiguration.paranoid().allowLineBreaksInParameterValues());
+    }
+
+    /**
+     * ADR-0026: a percent-encoded CR or LF in a header or cookie is valid text under RFC 9110 and
+     * dangerous only where a consumer decodes it, so it is a policy. Every preset but the permissive
+     * one rejects it, as the OWASP Core Rule Set does at its default level.
+     */
+    @Test
+    void presetsShouldRejectEncodedLineBreaksInHeadersAndCookiesExceptLenient() {
+        assertFalse(SecurityConfiguration.defaults().allowEncodedLineBreaksInHeadersAndCookies());
+        assertFalse(SecurityConfiguration.strict().allowEncodedLineBreaksInHeadersAndCookies());
+        assertFalse(SecurityConfiguration.paranoid().allowEncodedLineBreaksInHeadersAndCookies());
+        assertTrue(SecurityConfiguration.lenient().allowEncodedLineBreaksInHeadersAndCookies());
+    }
+
+    @Test
+    void shouldDeriveAConfigurationThatDiffersOnlyInTheEncodedLineBreakPolicy() {
+        SecurityConfiguration strict = SecurityConfiguration.strict();
+
+        SecurityConfiguration admitting = strict.withEncodedLineBreaksInHeadersAndCookies(true);
+
+        assertTrue(admitting.allowEncodedLineBreaksInHeadersAndCookies());
+        assertNotEquals(strict, admitting);
+        assertEquals(strict, admitting.withEncodedLineBreaksInHeadersAndCookies(false));
+        assertEquals(strict, strict.withEncodedLineBreaksInHeadersAndCookies(false));
+        assertEquals(SecurityConfiguration.lenient(),
+                SecurityConfiguration.lenient().withEncodedLineBreaksInHeadersAndCookies(false)
+                        .withEncodedLineBreaksInHeadersAndCookies(true));
+        // The two line-break policies are independent settings
+        assertEquals(strict.allowLineBreaksInParameterValues(), admitting.allowLineBreaksInParameterValues());
     }
 
     @Test

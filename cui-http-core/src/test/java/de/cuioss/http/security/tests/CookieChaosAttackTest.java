@@ -33,6 +33,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -92,6 +93,9 @@ class CookieChaosAttackTest {
 
     /** The characters of the attack cookie names and values that are C0 controls. */
     private static final String C0_CONTROLS = "\t\r\n";
+
+    /** A percent-encoded CR or LF, in either hex-digit case. */
+    private static final Pattern PERCENT_ENCODED_LINE_BREAK = Pattern.compile("%0[dDaA]");
 
     /**
      * The printable or non-ASCII characters of the attack cookie values that the RFC 6265
@@ -383,8 +387,9 @@ class CookieChaosAttackTest {
      * Every name and every value {@link AttackCookieGenerator} emits has exactly one verdict
      * under character validation, and each draw asserts it. The verdict follows from the first
      * character the RFC 6265 grammar does not admit: a null byte is
-     * {@code NULL_BYTE_INJECTION}, a tab, CR or LF is {@code CONTROL_CHARACTERS}, any other
-     * character outside the grammar is {@code INVALID_CHARACTER}. A name or value made of
+     * {@code NULL_BYTE_INJECTION}, a tab, CR or LF is {@code CONTROL_CHARACTERS} - and so is a
+     * percent-encoded CR or LF, which a consumer behind the validator may decode (ADR-0026) -
+     * any other character outside the grammar is {@code INVALID_CHARACTER}. A name or value made of
      * grammar characters only is accepted - character validation judges the grammar, not the
      * meaning, so a syntactically clean payload such as {@code javascript:alert(1)} passes it.
      * </p>
@@ -418,14 +423,15 @@ class CookieChaosAttackTest {
 
     /**
      * The verdict of the cookie-value character validation for an attack cookie value. Every
-     * attack value that carries a control character carries it ahead of any other inadmissible
-     * character, so the control verdict takes precedence.
+     * attack value that carries a control character, raw or as a percent-encoded line break,
+     * carries it ahead of any other inadmissible character, so the control verdict takes
+     * precedence.
      */
     private static Optional<UrlSecurityFailureType> expectedValueVerdict(String value) {
         if (value.indexOf('\0') >= 0) {
             return Optional.of(UrlSecurityFailureType.NULL_BYTE_INJECTION);
         }
-        if (containsAnyOf(value, C0_CONTROLS)) {
+        if (containsAnyOf(value, C0_CONTROLS) || PERCENT_ENCODED_LINE_BREAK.matcher(value).find()) {
             return Optional.of(UrlSecurityFailureType.CONTROL_CHARACTERS);
         }
         if (containsAnyOf(value, NON_COOKIE_OCTET_CHARACTERS)) {

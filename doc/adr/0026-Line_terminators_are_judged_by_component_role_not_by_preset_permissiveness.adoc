@@ -4,8 +4,8 @@
 :sectnums:
 
 // adr-metadata
-// summary: Whether a CR or LF is accepted is decided by the role of the HTTP component it arrives in. In a URL path it is rejected under every preset, raw and percent-encoded, because a path has no legitimate use for it and a forwarded path that carries one ends the request line. In a parameter value, where it is legitimate form data, it is a policy: accepted by defaults() and lenient(), rejected by strict() and paranoid(). The Unicode line terminators U+2028 and U+2029 are rejected under every preset wherever the library sees them.
-// tags: security, crlf-injection, request-splitting, url-path, presets, fail-secure
+// summary: Whether a CR or LF is accepted is decided by the role of the HTTP component it arrives in. In a URL path it is rejected under every preset, raw and percent-encoded, because a path has no legitimate use for it and a forwarded path that carries one ends the request line. In a parameter value, where it is legitimate form data, it is a policy: accepted by defaults() and lenient(), rejected by strict() and paranoid(). The Unicode line terminators U+2028 and U+2029 are rejected under every preset wherever the library sees them. In a header or cookie, which the library never decodes, a raw CR or LF is rejected under every preset, and a percent-encoded one is a policy: rejected like the raw one by defaults(), strict() and paranoid(), because a consumer behind the library may decode it, and accepted by lenient().
+// tags: security, crlf-injection, request-splitting, url-path, headers, cookies, presets, fail-secure
 // affects: cui-http-core
 // supersedes:
 // end-adr-metadata
@@ -79,6 +79,41 @@ The rule is scoped to CR and LF. Every other C0 control character in a URL path 
 `allowControlCharacters`: they are not message delimiters, and the flag keeps the meaning it has
 for them.
 
+For a header or cookie name or value the role forbids it as well, with one difference: the
+library never decodes the component. A raw CR or LF was already rejected unconditionally
+(ADR-0020). Its percent-encoded spelling was not: `%`, `0`, `d` and `a` are legal `tchar`,
+field-value and `cookie-octet` characters, so `sess=abc%0d%0aTransfer-Encoding:%20chunked` passed
+every preset unchanged. Under RFC 9110 that is correct - HTTP does not percent-decode a field -
+and Spring's `StrictHttpFirewall` leaves it alone for that reason. But the consumer behind the
+validator often does decode: PHP and the common Node.js cookie parsers percent-decode a cookie
+value, and the article's cookie insertion point is a proxy that copies the decoded value into an
+upstream request. The OWASP Core Rule Set changed its answer accordingly: rule 921140 applies
+`t:urlDecodeUni` to every request header name and value before it looks for a CR or LF, at
+paranoia level 1. Release `v4.10.0` still matched the header as it was sent; `v4.15.0` and the
+current development branch decode it first.
+
+The two spellings are different kinds of rule. A raw CR or LF is never valid in these components,
+so rejecting it is a spelling gate and stays unconditional. The sequence `%0d` is valid field
+content; whether it is dangerous is a property of the deployment - does anything behind the
+validator decode it? - and that makes it a policy, which ADR-0017 allows a configuration to
+decide. The library takes the Core Rule Set's answer as the default and binds the policy to the
+presets:
+
+* A setting, `allowEncodedLineBreaksInHeadersAndCookies`, decides it. `defaults()`, `strict()`
+  and `paranoid()` set it to `false`; `lenient()` sets it to `true`. The builder default is
+  `false`, so a configuration that never names the setting rejects.
+* Where it is `false`, `CharacterValidationStage` rejects a percent-encoded CR or LF (`%0d`,
+  `%0a`, either hex-digit case) in a `HEADER_NAME`, `HEADER_VALUE`, `COOKIE_NAME` or
+  `COOKIE_VALUE`, with the failure type the raw character earns for the same type. That covers
+  the header pipeline, the content-type pipeline, `CookiePrefixValidationStage.validateCookie`
+  and the header-value pipeline of the forwarded-header resolver.
+* The check is one decoding step, the one a consumer applies. A second encoding layer
+  (`%250d%250a`) is literal text after that step and is accepted; no other escape is judged.
+* `SecurityConfiguration.withEncodedLineBreaksInHeadersAndCookies(boolean)` derives the other
+  policy from any preset.
+* The setting does not reach the raw CR or LF, which stays rejected in these components whatever
+  it says (ADR-0020).
+
 "Line terminator" includes the two Unicode ones that are not control characters, U+2028 LINE
 SEPARATOR and U+2029 PARAGRAPH SEPARATOR. The Unicode newline guidelines list them next to CR, LF
 and NEL, and ECMAScript and several log and header parsers treat them as line breaks, while HTTP
@@ -117,8 +152,14 @@ it by their strictness:
   returns a path that carries a line terminator, so no preset turns the validator into the source
   of an injection primitive.
 * URL path, parameter name, header and cookie now follow one rule: a component whose role has no
-  use for a line terminator rejects it unconditionally. The parameter value is the one component
-  whose role has a use for it, and it is the one place where the answer is a setting.
+  use for a line terminator rejects it unconditionally, in every spelling the library itself
+  reads as one. The answer is a setting in exactly two places, each for a reason that lies
+  outside the library: the parameter value, whose role has a use for a line break, and the
+  percent-encoded spelling in a header or cookie, which only a decoder behind the library turns
+  into one.
+* Each preset now states a position on both settings, so choosing a preset chooses the line-break
+  policy: `strict()` and `paranoid()` reject in both places, `defaults()` rejects the encoded
+  spelling in headers and cookies and keeps form data, `lenient()` accepts in both.
 * `allowControlCharacters` keeps one honest meaning - tolerate non-delimiting control characters
   where a later stage or the component's role makes that safe - instead of also being the
   off-switch for request-splitting protection.
@@ -146,11 +187,29 @@ it by their strictness:
   This goes beyond the two reference filters for parameter values: they reject the two code
   points in the request path only.
 
+* A behaviour change for `defaults()`, `strict()`, `paranoid()` and every builder-made
+  configuration: a legitimate header or cookie value that contains the three characters `%0d` or
+  `%0a`, accepted before, is rejected. The realistic case is a `Referer` whose URL carries a
+  multi-line form field - which `defaults()` accepts as a parameter value - and, rarely, an
+  accidental match such as `10%0days`. The Core Rule Set accepts the same false positives at its
+  default level. An application that must accept such a value sets
+  `allowEncodedLineBreaksInHeadersAndCookies(true)` or derives its configuration with
+  `withEncodedLineBreaksInHeadersAndCookies(true)`.
+* Under `lenient()` the hazard stays where it was: the library returns the value unchanged, and
+  whatever decodes it afterwards holds a line break that no validation saw.
+* `SecurityConfiguration` gains a record component, so its canonical constructor gains a
+  parameter. Code that calls that constructor directly no longer compiles; the builder, the
+  presets and the `with...` methods are unaffected.
+
 === Risks
 
 * The decision names CR, LF, U+2028 and U+2029; NEL was already covered. A consumer that treats
   yet another code point as a line terminator - VT and FF are the usual candidates - is not
   covered by this rule. Those are control characters and follow the control-character rules.
+* The header and cookie rule matches `%0d` and `%0a` only. A consumer that decodes another
+  spelling of a line break - the IIS `%u000d` form, an overlong UTF-8 sequence, a second
+  encoding layer - is not covered; the library does not decode these components and cannot
+  enumerate every decoder behind it.
 * `CharacterValidationStage` does not apply the Unicode rule to `BODY`. A directly constructed
   body stage under `allowExtendedAscii` still accepts a raw U+2028; body content is an
   application-layer concern.
@@ -171,6 +230,26 @@ for a vulnerability.
 is not taken here because it removes what `allowControlCharacters` exists for without a matching
 threat: the other control characters do not delimit a message.
 
+**Leave headers and cookies to the wire form and document the limitation.** This is what RFC 9110
+and Spring's firewall imply, and it has no false positives. It is rejected because the limitation
+is exactly the article's attack: the validator sees a clean value, a decoder behind it produces
+the line break, and nothing in between can tell. The reference rule set for request filtering
+made the opposite choice at its default level.
+
+**Reject the encoded spelling in headers and cookies under every preset, with no setting.** This
+was the first implementation: it treats `%0d` like the raw CR, for which ADR-0020 allows no
+relaxation. It is rejected because the two are not alike. The raw character is invalid in the
+component; the encoded sequence is valid field content and harmless wherever nothing decodes it.
+An unconditional rule would leave an application with such traffic no way to keep using the
+validator, and it would make `lenient()` stricter than the HTTP specification on a point where
+only the deployment can tell whether there is a risk.
+
+**Make the header and cookie rule an opt-in setting that defaults to accepting.** This keeps
+existing behaviour for everyone who does not ask. It is rejected because these types have a
+single character gate (ADR-0020): a protection that is off until someone names it stays off for
+the majority who never touch it. The setting therefore defaults to rejecting, and only the preset
+that is documented for trusted environments switches it.
+
 **Reject a line break in a parameter value under every preset.** This removes the residual risk
 everywhere. It is rejected because it breaks correct applications by default: a multi-line form
 field submitted with GET is standard behaviour, and neither reference filter rejects it at its
@@ -190,8 +269,12 @@ the difference between form data and an attack is the application's own output h
 * https://www.rfc-editor.org/rfc/rfc9112#section-3[RFC 9112, section 3] - the request line and
   its request-target.
 * OWASP Core Rule Set, `REQUEST-921-PROTOCOL-ATTACK.conf`, rules 921190 (request filename),
-  921150 (argument names), 921151 (GET argument values, paranoia level 2) and 921290 (U+0085,
-  U+2028 and U+2029 in the request filename).
+  921140 (request header names and values, URL-decoded), 921150 (argument names), 921151 (GET
+  argument values, paranoia level 2) and 921290 (U+0085, U+2028 and U+2029 in the request
+  filename).
+* https://www.rfc-editor.org/rfc/rfc9110#section-5.5[RFC 9110, section 5.5] and
+  https://www.rfc-editor.org/rfc/rfc6265#section-4.1.1[RFC 6265, section 4.1.1] - field values
+  and cookie octets, neither of which is percent-decoded by HTTP.
 * Spring Security, `StrictHttpFirewall`: `FORBIDDEN_CR` and `FORBIDDEN_LF` for the URL,
   `FORBIDDEN_LINE_SEPARATOR` and `FORBIDDEN_PARAGRAPH_SEPARATOR` for the decoded path,
   `ALLOWED_PARAMETER_NAMES` and `ALLOWED_PARAMETER_VALUES` for parameters.
@@ -200,7 +283,11 @@ the difference between form data and an attack is the application's own output h
 * `de.cuioss.http.security.validation.DecodingStage` and
   `de.cuioss.http.security.validation.CharacterValidationStage` - the two gates.
 * `CrlfDesyncAttackTest.UrlPath`, `CrlfDesyncAttackTest.ParameterValue`,
-  `CrlfDesyncAttackTest.Mutations` and the `CharacterValidationStageTest` methods
-  `shouldRejectRawLineBreakInUrlPathUnderEveryPreset` and
-  `shouldRejectRawUnicodeLineTerminatorInHeaderValueUnderEveryPreset` - the tests that pin the
+  `CrlfDesyncAttackTest.HeaderAndCookie`, `CrlfDesyncAttackTest.Mutations` and the
+  `CharacterValidationStageTest` methods `shouldRejectRawLineBreakInUrlPathUnderEveryPreset`,
+  `shouldRejectRawUnicodeLineTerminatorInHeaderValueUnderEveryPreset` and
+  `shouldRejectPercentEncodedLineBreakInHeadersAndCookiesUnlessAdmitted` and
+  `shouldAcceptPercentEncodedLineBreakInHeadersAndCookiesWhenAdmitted`, and the
+  `SecurityConfigurationTest` method
+  `presetsShouldRejectEncodedLineBreaksInHeadersAndCookiesExceptLenient` - the tests that pin the
   decision.

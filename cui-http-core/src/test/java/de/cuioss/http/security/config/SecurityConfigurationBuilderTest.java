@@ -259,6 +259,24 @@ class SecurityConfigurationBuilderTest {
     }
 
     @Test
+    void shouldDefaultToRejectingEncodedLineBreaksInHeadersAndCookies() {
+        SecurityConfiguration config = SecurityConfiguration.builder().build();
+
+        // Fail-secure: a caller that never names the setting gets the protection (ADR-0026).
+        assertFalse(config.allowEncodedLineBreaksInHeadersAndCookies());
+    }
+
+    @Test
+    void shouldSetAllowEncodedLineBreaksInHeadersAndCookies() {
+        // true differs from the builder default, so the assertion cannot pass vacuously.
+        SecurityConfiguration config = SecurityConfiguration.builder()
+                .allowEncodedLineBreaksInHeadersAndCookies(true)
+                .build();
+
+        assertTrue(config.allowEncodedLineBreaksInHeadersAndCookies());
+    }
+
+    @Test
     void shouldSetGeneralPolicySettings() {
         SecurityConfiguration config = SecurityConfiguration.builder()
                 .caseSensitiveComparison(true)

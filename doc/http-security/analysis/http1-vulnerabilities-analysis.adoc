@@ -60,7 +60,7 @@ G
 
 **Application-Layer Protection:**
 
-* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/pipeline/HTTPHeaderValidationPipeline.java[HTTPHeaderValidationPipeline] - Validates header values; its `CharacterValidationStage` rejects a *raw* CR or LF. `CharacterValidationStage` sees only the wire form, so it does not detect a percent-encoded `%0d%0a`: in a parameter value that sequence is caught after decoding by `DecodingStage`, and only when `allowLineBreaksInParameterValues` is `false` (the default is `true`) — see xref:../../adr/0011-CharacterValidationStage_validates_the_wire_form_DecodingStage_owns_decoded-character_safety.adoc[ADR-0011]
+* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/pipeline/HTTPHeaderValidationPipeline.java[HTTPHeaderValidationPipeline] - Validates header values; its `CharacterValidationStage` rejects a *raw* CR or LF under every preset and a percent-encoded `%0d` or `%0a` unless `allowEncodedLineBreaksInHeadersAndCookies` is set (only `lenient` sets it). The header pipeline has no decoding stage, so that is a check on the wire form. In a parameter value the sequence is caught after decoding by `DecodingStage`, and only when `allowLineBreaksInParameterValues` is `false` (the default is `true`) — see xref:../../adr/0011-CharacterValidationStage_validates_the_wire_form_DecodingStage_owns_decoded-character_safety.adoc[ADR-0011]
 * link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/HttpRequestSmugglingAttackTest.java[HttpRequestSmugglingAttackTest] - CL.TE payloads are covered by the header-shaped smuggling tests (see the test inventory under xref:#_implemented_tests[Implemented Tests])
 
 **Infrastructure-Layer Responsibility:**
@@ -311,7 +311,7 @@ Many infrastructure components reuse upstream connections for performance. If re
 
 The cui-http library provides HTTP **component** validation (headers, paths, parameters), not full HTTP **request/response** parsing and routing:
 
-1. ✓ CRLF injection detection in headers and URLs, with the limits measured in xref:crlf-powered-desync-analysis.adoc#_gaps[CRLF-Powered Desync Analysis]: parameter values accept a decoded line break under `default` and `lenient` (`strict` and `paranoid` set `allowLineBreaksInParameterValues` to `false`), and the header and cookie surfaces see only a *raw* line break, never a percent-encoded one
+1. ✓ CRLF injection detection in headers and URLs, with the limits measured in xref:crlf-powered-desync-analysis.adoc#_gaps[CRLF-Powered Desync Analysis]: parameter values accept a decoded line break under `default` and `lenient` (`strict` and `paranoid` set `allowLineBreaksInParameterValues` to `false`); the header and cookie surfaces reject a raw line break under every preset and a percent-encoded one under `default`, `strict` and `paranoid` (`lenient` sets `allowEncodedLineBreaksInHeadersAndCookies` to `true`)
 2. ✓ Control character validation
 3. ✓ Header value syntax validation
 4. ✓ Comprehensive request smuggling pattern testing

@@ -32,8 +32,9 @@
  *   <li><strong>Length and Count Limits</strong> - Maximum input lengths per component type, the
  *       maximum body size, and the parameter, header and cookie counts</li>
  *   <li><strong>Feature Toggles</strong> - Boolean switches such as {@code allowNullBytes},
- *       {@code allowExtendedAscii}, {@code normalizeUnicode}, {@code failOnSuspiciousPatterns} and
- *       the cookie requirements</li>
+ *       {@code allowExtendedAscii}, {@code normalizeUnicode}, {@code failOnSuspiciousPatterns},
+ *       the two line-break policies ({@code allowLineBreaksInParameterValues},
+ *       {@code allowEncodedLineBreaksInHeadersAndCookies}) and the cookie requirements</li>
  *   <li><strong>Literal Block Lists</strong> - {@code blockedPathPatterns} and
  *       {@code blockedParameterNames}, matched as literal strings rather than as patterns</li>
  *   <li><strong>Allow/Block Lists</strong> - {@code allowedHeaderNames} / {@code blockedHeaderNames}
@@ -67,6 +68,10 @@
  *   <li>Conservative length and count limits to prevent DoS attacks (path 4096, parameter
  *       name/value 128/2048, header name/value 128/2048, cookie name/value 128/2048, body 5 MB)</li>
  *   <li>Null bytes, control characters and double encoding are rejected</li>
+ *   <li>A line terminator is rejected in a URL path and in a header or cookie, including the
+ *       percent-encoded {@code %0d} / {@code %0a} in a header or cookie; a CR or LF in a parameter
+ *       value is accepted as form data. {@code strict()} rejects that too, and only
+ *       {@code lenient()} accepts the percent-encoded form in a header or cookie</li>
  *   <li>{@code allowExtendedAscii} is {@code false} - characters 128-255 are rejected, and for
  *       {@code HEADER_VALUE} and {@code BODY} the same flag also rejects all Unicode above 255,
  *       so those two types are ASCII-only until the integrator opts in</li>

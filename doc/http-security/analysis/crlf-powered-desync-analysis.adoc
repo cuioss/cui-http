@@ -32,14 +32,19 @@ preset.
 
 *Status after the analysis.* The paragraph above and the tables under
 xref:#_measured_behaviour[Measured Behaviour] record what was measured at commit `98ab5ae`. The
-gaps are being closed one by one; each gap section states its status.
+gaps were closed one by one afterwards; each gap section states its status.
 
 * xref:#gap-1[GAP-1] - closed: every preset rejects a line break in a URL path
   (xref:../../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).
 * xref:#gap-2[GAP-2] - closed for `strict` and `paranoid`, which reject a line break in a
   parameter value; `default` and `lenient` keep the form-data carve-out by policy.
+* xref:#gap-3[GAP-3] - closed for `default`, `strict` and `paranoid`, which reject a
+  percent-encoded CR or LF in a header or cookie name or value; `lenient` keeps accepting it by
+  policy.
 * xref:#gap-4[GAP-4] - closed: every preset rejects U+2028 and U+2029, percent-encoded in a path
   or parameter and raw in a header value.
+* xref:#gap-5[GAP-5] - left open by decision: `/%20HTTP/1.1` carries no line terminator, and an
+  encoded space is ordinary path data under RFC 3986.
 
 === Method
 
@@ -345,6 +350,19 @@ and the pipeline returns the decoded header block to the caller. A deployment th
 [#gap-3]
 === GAP-3: header and cookie surfaces are blind to an encoded line break (medium, by design)
 
+*Status: closed for `default`, `strict` and `paranoid`.* Under these presets a percent-encoded CR
+or LF (`%0d`, `%0a`) in a header name, header value, content type, cookie name or cookie value is
+rejected with the verdict of the raw character: `INVALID_CHARACTER` for the header types,
+`CONTROL_CHARACTERS` for the cookie types. The library still does not decode these components; the
+rule follows OWASP Core Rule Set rule 921140, which URL-decodes every request header before its
+CR/LF check (xref:../../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).
+It is a policy, the setting `allowEncodedLineBreaksInHeadersAndCookies`: the sequence is valid
+field content under RFC 9110 and dangerous only where a consumer decodes it, so `lenient` keeps
+accepting it and any preset can be derived the other way with
+`withEncodedLineBreaksInHeadersAndCookies(boolean)`. A second encoding layer such as `%250d%250a`
+is literal text after one decoding step and is accepted under every preset. The text below
+describes the behaviour measured before the fix.
+
 `HTTPHeaderValidationPipeline`, `ContentTypeValidationPipeline` and
 `CookiePrefixValidationStage` validate the wire form only and never decode
 (xref:../../adr/0011-CharacterValidationStage_validates_the_wire_form_DecodingStage_owns_decoded-character_safety.adoc[ADR-0011]).
@@ -540,9 +558,11 @@ filters its input.
  nothing else is changed; accepted and returned decoded under `default` and `lenient`, and under
  `strict` and `paranoid` once the carve-out is re-opened
 
-|`RawHeaderAndCookie`
-|Decoded form of the payloads rejected as header value; raw line breaks rejected in header name,
- content type, cookie name and cookie value - under all presets, `lenient` included
+|`HeaderAndCookie`
+|Decoded form of the payloads rejected as header value and cookie value, and raw line breaks
+ rejected in header name, content type and cookie name, under all presets, `lenient` included;
+ the percent-encoded form rejected in the same places under `default`, `strict` and `paranoid`
+ and accepted under `lenient`
 
 |`Mutations`
 |Double-encoded -> `DOUBLE_ENCODING`, overlong -> `INVALID_ENCODING`, NEL ->
@@ -556,7 +576,8 @@ filters its input.
  `default` and `lenient`
 
 |`KnownGaps`
-|Characterization of GAP-1 to GAP-5, see below (closes TG-4, TG-6)
+|Originally the characterization of GAP-1 to GAP-5, see below (closes TG-4, TG-6); after the
+ fixes it holds GAP-5 only
 |===
 
 `KnownGaps` asserts acceptance instead of using `@Disabled`: a disabled test does not notice when
@@ -565,7 +586,7 @@ to be flipped in the same change.
 
 [cols="1,6",options="header"]
 |===
-|Gap |What `KnownGaps` pins as accepted today
+|Gap |State of the pin
 
 |xref:#gap-1[GAP-1]
 |Closed. The pins were flipped: `UrlPath` now asserts the rejection of every generated payload,
@@ -577,8 +598,10 @@ to be flipped in the same change.
  carve-out the policy keeps
 
 |xref:#gap-3[GAP-3]
-|All four presets accept an encoded line break, unchanged, in a header value, header name,
- content type, cookie value and cookie name
+|Closed. The pins were flipped: `HeaderAndCookie` asserts the rejection of an encoded line break
+ in a header value, header name, content type, cookie value and cookie name under `default`,
+ `strict` and `paranoid`, its acceptance under `lenient`, that the verdict follows the setting on
+ a preset derived the other way, and other escapes and a second encoding layer as positive control
 
 |xref:#gap-4[GAP-4]
 |Closed. The pin was flipped: `Mutations` asserts the rejection of both code points, in every
@@ -608,8 +631,8 @@ xref:#gap-6[GAP-6] is behaviour by design and is asserted as such in `Mutations`
 
 === Decisions that follow the suite
 
-These change production behaviour and are deliberately not part of the plan above. Each one is a
-separate change that flips its `KnownGaps` test.
+These change production behaviour and were deliberately not part of the plan above. Each one was
+taken as a separate change that flipped its `KnownGaps` test.
 
 [cols="1,5,3",options="header"]
 |===
@@ -628,9 +651,11 @@ separate change that flips its `KnownGaps` test.
 |Behaviour change for two presets
 
 |GAP-3
-|Opt-in configuration flag that rejects a percent-encoded CR or LF in header and cookie
- components; alternatively document the limitation only
-|Additive
+|*Done* (xref:../../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]),
+ and not as first proposed: the flag `allowEncodedLineBreaksInHeadersAndCookies` exists, but it
+ defaults to rejecting. `default`, `strict` and `paranoid` reject a percent-encoded CR or LF in
+ header and cookie types; `lenient` accepts it
+|Behaviour change for `default`, `strict` and `paranoid`; new record component
 
 |GAP-4
 |*Done* (xref:../../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).

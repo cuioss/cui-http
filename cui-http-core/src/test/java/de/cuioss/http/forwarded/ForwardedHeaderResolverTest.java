@@ -15,6 +15,7 @@
  */
 package de.cuioss.http.forwarded;
 
+import de.cuioss.http.security.config.SecurityConfiguration;
 import de.cuioss.http.security.monitoring.SecurityEventCounter;
 import de.cuioss.test.generator.Generators;
 import de.cuioss.test.generator.TypedGenerator;
@@ -1065,6 +1066,31 @@ class ForwardedHeaderResolverTest {
                     .resolve(headers(Map.of("X-ProxyContextPath", "//attacker.com"))).contextPath());
             LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN,
                     "protocol-relative URL injection");
+        }
+
+        /**
+         * A percent-encoded line break in a forwarded value is dropped whatever the configured
+         * {@code SecurityConfiguration} says about it. Under the default the header-value pipeline
+         * rejects it (ADR-0026); under {@code lenient()}, which admits the sequence in a header
+         * value, the field guards still do - the context-path guard and the host grammar admit no
+         * percent sign. {@link #honorsAndNormalizes()} is the positive control.
+         */
+        @Test
+        @DisplayName("drops a prefix and a host carrying a percent-encoded line break, even under lenient")
+        void dropsPercentEncodedLineBreakUnderEveryConfiguration() {
+            var hostile = headers(Map.of(
+                    "X-Forwarded-Prefix", "/ui%0d%0aX-Injected",
+                    "X-Forwarded-Host", "app.example.com%0d%0aX-Injected"));
+            var lenientResolver = resolver(ForwardedResolverConfig.builder().trustAll(true)
+                    .securityConfig(SecurityConfiguration.lenient()).build());
+
+            for (var forwardedResolver : List.of(trustAllResolver(), lenientResolver)) {
+                var result = forwardedResolver.resolve(hostile);
+
+                assertAll(
+                        () -> assertEquals("", result.contextPath()),
+                        () -> assertTrue(result.host().isEmpty()));
+            }
         }
 
         @Test

@@ -60,7 +60,12 @@ import java.util.function.IntPredicate;
  * decoding for exactly this reason. The header pipelines ({@link ValidationType#HEADER_NAME},
  * {@link ValidationType#HEADER_VALUE}) run this stage with no {@code DecodingStage} at all - header
  * input is not percent-decoded, so the wire form is the only form and there is no decoded-form
- * re-check downstream. The content-type pipeline runs this stage under
+ * re-check downstream. One decoded-form rule is therefore enforced here, on the wire form: a
+ * percent-encoded CR or LF ({@code %0d}, {@code %0a}) in a header or cookie name or value is
+ * rejected with the verdict of the raw character, because a consumer behind this library may
+ * decode what the library does not. It is a policy -
+ * {@link SecurityConfiguration#allowEncodedLineBreaksInHeadersAndCookies()} switches it off, as
+ * {@code lenient()} does (ADR-0026). The content-type pipeline runs this stage under
  * {@link ValidationType#HEADER_VALUE} and likewise pairs it with no {@code DecodingStage}, for the
  * same reason. No {@link ValidationType#BODY} pipeline exists - {@code PipelineFactory.createPipeline}
  * rejects that type.</p>
@@ -92,6 +97,10 @@ import java.util.function.IntPredicate;
  *   <li><strong>Control Character Filtering</strong> - Blocks control characters present literally
  *       in the wire form; in the URL path and parameter pipelines a percent-encoded control
  *       character is caught after decoding by {@link DecodingStage}</li>
+ *   <li><strong>Line Terminators in Headers and Cookies</strong> - Rejects a raw {@code U+2028}
+ *       or {@code U+2029} in a header or cookie name or value under every preset, and a
+ *       percent-encoded CR or LF there unless
+ *       {@code allowEncodedLineBreaksInHeadersAndCookies} is set</li>
  *   <li><strong>Percent Encoding Validation</strong> - Validates hex digit sequences</li>
  *   <li><strong>High-Bit Character Control</strong> - Configurable handling of non-ASCII characters</li>
  * </ul>
@@ -185,6 +194,11 @@ public final class CharacterValidationStage implements HttpSecurityValidator {
     private final IntPredicate allowedChars;
     private final ValidationType validationType;
     private final boolean allowPercentEncoding;
+    /**
+     * Whether a percent-encoded CR or LF is rejected: for a header or cookie type, unless
+     * {@link SecurityConfiguration#allowEncodedLineBreaksInHeadersAndCookies()} admits it.
+     */
+    private final boolean rejectEncodedLineBreaks;
     private final boolean allowNullBytes;
     private final boolean allowControlCharacters;
     private final boolean allowExtendedAscii;
@@ -203,6 +217,7 @@ public final class CharacterValidationStage implements HttpSecurityValidator {
             case URL_PATH, PARAMETER_NAME, PARAMETER_VALUE -> true;
             default -> false;  // HEADER_NAME, HEADER_VALUE and others don't allow percent encoding
         };
+        this.rejectEncodedLineBreaks = isHeaderOrCookieType() && !config.allowEncodedLineBreaksInHeadersAndCookies();
     }
 
     @Override
@@ -238,6 +253,16 @@ public final class CharacterValidationStage implements HttpSecurityValidator {
                 handleNullByte(value, i);
                 i++;
                 continue;
+            }
+
+            // A header or cookie type is never decoded by this library, but a consumer behind it
+            // may decode it. Unless the configuration admits it, a percent-encoded CR or LF there
+            // earns the verdict of the raw one (ADR-0026).
+            if (ch == '%' && rejectEncodedLineBreaks) {
+                int lineBreak = percentEncodedLineBreakAt(value, i);
+                if (lineBreak >= 0) {
+                    handlePercentEncodedLineBreak(value, lineBreak, i);
+                }
             }
 
             // Handle percent encoding
@@ -295,6 +320,48 @@ public final class CharacterValidationStage implements HttpSecurityValidator {
                 .validationType(validationType)
                 .originalInput(value)
                 .detail("Invalid character '" + display + "' (0x" + Integer.toHexString(ch).toUpperCase() + ") at position " + position)
+                .build();
+    }
+
+    /**
+     * Reports the line break a percent-escape at the given position encodes.
+     *
+     * <p>The check is a single decoding step, the one a consumer applies: {@code %0d} and
+     * {@code %0a} in either hex-digit case. A second encoding layer ({@code %250d}) is literal
+     * text after that step and is not matched.</p>
+     *
+     * @param value The input string
+     * @param position The position of a {@code %}
+     * @return {@code '\r'} or {@code '\n'} if the escape encodes that character, otherwise
+     *         {@code -1}
+     */
+    private static int percentEncodedLineBreakAt(String value, int position) {
+        if (position + 2 >= value.length() || value.charAt(position + 1) != '0') {
+            return -1;
+        }
+        return switch (value.charAt(position + 2)) {
+            case 'd', 'D' -> '\r';
+            case 'a', 'A' -> '\n';
+            default -> -1;
+        };
+    }
+
+    /**
+     * Rejects a percent-encoded line break in a header or cookie name or value, with the failure
+     * type the raw character earns for the same validation type.
+     *
+     * @param value The original input string
+     * @param lineBreak The encoded character, {@code '\r'} or {@code '\n'}
+     * @param position The position of the percent sign
+     * @throws UrlSecurityException always
+     */
+    private void handlePercentEncodedLineBreak(String value, int lineBreak, int position)
+            throws UrlSecurityException {
+        throw UrlSecurityException.builder()
+                .failureType(getFailureTypeForCharacter(lineBreak))
+                .validationType(validationType)
+                .originalInput(value)
+                .detail("Percent-encoded line break (U+%04X) at position %d".formatted(lineBreak, position))
                 .build();
     }
 
