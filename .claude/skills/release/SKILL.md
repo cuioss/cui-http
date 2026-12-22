@@ -79,9 +79,9 @@ git checkout main && git pull --ff-only origin main
 ### Step 4 — Create the release branch
 
 Branch name uses the `chore/` prefix. This is a naming convention matching the
-`chore(release): …` commit type, not a CI requirement: the branch-prefix list in
-`maven.yml` (`main`, `feature/*`, `fix/*`, `chore/*`, `release/*`, `dependabot/**`) filters
-only the `push:` trigger, while `pull_request:` (base `main`) and `merge_group:` run the
+`chore(release): …` commit type, not a CI requirement: the branch list on `maven.yml`'s
+`push:` trigger (`main`, `release/*`, `dependabot/**`) does not affect pull requests;
+`pull_request:` (base `main` or `release/*`) and `merge_group:` run the
 `build` check for a pull request from any head-branch prefix:
 
 ```bash
@@ -99,6 +99,10 @@ benchmarks) are all dynamic endpoints — there is **no** per-release badge to h
 
 ### Step 6 — Commit, push, open PR
 
+Before committing, run the pre-commit checks (the quality-gate command in `CLAUDE.md`,
+"Build Commands"). The release PR stays mechanical: if the run rewrites any file, land that
+change through its own PR first, then restart from Step 3.
+
 ```bash
 git add .github/project.yml
 git commit -m "chore(release): prepare release <version>"
@@ -110,7 +114,8 @@ gh pr create --repo cuioss/cui-http --base main \
   --body "Bump current-version to <version>, next-version to <next>-SNAPSHOT. Triggers the automated Release workflow on merge."
 ```
 
-The mechanical release PR carries the `skip-bot-review` label to skip automated bot review.
+The mechanical release PR carries the `skip-bot-review` label so that CodeRabbit skips it.
+Sourcery does not honor the label and still reviews; handle its comments as in Step 8.
 
 
 ### Step 7 — Wait for PR checks (~5–8 min)
@@ -126,7 +131,7 @@ If using a scheduled/loop wait, poll roughly every couple of minutes up to ~8 mi
 
 - If a check fails, read the failing run's log (`gh run view <id> --log-failed`), fix the
   cause on the branch, push, and re-wait. **Never** merge a red PR.
-- If the Gemini reviewer or a human leaves comments (`gh pr view <pr#> --comments`), address
+- If a review bot or a human leaves comments (`gh pr view <pr#> --comments`), address
   them on the branch per the repo's PR-comment protocol in `CLAUDE.md`: reply to and resolve
   every comment; ask the user when uncertain.
 - Re-run Step 7 after any push.
@@ -136,7 +141,9 @@ If using a scheduled/loop wait, poll roughly every couple of minutes up to ~8 mi
 Once checks are green and comments resolved:
 
 ```bash
-gh pr merge <pr#> --repo cuioss/cui-http --squash --delete-branch
+gh pr merge <pr#> --repo cuioss/cui-http --squash
+# main has a merge queue: the command above only queues the PR. Repeat until MERGED:
+gh pr view <pr#> --repo cuioss/cui-http --json state --jq .state
 ```
 Merging this PR (it touches `.github/project.yml`) fires `release.yml` automatically — do
 **not** dispatch the release manually unless the auto-trigger demonstrably did not fire.

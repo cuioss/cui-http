@@ -75,7 +75,7 @@ Annotation hierarchy (preferred order):
 ### Core Requirements
 
 - **Use CuiLogger**: Private static final LOGGER (never slf4j or System.out)
-- **JSpecify Null-Safety**: Use `@Nullable` for nullable fields/parameters/returns; `@NonNull` for explicit non-null guarantees
+- **JSpecify Null-Safety**: Use `@Nullable` for nullable fields/parameters (nullable return values use `Optional`, below); `@NonNull` for explicit non-null guarantees
 - **Lombok Annotations**: `@Builder` for complex objects, `@Value` for immutable objects, `@UtilityClass` for utility classes
 - **Return empty collections** instead of null
 - **Use Optional** for nullable return values
