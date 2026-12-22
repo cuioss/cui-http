@@ -159,8 +159,8 @@ All cuioss repositories have branch protection on `main`. Direct pushes to `main
 2. Commit changes: `git add <files> && git commit -m "<message>"`
 3. Push the branch: `git push -u origin <branch-name>`
 4. Create a PR: `gh pr create --repo cuioss/cui-http --head <branch-name> --base main --title "<title>" --body "<body>"`
-5. Wait for CI + Gemini review (waits until checks complete): `gh pr checks --watch`
-6. **Handle Gemini review comments** — fetch with `gh api repos/cuioss/cui-http/pulls/<pr-number>/comments` and for each:
+5. Wait for CI + bot review (CodeRabbit, Sourcery; waits until checks complete): `gh pr checks --watch`
+6. **Handle review comments** — fetch with `gh api repos/cuioss/cui-http/pulls/<pr-number>/comments` and for each:
    - If clearly valid and fixable: fix it, commit, push, then reply explaining the fix and resolve the comment
    - If disagree or out of scope: reply explaining why, then resolve the comment
    - If uncertain (not 100% confident): **ask the user** before acting
@@ -171,4 +171,4 @@ All cuioss repositories have branch protection on `main`. Direct pushes to `main
 ## Tool Usage
 
 - Use proper tools (Edit, Read, Write) instead of shell commands (echo, cat)
-- Never use Bash for file operations (find, grep, cat, ls) — use Glob, Read, Grep tools instead
+- Use Read rather than `cat`; use the Glob and Grep tools for file search where the session has them, otherwise `find` and `grep` in Bash are fine
