@@ -27,8 +27,15 @@ percent-encoded line break passes them unseen (xref:#gap-3[GAP-3]); and a decode
 U+2029 passes the path and parameter pipelines in every preset (xref:#gap-4[GAP-4]). Before
 this analysis the test suite pinned the path behaviour for `defaults()` only, with
 hand-enumerated values and no generator; the suite of
-xref:#_plan_generator_and_test_suite[the plan] now tests generated path payloads under `strict`,
-`default` and `paranoid` and characterizes their acceptance under `lenient`.
+xref:#_plan_generator_and_test_suite[the plan] now tests generated path payloads under every
+preset.
+
+*Status after the analysis.* The paragraph above and the tables under
+xref:#_measured_behaviour[Measured Behaviour] record what was measured at commit `98ab5ae`. The
+gaps are being closed one by one; each gap section states its status.
+
+* xref:#gap-1[GAP-1] - closed: every preset rejects a line break in a URL path
+  (xref:../../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).
 
 === Method
 
@@ -298,6 +305,10 @@ unless noted.
 [#gap-1]
 === GAP-1: `lenient` accepts line breaks in a URL path (high)
 
+*Status: closed.* A CR or LF in a URL path, raw or percent-encoded, is rejected with
+`CONTROL_CHARACTERS` under every preset (xref:../../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).
+The text below describes the behaviour measured before the fix.
+
 `DecodingStage.decodedControlCharacterForbidden` defers to `allowControlCharacters` for
 `URL_PATH`, and `LENIENT_CONFIGURATION` sets that flag. All path vectors of the article are
 accepted and returned decoded, so `/%20HTTP/1.1%0d%0aTransfer-Encoding:%20chunked%0d%0aX:%20x`
@@ -481,7 +492,7 @@ Location: `.../database/`. Eighteen curated `AttackTestCase` entries, one per ar
 each with `CONTROL_CHARACTERS` as expected failure type and the article section in its
 description. The payloads reproduce the structure of the technique; they are not byte-for-byte
 copies of the article's listings. `CrlfDesyncAttackDatabaseTest` checks the verdict under
-`strict`, `default` and `paranoid`, that the served collection equals the declared constants,
+all four presets, that the served collection equals the declared constants,
 and the constant names with `AttackNameClaims`
 (xref:../../adr/0009-Attack-database_entries_verified_structurally_independent_of_pipeline_short-circuit.adoc[ADR-0009]).
 
@@ -499,9 +510,9 @@ filters its input.
 |Nested class |Assertions
 
 |`UrlPath`
-|Every `Family` x `LineBreak` x `Encoding` rejected with `CONTROL_CHARACTERS` under `strict`,
- `default` and `paranoid`, wire form `PathWireForm.WIRE_CLEAN`; raw line breaks rejected under
- the same presets (closes TG-1, TG-2, TG-3, TG-5)
+|Every `Family` x `LineBreak` x `Encoding` and every database entry rejected with
+ `CONTROL_CHARACTERS` under all four presets, wire form `PathWireForm.WIRE_CLEAN`; raw line
+ breaks rejected under the same presets (closes TG-1, TG-2, TG-3, TG-5)
 
 |`ParameterName`
 |Encoded and raw line breaks rejected with `CONTROL_CHARACTERS` under all four presets
@@ -537,8 +548,8 @@ to be flipped in the same change.
 |Gap |What `KnownGaps` pins as accepted today
 
 |xref:#gap-1[GAP-1]
-|`lenient` accepts every generated path payload and every database entry and returns it with a
- real line break; it also accepts a raw line break in a path
+|Closed. The pins were flipped: `UrlPath` now asserts the rejection of every generated payload,
+ every database entry and a raw line break under all four presets
 
 |xref:#gap-2[GAP-2]
 |All four presets accept every generated parameter value and return it with a real line break
@@ -583,9 +594,10 @@ separate change that flips its `KnownGaps` test.
 |Gap |Proposed change |Compatibility
 
 |GAP-1
-|Reject decoded and raw CR/LF in `URL_PATH` regardless of `allowControlCharacters`, as ADR-0020
- does for headers; new ADR
-|Behaviour change for `lenient` only
+|*Done* (xref:../../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]).
+ Decoded and raw CR/LF are rejected in `URL_PATH` regardless of `allowControlCharacters`, as
+ ADR-0020 does for headers
+|Behaviour change for `lenient` and for custom configurations with `allowControlCharacters(true)`
 
 |GAP-2
 |Set `allowLineBreaksInParameterValues(false)` in `strict` and `paranoid`; keep `default` and

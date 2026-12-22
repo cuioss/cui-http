@@ -78,10 +78,12 @@ so it takes effect only through a directly constructed `LengthValidationStage` f
 | `normalizeUnicode`        | true  | true  | true  | false | `DecodingStage`
 |===
 
-Two character rules hold regardless of these flags: for header and cookie names and values every
+Three character rules hold regardless of these flags: for header and cookie names and values every
 C0 control character except the HTAB a header value admits is rejected whatever
 `allowControlCharacters` says
-(xref:../adr/0020-Header_and_cookie_character_gates_ignore_preset_flags_when_no_later_stage_can_re-check_them.adoc[ADR-0020]),
+(xref:../adr/0020-Header_and_cookie_character_gates_ignore_preset_flags_when_no_later_stage_can_re-check_them.adoc[ADR-0020]);
+a URL path rejects CR and LF, raw and percent-encoded, whatever `allowControlCharacters` says
+(xref:../adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]);
 and `CharacterValidationStage` rejects the C1 range (128-159) for every validation type whatever
 `allowExtendedAscii` says. For `HEADER_VALUE`,
 `allowExtendedAscii` also gates all Unicode above 255, so at the `false` default a header value is

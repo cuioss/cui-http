@@ -350,7 +350,9 @@ public final class SecurityDefaults {
      * </ul>
      *
      * <p>What this preset does relax is its length and count limits and its character rules -
-     * it permits control characters and extended ASCII. Choose it only where that added
+     * it permits control characters and extended ASCII. A line terminator is not among them where
+     * the component has no use for one: a CR or LF in a URL path, raw or percent-encoded, is
+     * rejected under this preset as under every other (ADR-0026). Choose it only where that added
      * compatibility is genuinely required; prefer {@link #DEFAULT_CONFIGURATION} when it is
      * not.</p>
      */

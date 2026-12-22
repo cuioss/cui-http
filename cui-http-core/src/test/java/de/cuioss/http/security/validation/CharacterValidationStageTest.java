@@ -320,6 +320,45 @@ class CharacterValidationStageTest {
     }
 
     /**
+     * A raw CR or LF is never part of a URL path (RFC 3986 admits neither, RFC 9112 forbids
+     * whitespace in the request-target), and a path that carries one ends the request line of every
+     * HTTP/1.1 message it is written into. The verdict therefore does not depend on
+     * {@code allowControlCharacters}: {@code lenient()}, which enables that flag, rejects it like
+     * every other preset (ADR-0026).
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/a\rb", "/a\nb", "/a\r\nX-Injected: 1"})
+    void shouldRejectRawLineBreakInUrlPathUnderEveryPreset(String path) {
+        for (SecurityConfiguration preset : SHARED_GATE_PRESETS) {
+            CharacterValidationStage stage = new CharacterValidationStage(preset, ValidationType.URL_PATH);
+
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class, () -> stage.validate(path),
+                    "A raw line break must be rejected in a URL path under " + preset);
+
+            assertEquals(UrlSecurityFailureType.CONTROL_CHARACTERS, exception.getFailureType());
+            assertEquals(ValidationType.URL_PATH, exception.getValidationType());
+        }
+    }
+
+    /**
+     * Positive control for the rule above: it is scoped to CR and LF. Any other C0 control in a URL
+     * path still follows {@code allowControlCharacters}, so the rule cannot pass by rejecting every
+     * control character under every preset.
+     */
+    @Test
+    void shouldStillHonourAllowControlCharactersForOtherControlsInUrlPath() throws Exception {
+        CharacterValidationStage lenient = new CharacterValidationStage(SecurityConfiguration.lenient(),
+                ValidationType.URL_PATH);
+        CharacterValidationStage defaults = new CharacterValidationStage(SecurityConfiguration.defaults(),
+                ValidationType.URL_PATH);
+        String withVerticalTab = "/a\u000Bb";
+
+        assertEquals(withVerticalTab, lenient.validate(withVerticalTab).orElseThrow());
+        assertEquals(UrlSecurityFailureType.CONTROL_CHARACTERS,
+                assertThrows(UrlSecurityException.class, () -> defaults.validate(withVerticalTab)).getFailureType());
+    }
+
+    /**
      * Positive control for the rule above: the widened rejection runs AFTER the character-set
      * allowance, so HTAB - which {@code RFC7230_HEADER_CHARS} admits - is still accepted in a
      * header value. Without this the rule could pass by rejecting all C0 controls indiscriminately.

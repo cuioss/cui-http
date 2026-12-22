@@ -47,7 +47,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.ArgumentsSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -95,12 +94,8 @@ class CrlfDesyncAttackTest {
     private static final int DRAWS_PER_COORDINATE = 3;
 
     private static final String COORDINATES = "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinates";
-    private static final String COORDINATES_UNDER_REJECTING_PRESETS =
-            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinatesUnderRejectingPresets";
     private static final String COORDINATES_UNDER_ALL_PRESETS =
             "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinatesUnderAllPresets";
-    private static final String LINE_BREAKS_UNDER_REJECTING_PRESETS =
-            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#lineBreaksUnderRejectingPresets";
     private static final String LINE_BREAKS_UNDER_ALL_PRESETS =
             "de.cuioss.http.security.tests.CrlfDesyncAttackTest#lineBreaksUnderAllPresets";
     private static final String SETTLED_MUTATION_SPELLINGS_UNDER_ALL_PRESETS =
@@ -120,11 +115,6 @@ class CrlfDesyncAttackTest {
                 case LENIENT -> SecurityConfiguration.lenient();
             };
         }
-
-        /** Whether the preset forbids control characters, and with them a line break in a URL path. */
-        boolean rejectsLineBreakInPath() {
-            return this != LENIENT;
-        }
     }
 
     static Stream<Arguments> coordinates() {
@@ -139,11 +129,6 @@ class CrlfDesyncAttackTest {
         return coordinates.stream();
     }
 
-    static Stream<Arguments> coordinatesUnderRejectingPresets() {
-        return Stream.of(Preset.values()).filter(Preset::rejectsLineBreakInPath)
-                .flatMap(CrlfDesyncAttackTest::coordinatesUnder);
-    }
-
     static Stream<Arguments> coordinatesUnderAllPresets() {
         return Stream.of(Preset.values()).flatMap(CrlfDesyncAttackTest::coordinatesUnder);
     }
@@ -151,11 +136,6 @@ class CrlfDesyncAttackTest {
     private static Stream<Arguments> coordinatesUnder(Preset preset) {
         return coordinates().map(coordinate -> Arguments.of(preset, coordinate.get()[0], coordinate.get()[1],
                 coordinate.get()[2]));
-    }
-
-    static Stream<Arguments> lineBreaksUnderRejectingPresets() {
-        return Stream.of(Preset.values()).filter(Preset::rejectsLineBreakInPath)
-                .flatMap(CrlfDesyncAttackTest::lineBreaksUnder);
     }
 
     static Stream<Arguments> lineBreaksUnderAllPresets() {
@@ -196,8 +176,8 @@ class CrlfDesyncAttackTest {
     class UrlPath {
 
         @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
-        @MethodSource(COORDINATES_UNDER_REJECTING_PRESETS)
-        @DisplayName("rejects every technique in every line-break spelling and encoding")
+        @MethodSource(COORDINATES_UNDER_ALL_PRESETS)
+        @DisplayName("every preset rejects every technique in every line-break spelling and encoding")
         void shouldRejectEveryTechniqueInEverySpelling(Preset preset, Family family, LineBreak lineBreak,
                 Encoding encoding) {
             CrlfDesyncAttackGenerator generator = new CrlfDesyncAttackGenerator(Surface.URL_PATH);
@@ -211,6 +191,18 @@ class CrlfDesyncAttackTest {
         }
 
         @ParameterizedTest
+        @EnumSource(Preset.class)
+        @DisplayName("every preset rejects every database entry")
+        void shouldRejectEveryDatabaseEntry(Preset preset) {
+            List<AttackTestCase> entries = new CrlfDesyncAttackDatabase().streamTestCases().toList();
+            assertFalse(entries.isEmpty(), "The database must serve entries");
+            for (AttackTestCase entry : entries) {
+                assertRejected(counter -> new URLPathValidationPipeline(preset.configuration(), counter),
+                        entry.attackString(), entry.expectedFailureType());
+            }
+        }
+
+        @ParameterizedTest
         @TypeGeneratorSource(value = CrlfDesyncAttackGenerator.class, count = 200)
         @DisplayName("rejects randomly drawn path payloads at the default configuration")
         void shouldRejectRandomlyDrawnPayloads(String path) {
@@ -219,8 +211,8 @@ class CrlfDesyncAttackTest {
         }
 
         @ParameterizedTest(name = "{0}: {1}")
-        @MethodSource(LINE_BREAKS_UNDER_REJECTING_PRESETS)
-        @DisplayName("rejects a raw line break wherever control characters are forbidden")
+        @MethodSource(LINE_BREAKS_UNDER_ALL_PRESETS)
+        @DisplayName("every preset rejects a raw line break")
         void shouldRejectRawLineBreak(Preset preset, LineBreak lineBreak) {
             assertRejected(counter -> new URLPathValidationPipeline(preset.configuration(), counter),
                     "/a" + lineBreak.raw() + "X-Injected:1", UrlSecurityFailureType.CONTROL_CHARACTERS);
@@ -437,37 +429,6 @@ class CrlfDesyncAttackTest {
     @Nested
     @DisplayName("Known gaps (characterization of current behaviour)")
     class KnownGaps {
-
-        @ParameterizedTest(name = "{0} / {1} / {2}")
-        @MethodSource(COORDINATES)
-        @DisplayName("GAP-1: lenient accepts every path payload and returns it with a real line break")
-        void shouldAcceptEveryPathPayloadUnderLenient(Family family, LineBreak lineBreak, Encoding encoding) {
-            String path = new CrlfDesyncAttackGenerator(Surface.URL_PATH).generate(family, lineBreak, encoding);
-            String returned = assertAccepted(
-                    counter -> new URLPathValidationPipeline(SecurityConfiguration.lenient(), counter), path);
-            assertTrue(returned.contains(lineBreak.raw()),
-                    () -> "GAP-1: the returned path carries the decoded line break: " + visible(returned));
-        }
-
-        @ParameterizedTest
-        @ArgumentsSource(CrlfDesyncAttackDatabase.ArgumentsProvider.class)
-        @DisplayName("GAP-1: lenient accepts every database entry")
-        void shouldAcceptEveryDatabaseEntryUnderLenient(AttackTestCase testCase) {
-            String returned = assertAccepted(
-                    counter -> new URLPathValidationPipeline(SecurityConfiguration.lenient(), counter),
-                    testCase.attackString());
-            assertTrue(carriesLineBreak(returned),
-                    () -> "GAP-1: the returned path carries the decoded line break: " + visible(returned));
-        }
-
-        @ParameterizedTest
-        @EnumSource(LineBreak.class)
-        @DisplayName("GAP-1: lenient accepts a raw line break in a path")
-        void shouldAcceptRawLineBreakInLenientPath(LineBreak lineBreak) {
-            String path = "/a" + lineBreak.raw() + "X-Injected:1";
-            assertEquals(path, assertAccepted(
-                    counter -> new URLPathValidationPipeline(SecurityConfiguration.lenient(), counter), path));
-        }
 
         @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
         @MethodSource(COORDINATES_UNDER_ALL_PRESETS)

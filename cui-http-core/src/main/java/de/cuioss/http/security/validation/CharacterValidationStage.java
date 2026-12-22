@@ -386,6 +386,13 @@ public final class CharacterValidationStage implements HttpSecurityValidator {
             if ((ch == '\r' || ch == '\n') && isHeaderOrCookieType()) {
                 return false;
             }
+            // CR/LF can never appear in a URL path either: RFC 3986 admits neither and RFC 9112
+            // forbids whitespace in the request-target. A path that carries one ends the request
+            // line of every HTTP/1.1 message it is written into (request splitting, CWE-93/CWE-113),
+            // so the verdict does not depend on allowControlCharacters (ADR-0026).
+            if ((ch == '\r' || ch == '\n') && validationType == ValidationType.URL_PATH) {
+                return false;
+            }
             // Always allow common whitespace characters that are in the base character set.
             // This is what keeps HTAB legal in a header value (RFC7230_HEADER_CHARS admits it),
             // and it deliberately runs BEFORE the header rule below.

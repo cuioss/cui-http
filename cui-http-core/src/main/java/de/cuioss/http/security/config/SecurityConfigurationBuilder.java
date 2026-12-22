@@ -305,6 +305,12 @@ public class SecurityConfigurationBuilder {
     /**
      * Sets whether control characters are allowed in content.
      *
+     * <p>The flag does not reach every control character. Whatever it is set to, header and cookie
+     * names and values and parameter names reject every C0 control character other than the HTAB a
+     * header value admits, a URL path rejects CR and LF, raw and percent-encoded (ADR-0026), and
+     * the C1 range is rejected for every validation type. Line breaks in parameter values have
+     * their own flag, {@link #allowLineBreaksInParameterValues(boolean)}.</p>
+     *
      * @param allow true to allow control characters, false to block them
      * @return This builder for method chaining
      */

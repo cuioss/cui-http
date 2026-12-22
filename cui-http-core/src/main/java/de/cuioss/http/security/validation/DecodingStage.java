@@ -537,8 +537,9 @@ ValidationType validationType) implements HttpSecurityValidator {
      *       {@code U+007F}-{@code U+009F}) - always rejected for header names/values and cookie
      *       names/values (they travel inside HTTP headers, so a decoded control character is a
      *       response-splitting / header-injection vector) and for parameter <em>names</em>
-     *       (structural). For URL paths, rejected unless control characters are explicitly
-     *       allowed. Parameter <em>values</em> and bodies tolerate CR, LF and TAB because those
+     *       (structural). For URL paths, CR and LF are always rejected (ADR-0026) and every other
+     *       control character is rejected unless control characters are explicitly allowed.
+     *       Parameter <em>values</em> and bodies tolerate CR, LF and TAB because those
      *       are legitimate form data, but reject the remaining control characters unless
      *       explicitly allowed. The offending code point is reported in escaped {@code U+XXXX}
      *       form so no raw control character reaches a log.</li>
@@ -692,9 +693,12 @@ ValidationType validationType) implements HttpSecurityValidator {
      * <p>Header and cookie names/values all travel inside HTTP headers, and a parameter name is
      * structural, so any decoded control character in those contexts is a response-splitting or
      * injection vector and is rejected unconditionally - {@code allowControlCharacters} does not
-     * relax them. URL paths honour {@code allowControlCharacters}. Parameter values and bodies
-     * carry form data, in which CR, LF and TAB are legitimate content; every other control
-     * character is rejected there unless {@code allowControlCharacters} is set.</p>
+     * relax them. URL paths honour {@code allowControlCharacters} for every control character
+     * except CR and LF, which are rejected unconditionally: a path has no legitimate use for a
+     * line terminator, and a forwarded path that carries one ends the request line (ADR-0026).
+     * Parameter values and bodies carry form data, in which CR, LF and TAB are legitimate content;
+     * every other control character is rejected there unless {@code allowControlCharacters} is
+     * set.</p>
      *
      * <h3>Threat model: the CR/LF carve-out for PARAMETER_VALUE and BODY</h3>
      * <p><strong>Decoded CR and LF are allowed by default for
@@ -754,7 +758,7 @@ ValidationType validationType) implements HttpSecurityValidator {
         }
         return switch (validationType) {
             case HEADER_NAME, HEADER_VALUE, COOKIE_NAME, COOKIE_VALUE, PARAMETER_NAME -> true;
-            case URL_PATH -> !config.allowControlCharacters();
+            case URL_PATH -> isLineBreak(cp) || !config.allowControlCharacters();
             case BODY -> !isFormDataWhitespace(cp) && !config.allowControlCharacters();
             case PARAMETER_VALUE -> isLineBreak(cp)
                     ? !config.allowLineBreaksInParameterValues()

@@ -67,7 +67,9 @@ import java.util.Set;
  * @param maxCookieValueLength Maximum allowed cookie value length in characters (positive)
  * @param maxBodySize Maximum allowed body size in bytes (non-negative)
  * @param allowNullBytes Whether null bytes are allowed in content
- * @param allowControlCharacters Whether control characters are allowed in content
+ * @param allowControlCharacters Whether control characters are allowed in content. It does not
+ *        relax the unconditional rules: header and cookie names and values and parameter names
+ *        reject them regardless, and a URL path rejects CR and LF regardless (ADR-0026)
  * @param allowLineBreaksInParameterValues Whether decoded CR ({@code U+000D}) and LF
  *        ({@code U+000A}) are tolerated inside query-parameter values. <strong>Defaults to
  *        {@code true} in every preset</strong>, which preserves the historical behaviour; set it to
