@@ -61,6 +61,11 @@ class ForwardedHeaderResolverTest {
         return resolver(ForwardedResolverConfig.builder().trustAll(true).build());
     }
 
+    private static ForwardedHeaderResolver lenientResolver() {
+        return resolver(ForwardedResolverConfig.builder().trustAll(true)
+                .securityConfig(SecurityConfiguration.lenient()).build());
+    }
+
     @Nested
     @DisplayName("Constructor")
     class Constructor {
@@ -1069,28 +1074,44 @@ class ForwardedHeaderResolverTest {
         }
 
         /**
-         * A percent-encoded line break in a forwarded value is dropped whatever the configured
-         * {@code SecurityConfiguration} says about it. Under the default the header-value pipeline
-         * rejects it (ADR-0026); under {@code lenient()}, which admits the sequence in a header
-         * value, the field guards still do - the context-path guard and the host grammar admit no
-         * percent sign. {@link #honorsAndNormalizes()} is the positive control.
+         * A selected token that itself carries a percent-encoded line break is dropped whatever
+         * the configured {@code SecurityConfiguration} says about it. Under the default the
+         * header-value pipeline rejects the header (ADR-0026); under {@code lenient()}, which
+         * admits the sequence in a header value, the field guards still reject the token - the
+         * context-path guard and the host grammar admit no percent sign.
+         * {@link #honorsAndNormalizes()} is the positive control.
          */
         @Test
-        @DisplayName("drops a prefix and a host carrying a percent-encoded line break, even under lenient")
-        void dropsPercentEncodedLineBreakUnderEveryConfiguration() {
+        @DisplayName("drops a prefix and a host token carrying a percent-encoded line break, even under lenient")
+        void dropsPercentEncodedLineBreakInTheSelectedTokenUnderEveryConfiguration() {
             var hostile = headers(Map.of(
                     "X-Forwarded-Prefix", "/ui%0d%0aX-Injected",
                     "X-Forwarded-Host", "app.example.com%0d%0aX-Injected"));
-            var lenientResolver = resolver(ForwardedResolverConfig.builder().trustAll(true)
-                    .securityConfig(SecurityConfiguration.lenient()).build());
 
-            for (var forwardedResolver : List.of(trustAllResolver(), lenientResolver)) {
+            for (var forwardedResolver : List.of(trustAllResolver(), lenientResolver())) {
                 var result = forwardedResolver.resolve(hostile);
 
                 assertAll(
                         () -> assertEquals("", result.contextPath()),
                         () -> assertTrue(result.host().isEmpty()));
             }
+        }
+
+        /**
+         * The pipeline judges the whole header value, the field guard only the selected
+         * nearest-hop token. So the setting does decide the outcome when the sequence sits in a
+         * token that is <em>not</em> selected: the default drops the whole header, a configuration
+         * that admits the sequence honors the clean nearest-hop token.
+         */
+        @Test
+        @DisplayName("an encoded line break in an earlier hop drops the header by default and not under lenient")
+        void encodedLineBreakInAnEarlierHopFollowsTheSetting() {
+            var earlierHopTainted = headers(Map.of("X-Forwarded-Host", "bad%0d%0a.example, app.example.com"));
+
+            assertTrue(trustAllResolver().resolve(earlierHopTainted).host().isEmpty(),
+                    "the default rejects the header value as a whole");
+            assertEquals("app.example.com", lenientResolver().resolve(earlierHopTainted).host().orElseThrow(),
+                    "lenient admits the header value, and the selected token is clean");
         }
 
         @Test
@@ -1352,6 +1373,29 @@ class ForwardedHeaderResolverTest {
                     () -> assertEquals("203.0.113.7", result.clientIp().orElseThrow()));
             LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "failed security sanitization");
             LogAsserts.assertNoLogMessagePresent(TestLogLevel.WARN, "sources disagree");
+        }
+
+        /**
+         * A percent-encoded line break is one more reason for the header-value pipeline to reject
+         * a {@code Forwarded} header (ADR-0026), and it takes the path of every other rejection: no
+         * directive is read from a value that never sanitized, so the header contests no field. The
+         * raw-CRLF {@link #REJECTED} value is the reference this is compared against.
+         */
+        @Test
+        @DisplayName("a Forwarded header rejected for an encoded line break is treated like any other rejected one")
+        void forwardedRejectedForEncodedLineBreakSuppressesNoDeFactoField() {
+            var withRawLineBreak = proxyAwareResolver().resolve(headers(Map.of(
+                    "X-Forwarded-Host", "app.example.com",
+                    "Forwarded", REJECTED)));
+            var withEncodedLineBreak = proxyAwareResolver().resolve(headers(Map.of(
+                    "X-Forwarded-Host", "app.example.com",
+                    "Forwarded", "host=attacker.example;ext=a%0d%0ab")));
+
+            assertAll(
+                    () -> assertEquals("app.example.com", withEncodedLineBreak.host().orElseThrow()),
+                    () -> assertEquals(withRawLineBreak, withEncodedLineBreak,
+                            "the encoded spelling must not open a path the raw one does not take"));
+            LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "failed security sanitization");
         }
 
         @Test

@@ -424,10 +424,7 @@ public final class CharacterValidationStage implements HttpSecurityValidator {
      * so CR/LF in any of them is a response-splitting vector.
      */
     private boolean isHeaderOrCookieType() {
-        return validationType == ValidationType.HEADER_NAME
-                || validationType == ValidationType.HEADER_VALUE
-                || validationType == ValidationType.COOKIE_NAME
-                || validationType == ValidationType.COOKIE_VALUE;
+        return validationType.isHeader() || validationType.isCookie();
     }
 
     /**

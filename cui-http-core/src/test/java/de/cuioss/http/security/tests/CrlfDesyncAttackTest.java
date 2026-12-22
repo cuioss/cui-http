@@ -518,13 +518,14 @@ class CrlfDesyncAttackTest {
             }
         }
 
-        @ParameterizedTest(name = "{0} / {1} / {2}")
-        @MethodSource(COORDINATES)
-        @DisplayName("cookie value rejects every decoded payload")
-        void shouldRejectDecodedPayloadAsCookieValue(Family family, LineBreak lineBreak, Encoding encoding) {
+        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
+        @MethodSource(COORDINATES_UNDER_ALL_PRESETS)
+        @DisplayName("cookie value rejects every decoded payload under every preset")
+        void shouldRejectDecodedPayloadAsCookieValue(Preset preset, Family family, LineBreak lineBreak,
+                Encoding encoding) {
             String decoded = CrlfDesyncAttackGenerator.decode(
                     new CrlfDesyncAttackGenerator(Surface.COOKIE_VALUE).generate(family, lineBreak, encoding));
-            CookiePrefixValidationStage stage = new CookiePrefixValidationStage();
+            CookiePrefixValidationStage stage = new CookiePrefixValidationStage(preset.configuration());
             assertThrows(UrlSecurityException.class, () -> stage.validateCookie(new Cookie("sess", decoded, "")),
                     () -> "A cookie value with a raw line break must be rejected: " + visible(decoded));
         }
