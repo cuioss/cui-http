@@ -22,6 +22,7 @@ import de.cuioss.http.security.exceptions.UrlSecurityException;
 import de.cuioss.http.security.monitoring.SecurityEventCounter;
 import de.cuioss.http.security.pipeline.URLPathValidationPipeline;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.ArgumentsSource;
@@ -155,5 +156,20 @@ class CrlfDesyncAttackDatabaseTest {
 
     static Stream<Arguments> declaredEntries() {
         return AttackDatabaseEntries.declaredEntries(CrlfDesyncAttackDatabase.class);
+    }
+
+    /**
+     * The database serves exactly its declared constants. A constant that is declared but left out
+     * of the served collection would otherwise skip every pipeline test without a failure.
+     */
+    @Test
+    @DisplayName("The database serves every declared entry exactly once")
+    void shouldServeEveryDeclaredEntryExactlyOnce() {
+        List<String> declared = declaredEntries().map(entry -> (String) entry.get()[1]).sorted().toList();
+        List<String> served = new CrlfDesyncAttackDatabase().streamTestCases()
+                .map(AttackTestCase::attackString).sorted().toList();
+
+        assertFalse(declared.isEmpty(), "The database must declare entries");
+        assertEquals(declared, served, "Served entries must equal the declared constants, each exactly once");
     }
 }

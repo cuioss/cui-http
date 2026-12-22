@@ -60,6 +60,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -158,33 +159,37 @@ class AllGeneratorsIntegrationTest {
     private static final Set<String> SYSTEM_PATHS = Set.of("/health", "/metrics", "/status", "/info");
 
     /**
-     * The arms of every {@link CrlfDesyncAttackGenerator} registration: each line-break spelling
-     * and both encodings. The header- and cookie-shaped registrations claim their verdict for the
-     * percent-decoded value, because that is the form in which the value is an attack on those
-     * surfaces - their pipelines do not decode.
+     * One arm per {@link LineBreak} and per {@link CrlfDesyncAttackGenerator.Encoding} of
+     * {@link CrlfDesyncAttackGenerator}. The arms are derived from the enums, so a constant added to
+     * either of them is an arm that must be reached. The header- and cookie-shaped registrations
+     * claim their verdict for the percent-decoded value, because that is the form in which the
+     * value is an attack on those surfaces - their pipelines do not decode.
      */
-    private static final Map<String, Predicate<String>> CRLF_DESYNC_ARMS = Map.of(
-            "crlf-lower", value -> CrlfDesyncAttackGenerator.lineBreakOf(value) == LineBreak.CRLF_LOWER,
-            "crlf-upper", value -> CrlfDesyncAttackGenerator.lineBreakOf(value) == LineBreak.CRLF_UPPER,
-            "crlf-mixed", value -> CrlfDesyncAttackGenerator.lineBreakOf(value) == LineBreak.CRLF_MIXED,
-            "bare-line-feed", value -> CrlfDesyncAttackGenerator.lineBreakOf(value) == LineBreak.BARE_LF,
-            "bare-carriage-return", value -> CrlfDesyncAttackGenerator.lineBreakOf(value) == LineBreak.BARE_CR,
-            "reversed", value -> CrlfDesyncAttackGenerator.lineBreakOf(value) == LineBreak.REVERSED,
-            "minimally-encoded",
-            value -> CrlfDesyncAttackGenerator.encodingOf(value) == CrlfDesyncAttackGenerator.Encoding.MINIMAL,
-            "fully-encoded",
-            value -> CrlfDesyncAttackGenerator.encodingOf(value) == CrlfDesyncAttackGenerator.Encoding.FULL);
+    private static final Map<String, Predicate<String>> CRLF_DESYNC_ARMS = crlfDesyncArms();
 
-    /** One arm per {@link Mutation} of {@link LineBreakMutationGenerator}. */
-    private static final Map<String, Predicate<String>> LINE_BREAK_MUTATION_ARMS = Map.of(
-            "double-encoded", value -> LineBreakMutationGenerator.mutationOf(value) == Mutation.DOUBLE_ENCODED,
-            "nested-double-encoded",
-            value -> LineBreakMutationGenerator.mutationOf(value) == Mutation.NESTED_DOUBLE_ENCODED,
-            "overlong-utf8", value -> LineBreakMutationGenerator.mutationOf(value) == Mutation.OVERLONG_UTF8,
-            "next-line", value -> LineBreakMutationGenerator.mutationOf(value) == Mutation.NEXT_LINE,
-            "line-separator", value -> LineBreakMutationGenerator.mutationOf(value) == Mutation.LINE_SEPARATOR,
-            "truncation-lookalike",
-            value -> LineBreakMutationGenerator.mutationOf(value) == Mutation.TRUNCATION_LOOKALIKE);
+    /**
+     * One arm per {@link Mutation} of {@link LineBreakMutationGenerator}, derived from the enum.
+     */
+    private static final Map<String, Predicate<String>> LINE_BREAK_MUTATION_ARMS = lineBreakMutationArms();
+
+    private static Map<String, Predicate<String>> crlfDesyncArms() {
+        Map<String, Predicate<String>> arms = new HashMap<>();
+        for (LineBreak lineBreak : LineBreak.values()) {
+            arms.put("line-break " + lineBreak, value -> CrlfDesyncAttackGenerator.lineBreakOf(value) == lineBreak);
+        }
+        for (CrlfDesyncAttackGenerator.Encoding encoding : CrlfDesyncAttackGenerator.Encoding.values()) {
+            arms.put("encoding " + encoding, value -> CrlfDesyncAttackGenerator.encodingOf(value) == encoding);
+        }
+        return Map.copyOf(arms);
+    }
+
+    private static Map<String, Predicate<String>> lineBreakMutationArms() {
+        Map<String, Predicate<String>> arms = new HashMap<>();
+        for (Mutation mutation : Mutation.values()) {
+            arms.put("mutation " + mutation, value -> LineBreakMutationGenerator.mutationOf(value) == mutation);
+        }
+        return Map.copyOf(arms);
+    }
 
     /** The one verdict a production route reaches for a value. */
     private enum Verdict {

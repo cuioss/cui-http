@@ -429,6 +429,8 @@ public class CrlfDesyncAttackGenerator implements TypedGenerator<String> {
      *
      * @param payload a value produced by this generator, must not be null
      * @return {@code payload} with every percent-escape replaced by the character it encodes
+     * @throws IllegalArgumentException if {@code payload} holds a truncated or non-hexadecimal
+     *         percent-escape, which no value of this generator does
      */
     public static String decode(String payload) {
         return percentDecode(payload);
@@ -440,7 +442,13 @@ public class CrlfDesyncAttackGenerator implements TypedGenerator<String> {
         while (index < value.length()) {
             char character = value.charAt(index);
             if (character == '%') {
-                decoded.append((char) Integer.parseInt(value.substring(index + 1, index + 3), 16));
+                int high = index + 2 < value.length() ? Character.digit(value.charAt(index + 1), 16) : -1;
+                int low = index + 2 < value.length() ? Character.digit(value.charAt(index + 2), 16) : -1;
+                if (high < 0 || low < 0) {
+                    throw new IllegalArgumentException(
+                            "Not a value of this generator, malformed percent-escape at index " + index + ": " + value);
+                }
+                decoded.append((char) (high * 16 + low));
                 index += 3;
             } else {
                 decoded.append(character);

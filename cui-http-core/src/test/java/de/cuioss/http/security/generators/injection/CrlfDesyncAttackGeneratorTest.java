@@ -39,6 +39,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -201,6 +202,15 @@ class CrlfDesyncAttackGeneratorTest {
                         () -> CrlfDesyncAttackGenerator.encodingOf("/api/users")),
                 () -> assertThrows(IllegalArgumentException.class,
                         () -> CrlfDesyncAttackGenerator.lineBreakOf("/api%20users")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/a%", "/a%0", "/a%zz", "/a%0g", "/a%0d%0aX:%2"})
+    @DisplayName("Should refuse a malformed percent-escape when decoding")
+    void shouldRefuseMalformedPercentEscape(String malformed) {
+        var exception = assertThrows(IllegalArgumentException.class, () -> CrlfDesyncAttackGenerator.decode(malformed));
+        assertTrue(exception.getMessage().contains("malformed percent-escape"),
+                () -> "The refusal must name its reason: " + exception.getMessage());
     }
 
     @Test

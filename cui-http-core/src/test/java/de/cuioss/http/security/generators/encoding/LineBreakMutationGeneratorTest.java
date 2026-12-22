@@ -26,6 +26,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -104,6 +106,37 @@ class LineBreakMutationGeneratorTest {
                         () -> LineBreakMutationGenerator.mutationOf("/api/users")),
                 () -> assertThrows(IllegalArgumentException.class,
                         () -> LineBreakMutationGenerator.mutationOf("/a%0d%0aX-Injected:%201")));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mutation.class)
+    @DisplayName("Should write exactly the requested spelling, in the requested case")
+    void shouldGenerateTheRequestedSpelling(Mutation mutation) {
+        assertFalse(mutation.spellings().isEmpty(), () -> mutation + " must declare a spelling");
+        for (LineBreakMutationGenerator generator : List.of(new LineBreakMutationGenerator(),
+                new LineBreakMutationGenerator.ForParameterValue())) {
+            for (String lowerCase : mutation.spellings()) {
+                for (String spelling : List.of(lowerCase, lowerCase.toUpperCase(Locale.ROOT))) {
+                    String value = generator.generate(mutation, spelling);
+                    assertTrue(value.contains(spelling),
+                            () -> "The value must carry the spelling as given: " + spelling + " in " + value);
+                    assertEquals(mutation, LineBreakMutationGenerator.mutationOf(value),
+                            () -> "The fingerprint must read the requested mutation back: " + value);
+                    assertMutatedLineBreakOnly(value);
+                }
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("Should refuse a spelling that belongs to another mutation")
+    void shouldRefuseForeignSpelling() {
+        LineBreakMutationGenerator generator = new LineBreakMutationGenerator();
+        assertAll(
+                () -> assertThrows(IllegalArgumentException.class,
+                        () -> generator.generate(Mutation.NEXT_LINE, "%e2%80%a8")),
+                () -> assertThrows(IllegalArgumentException.class,
+                        () -> generator.generate(Mutation.DOUBLE_ENCODED, "%0d%0a")));
     }
 
     @Test

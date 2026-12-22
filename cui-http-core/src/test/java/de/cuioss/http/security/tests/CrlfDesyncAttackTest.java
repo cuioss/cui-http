@@ -51,8 +51,11 @@ import org.junit.jupiter.params.provider.ArgumentsSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.stream.Stream;
 
@@ -100,8 +103,10 @@ class CrlfDesyncAttackTest {
             "de.cuioss.http.security.tests.CrlfDesyncAttackTest#lineBreaksUnderRejectingPresets";
     private static final String LINE_BREAKS_UNDER_ALL_PRESETS =
             "de.cuioss.http.security.tests.CrlfDesyncAttackTest#lineBreaksUnderAllPresets";
-    private static final String SETTLED_MUTATIONS_UNDER_ALL_PRESETS =
-            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#settledMutationsUnderAllPresets";
+    private static final String SETTLED_MUTATION_SPELLINGS_UNDER_ALL_PRESETS =
+            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#settledMutationSpellingsUnderAllPresets";
+    private static final String LINE_SEPARATOR_SPELLINGS_UNDER_ALL_PRESETS =
+            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#lineSeparatorSpellingsUnderAllPresets";
 
     /** The four presets of {@link SecurityConfiguration}. */
     enum Preset {
@@ -162,14 +167,28 @@ class CrlfDesyncAttackTest {
     }
 
     /**
-     * Every mutation whose verdict is settled. {@link Mutation#LINE_SEPARATOR} is left out: its
-     * acceptance is GAP-4 and is asserted by {@link KnownGaps}.
+     * Every spelling, in lower and upper case, of every mutation whose verdict is settled.
+     * {@link Mutation#LINE_SEPARATOR} is left out: its acceptance is GAP-4 and is asserted by
+     * {@link KnownGaps}.
      */
-    static Stream<Arguments> settledMutationsUnderAllPresets() {
+    static Stream<Arguments> settledMutationSpellingsUnderAllPresets() {
         return Stream.of(Preset.values())
                 .flatMap(preset -> Stream.of(Mutation.values())
                         .filter(mutation -> mutation != Mutation.LINE_SEPARATOR)
-                        .map(mutation -> Arguments.of(preset, mutation)));
+                        .flatMap(mutation -> spellingsInBothCases(mutation)
+                                .map(spelling -> Arguments.of(preset, mutation, spelling))));
+    }
+
+    /** Every spelling of {@link Mutation#LINE_SEPARATOR}, in lower and upper case. */
+    static Stream<Arguments> lineSeparatorSpellingsUnderAllPresets() {
+        return Stream.of(Preset.values())
+                .flatMap(preset -> spellingsInBothCases(Mutation.LINE_SEPARATOR)
+                        .map(spelling -> Arguments.of(preset, spelling)));
+    }
+
+    private static Stream<String> spellingsInBothCases(Mutation mutation) {
+        return mutation.spellings().stream()
+                .flatMap(spelling -> Stream.of(spelling, spelling.toUpperCase(Locale.ROOT)));
     }
 
     @Nested
@@ -317,42 +336,45 @@ class CrlfDesyncAttackTest {
     @DisplayName("Mutated line breaks")
     class Mutations {
 
-        @ParameterizedTest(name = "{0}: {1}")
-        @MethodSource(SETTLED_MUTATIONS_UNDER_ALL_PRESETS)
-        @DisplayName("each mutation earns its verdict in a URL path under every preset")
-        void shouldJudgeMutationInPath(Preset preset, Mutation mutation) {
+        @ParameterizedTest(name = "{0}: {1} {2}")
+        @MethodSource(SETTLED_MUTATION_SPELLINGS_UNDER_ALL_PRESETS)
+        @DisplayName("every spelling of each mutation earns its verdict in a URL path under every preset")
+        void shouldJudgeMutationInPath(Preset preset, Mutation mutation, String spelling) {
             LineBreakMutationGenerator generator = new LineBreakMutationGenerator();
             for (int draw = 0; draw < DRAWS_PER_COORDINATE; draw++) {
                 assertMutationVerdict(counter -> new URLPathValidationPipeline(preset.configuration(), counter),
-                        mutation, generator.generate(mutation));
+                        mutation, spelling, generator.generate(mutation, spelling));
             }
         }
 
-        @ParameterizedTest(name = "{0}: {1}")
-        @MethodSource(SETTLED_MUTATIONS_UNDER_ALL_PRESETS)
-        @DisplayName("each mutation earns its verdict in a parameter value under every preset")
-        void shouldJudgeMutationInParameterValue(Preset preset, Mutation mutation) {
+        @ParameterizedTest(name = "{0}: {1} {2}")
+        @MethodSource(SETTLED_MUTATION_SPELLINGS_UNDER_ALL_PRESETS)
+        @DisplayName("every spelling of each mutation earns its verdict in a parameter value under every preset")
+        void shouldJudgeMutationInParameterValue(Preset preset, Mutation mutation, String spelling) {
             LineBreakMutationGenerator generator = new LineBreakMutationGenerator.ForParameterValue();
             for (int draw = 0; draw < DRAWS_PER_COORDINATE; draw++) {
                 assertMutationVerdict(counter -> new URLParameterValidationPipeline(preset.configuration(), counter),
-                        mutation, generator.generate(mutation));
+                        mutation, spelling, generator.generate(mutation, spelling));
             }
         }
 
-        private void assertMutationVerdict(PipelineFactoryMethod pipeline, Mutation mutation, String value) {
+        private void assertMutationVerdict(PipelineFactoryMethod pipeline, Mutation mutation, String spelling,
+                String value) {
             switch (mutation) {
-                case DOUBLE_ENCODED, NESTED_DOUBLE_ENCODED ->
-                    assertRejected(pipeline, value, UrlSecurityFailureType.DOUBLE_ENCODING);
+                case DOUBLE_ENCODED -> assertRejected(pipeline, value, UrlSecurityFailureType.DOUBLE_ENCODING);
+                case NESTED_DOUBLE_ENCODED -> assertRejected(pipeline, value, UrlSecurityFailureType.DOUBLE_ENCODING);
                 case OVERLONG_UTF8 -> assertRejected(pipeline, value, UrlSecurityFailureType.INVALID_ENCODING);
                 case NEXT_LINE -> assertRejected(pipeline, value, UrlSecurityFailureType.CONTROL_CHARACTERS);
                 case TRUNCATION_LOOKALIKE -> {
-                    // ADR-0011: legitimate international text. The code points must come back whole,
-                    // never truncated to the line break their low bytes spell.
+                    // ADR-0011: legitimate international text. Both code points of the pair must come
+                    // back whole and in order, never truncated to the line break their low bytes spell.
+                    String lookAlikePair = URLDecoder.decode(spelling, StandardCharsets.UTF_8);
                     String returned = assertAccepted(pipeline, value);
                     assertFalse(carriesLineBreak(returned),
                             () -> "A look-alike must never be returned as a line break: " + visible(returned));
-                    assertTrue(returned.codePoints().anyMatch(codePoint -> codePoint > 0xFF),
-                            () -> "The look-alike code points must be returned whole: " + visible(returned));
+                    assertTrue(returned.contains(lookAlikePair),
+                            () -> "Both look-alike code points %s must be returned whole and in order: %s"
+                                    .formatted(visible(lookAlikePair), visible(returned)));
                 }
                 case LINE_SEPARATOR ->
                     fail("LINE_SEPARATOR has no settled verdict; it is GAP-4 and belongs to KnownGaps");
@@ -497,23 +519,26 @@ class CrlfDesyncAttackTest {
                             new Cookie("sess" + lineBreak.spelling() + "X", "abc", ""))));
         }
 
-        @ParameterizedTest
-        @EnumSource(Preset.class)
-        @DisplayName("GAP-4: every preset accepts a decoded U+2028 or U+2029 in a path and a parameter value")
-        void shouldAcceptDecodedLineAndParagraphSeparator(Preset preset) {
+        @ParameterizedTest(name = "{0}: {1}")
+        @MethodSource(LINE_SEPARATOR_SPELLINGS_UNDER_ALL_PRESETS)
+        @DisplayName("GAP-4: every preset accepts a decoded U+2028 and a decoded U+2029 in a path and a parameter value")
+        void shouldAcceptDecodedLineAndParagraphSeparator(Preset preset, String spelling) {
+            String separator = URLDecoder.decode(spelling, StandardCharsets.UTF_8);
+            assertTrue("\u2028".equals(separator) || "\u2029".equals(separator),
+                    () -> "The spelling must encode U+2028 or U+2029: " + spelling);
             LineBreakMutationGenerator forPath = new LineBreakMutationGenerator();
             LineBreakMutationGenerator forValue = new LineBreakMutationGenerator.ForParameterValue();
-            for (int draw = 0; draw < DRAWS_PER_COORDINATE * 4; draw++) {
+            for (int draw = 0; draw < DRAWS_PER_COORDINATE; draw++) {
                 String inPath = assertAccepted(
                         counter -> new URLPathValidationPipeline(preset.configuration(), counter),
-                        forPath.generate(Mutation.LINE_SEPARATOR));
+                        forPath.generate(Mutation.LINE_SEPARATOR, spelling));
                 String inValue = assertAccepted(
                         counter -> new URLParameterValidationPipeline(preset.configuration(), counter),
-                        forValue.generate(Mutation.LINE_SEPARATOR));
+                        forValue.generate(Mutation.LINE_SEPARATOR, spelling));
                 assertAll(
-                        () -> assertTrue(carriesUnicodeLineSeparator(inPath),
+                        () -> assertTrue(inPath.contains(separator),
                                 () -> "GAP-4: returned path carries the separator: " + visible(inPath)),
-                        () -> assertTrue(carriesUnicodeLineSeparator(inValue),
+                        () -> assertTrue(inValue.contains(separator),
                                 () -> "GAP-4: returned value carries the separator: " + visible(inValue)));
             }
         }
@@ -593,10 +618,6 @@ class CrlfDesyncAttackTest {
 
     private static boolean carriesLineBreak(String value) {
         return value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0;
-    }
-
-    private static boolean carriesUnicodeLineSeparator(String value) {
-        return value.indexOf('\u2028') >= 0 || value.indexOf('\u2029') >= 0;
     }
 
     /** Renders a value with every code point outside printable ASCII spelled out. */

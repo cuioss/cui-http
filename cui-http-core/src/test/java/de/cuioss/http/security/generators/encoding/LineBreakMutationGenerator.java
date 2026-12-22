@@ -18,6 +18,7 @@ package de.cuioss.http.security.generators.encoding;
 import de.cuioss.test.generator.Generators;
 import de.cuioss.test.generator.TypedGenerator;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -45,7 +46,8 @@ import java.util.Objects;
  * <p>The mutations do not share one verdict - a double-encoded line break is rejected as double
  * encoding, a truncation look-alike is legitimate international text and is accepted - so a
  * consumer selects by {@link #mutationOf(String)} or asks for one mutation with
- * {@link #generate(Mutation)}.</p>
+ * {@link #generate(Mutation)}, or for one exact spelling of it with
+ * {@link #generate(Mutation, String)}.</p>
  *
  * @see <a href="https://portswigger.net/research/crlf-powered-desync-attacks">CRLF-Powered Desync Attacks</a>
  * @since 1.0
@@ -80,6 +82,16 @@ public class LineBreakMutationGenerator implements TypedGenerator<String> {
 
         Mutation(String... spellings) {
             this.spellings = spellings;
+        }
+
+        /**
+         * The spellings of this mutation, in lower-case hex digits. A generated value carries one of
+         * them, in lower or upper case.
+         *
+         * @return the spellings, never empty
+         */
+        public List<String> spellings() {
+            return List.of(spellings);
         }
     }
 
@@ -122,8 +134,27 @@ public class LineBreakMutationGenerator implements TypedGenerator<String> {
     public String generate(Mutation mutation) {
         Objects.requireNonNull(mutation, "mutation");
         String spelling = pick(mutation.spellings);
-        String lineBreak = randomSelection(2) == 0 ? spelling : spelling.toUpperCase(Locale.ROOT);
-        return pick(prefixes) + lineBreak + pick(INJECTED_HEADERS);
+        return generate(mutation, randomSelection(2) == 0 ? spelling : spelling.toUpperCase(Locale.ROOT));
+    }
+
+    /**
+     * Generates a value carrying exactly the given spelling of the given mutation; only prefix and
+     * injected header are drawn at random. A test that must cover every spelling iterates over
+     * {@link Mutation#spellings()} and calls this method, instead of sampling for them.
+     *
+     * @param mutation the mutation the value carries, must not be null
+     * @param spelling one of {@link Mutation#spellings()} of {@code mutation}, in lower or upper
+     *        case; it is written into the value as given
+     * @return a value shaped for the surface of this instance
+     * @throws IllegalArgumentException if {@code spelling} is not a spelling of {@code mutation}
+     */
+    public String generate(Mutation mutation, String spelling) {
+        Objects.requireNonNull(mutation, "mutation");
+        Objects.requireNonNull(spelling, "spelling");
+        if (!mutation.spellings().contains(spelling.toLowerCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("Not a spelling of " + mutation + ": " + spelling);
+        }
+        return pick(prefixes) + spelling + pick(INJECTED_HEADERS);
     }
 
     /**

@@ -24,9 +24,11 @@ places: the `lenient` preset accepts all path vectors and hands the caller the d
 real CR/LF in it (xref:#gap-1[GAP-1]); parameter values accept a decoded CR/LF in every preset
 (xref:#gap-2[GAP-2]); header, cookie and content-type values are never decoded, so a
 percent-encoded line break passes them unseen (xref:#gap-3[GAP-3]); and a decoded U+2028 or
-U+2029 passes the path and parameter pipelines in every preset (xref:#gap-4[GAP-4]). The test
-suite pins the path behaviour for `defaults()` only, with hand-enumerated values and no
-generator.
+U+2029 passes the path and parameter pipelines in every preset (xref:#gap-4[GAP-4]). Before
+this analysis the test suite pinned the path behaviour for `defaults()` only, with
+hand-enumerated values and no generator; the suite of
+xref:#_plan_generator_and_test_suite[the plan] now tests generated path payloads under `strict`,
+`default` and `paranoid` and characterizes their acceptance under `lenient`.
 
 === Method
 
@@ -458,7 +460,8 @@ the `generators` classifier like its siblings.
 
 Location: `.../generators/encoding/`. Covers the article's "Further Research" axis, kept apart
 because its verdicts differ per mutation: double-encoded, nested double-encoded, overlong UTF-8,
-NEL, U+2028/U+2029, truncation look-alikes. Public `Mutation` enum, `generate(Mutation)` and
+NEL, U+2028/U+2029, truncation look-alikes. Public `Mutation` enum with its `spellings()`,
+`generate(Mutation)`, `generate(Mutation, String)` for one exact spelling, and
 `mutationOf(String)`; path-shaped by default, nested `ForParameterValue`.
 
 === Step 3: generator contract tests
@@ -478,14 +481,18 @@ Location: `.../database/`. Eighteen curated `AttackTestCase` entries, one per ar
 each with `CONTROL_CHARACTERS` as expected failure type and the article section in its
 description. The payloads reproduce the structure of the technique; they are not byte-for-byte
 copies of the article's listings. `CrlfDesyncAttackDatabaseTest` checks the verdict under
-`strict`, `default` and `paranoid` and the constant names with `AttackNameClaims`
+`strict`, `default` and `paranoid`, that the served collection equals the declared constants,
+and the constant names with `AttackNameClaims`
 (xref:../../adr/0009-Attack-database_entries_verified_structurally_independent_of_pipeline_short-circuit.adoc[ADR-0009]).
 
 === Step 5: `CrlfDesyncAttackTest`
 
-Location: `.../tests/`. One `@Nested` class per surface, exact failure types, the preserved
-original input and exactly one recorded security event per rejection, no event per acceptance.
-No test filters its input.
+Location: `.../tests/`. One `@Nested` class per surface. Every pipeline rejection is asserted
+with its exact failure type, the preserved original input and exactly one recorded security
+event; every pipeline acceptance with no recorded event. The cookie assertions call
+`CookiePrefixValidationStage.validateCookie` directly, which takes no event counter: they check
+the failure type for a bare raw line break and the rejection alone for a decoded payload. No test
+filters its input.
 
 [cols="3,5",options="header"]
 |===
@@ -509,8 +516,8 @@ No test filters its input.
 
 |`Mutations`
 |Double-encoded -> `DOUBLE_ENCODING`, overlong -> `INVALID_ENCODING`, NEL ->
- `CONTROL_CHARACTERS`, truncation look-alikes accepted and returned un-truncated; path and
- parameter value, all four presets
+ `CONTROL_CHARACTERS`, truncation look-alikes accepted and returned un-truncated; every spelling
+ in lower and upper case, path and parameter value, all four presets
 
 |`FalsePositives`
 |`ValidURLPathGenerator`, `ValidURLParameterStringGenerator`, `ValidHTTPHeaderValueGenerator`
@@ -541,7 +548,8 @@ to be flipped in the same change.
  content type, cookie value and cookie name
 
 |xref:#gap-4[GAP-4]
-|All four presets accept a decoded U+2028 or U+2029 in a path and in a parameter value
+|All four presets accept a decoded U+2028 and a decoded U+2029, each pinned separately, in a
+ path and in a parameter value
 
 |xref:#gap-5[GAP-5]
 |All four presets accept `/%20HTTP/1.1` and return `/ HTTP/1.1`
