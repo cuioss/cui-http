@@ -1429,16 +1429,32 @@ class DecodingStageTest {
         }
 
         @Test
-        @DisplayName("every shipped preset admits the same inputs unmodified")
-        void everyShippedPresetStillAdmitsEncodedLineBreaks() {
+        @DisplayName("defaults() and lenient() admit the same inputs unmodified")
+        void balancedAndPermissivePresetsAdmitEncodedLineBreaks() {
             for (SecurityConfiguration preset : new SecurityConfiguration[]{
-                    SecurityConfiguration.defaults(), SecurityConfiguration.strict(),
-                    SecurityConfiguration.lenient(), SecurityConfiguration.paranoid()}) {
+                    SecurityConfiguration.defaults(), SecurityConfiguration.lenient()}) {
                 DecodingStage decoder = new DecodingStage(preset, ValidationType.PARAMETER_VALUE);
 
                 for (String input : ENCODED_LINE_BREAKS) {
                     assertTrue(decoder.validate(input).isPresent(),
-                            "no shipped preset may opt in: '" + input + "' under " + preset);
+                            "the form-data carve-out must hold: '" + input + "' under " + preset);
+                }
+            }
+        }
+
+        // ADR-0026: the hardened presets close the carve-out as shipped.
+        @Test
+        @DisplayName("strict() and paranoid() reject the same inputs as shipped")
+        void hardenedPresetsRejectEncodedLineBreaks() {
+            for (SecurityConfiguration preset : new SecurityConfiguration[]{
+                    SecurityConfiguration.strict(), SecurityConfiguration.paranoid()}) {
+                DecodingStage decoder = new DecodingStage(preset, ValidationType.PARAMETER_VALUE);
+
+                for (String input : ENCODED_LINE_BREAKS) {
+                    UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                            () -> decoder.validate(input),
+                            "a hardened preset must reject '" + input + "' under " + preset);
+                    assertEquals(UrlSecurityFailureType.CONTROL_CHARACTERS, exception.getFailureType());
                 }
             }
         }

@@ -47,7 +47,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.ArgumentsSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -74,11 +73,11 @@ import static org.junit.jupiter.api.Assertions.*;
  * input, so none can pass by asserting nothing.</p>
  *
  * <h3>Known gaps</h3>
- * <p>{@link KnownGaps} is a characterization of what the library accepts today although the
- * analysis lists it as a gap. Each test there asserts the <em>current</em> acceptance. It is not
- * a statement that the behaviour is wanted: when a gap is closed, its test fails and is flipped
- * to a rejection in the same change. The gap identifiers are those of
- * {@code doc/http-security/analysis/crlf-powered-desync-analysis.adoc}.</p>
+ * <p>The analysis in {@code doc/http-security/analysis/crlf-powered-desync-analysis.adoc} listed
+ * gaps GAP-1 to GAP-5. GAP-1 to GAP-4 are closed (ADR-0026), and what were characterizations of
+ * an acceptance are now the rejection tests of the classes per component. {@link KnownGaps} keeps
+ * the one gap left open by decision, GAP-5: it asserts the <em>current</em> acceptance, which is
+ * not a statement that the behaviour is wanted, and fails the moment the behaviour changes.</p>
  *
  * <h3>Scope</h3>
  * <p>The library validates HTTP components. The desync itself - framing conflict, response
@@ -95,18 +94,24 @@ class CrlfDesyncAttackTest {
     private static final int DRAWS_PER_COORDINATE = 3;
 
     private static final String COORDINATES = "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinates";
-    private static final String COORDINATES_UNDER_REJECTING_PRESETS =
-            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinatesUnderRejectingPresets";
+    private static final String COORDINATES_UNDER_LINE_BREAK_REJECTING_PRESETS =
+            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinatesUnderLineBreakRejectingPresets";
+    private static final String COORDINATES_UNDER_LINE_BREAK_ADMITTING_PRESETS =
+            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinatesUnderLineBreakAdmittingPresets";
+    private static final String COORDINATES_UNDER_ENCODED_LINE_BREAK_REJECTING_PRESETS =
+            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinatesUnderEncodedLineBreakRejectingPresets";
+    private static final String COORDINATES_UNDER_ENCODED_LINE_BREAK_ADMITTING_PRESETS =
+            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinatesUnderEncodedLineBreakAdmittingPresets";
+    private static final String LINE_BREAKS_UNDER_ENCODED_LINE_BREAK_REJECTING_PRESETS =
+            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#lineBreaksUnderEncodedLineBreakRejectingPresets";
+    private static final String LINE_BREAKS_UNDER_ENCODED_LINE_BREAK_ADMITTING_PRESETS =
+            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#lineBreaksUnderEncodedLineBreakAdmittingPresets";
     private static final String COORDINATES_UNDER_ALL_PRESETS =
             "de.cuioss.http.security.tests.CrlfDesyncAttackTest#coordinatesUnderAllPresets";
-    private static final String LINE_BREAKS_UNDER_REJECTING_PRESETS =
-            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#lineBreaksUnderRejectingPresets";
     private static final String LINE_BREAKS_UNDER_ALL_PRESETS =
             "de.cuioss.http.security.tests.CrlfDesyncAttackTest#lineBreaksUnderAllPresets";
-    private static final String SETTLED_MUTATION_SPELLINGS_UNDER_ALL_PRESETS =
-            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#settledMutationSpellingsUnderAllPresets";
-    private static final String LINE_SEPARATOR_SPELLINGS_UNDER_ALL_PRESETS =
-            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#lineSeparatorSpellingsUnderAllPresets";
+    private static final String MUTATION_SPELLINGS_UNDER_ALL_PRESETS =
+            "de.cuioss.http.security.tests.CrlfDesyncAttackTest#mutationSpellingsUnderAllPresets";
 
     /** The four presets of {@link SecurityConfiguration}. */
     enum Preset {
@@ -121,9 +126,21 @@ class CrlfDesyncAttackTest {
             };
         }
 
-        /** Whether the preset forbids control characters, and with them a line break in a URL path. */
-        boolean rejectsLineBreakInPath() {
-            return this != LENIENT;
+        /**
+         * Whether the preset keeps the form-data carve-out: a decoded CR or LF is ordinary content
+         * of a parameter value under {@code default} and {@code lenient}, and rejected under
+         * {@code strict} and {@code paranoid} (ADR-0026).
+         */
+        boolean admitsLineBreaksInParameterValues() {
+            return this == DEFAULT || this == LENIENT;
+        }
+
+        /**
+         * Whether the preset admits a percent-encoded CR or LF in a header or cookie, which the
+         * library never decodes: only {@code lenient} does (ADR-0026).
+         */
+        boolean admitsEncodedLineBreaksInHeadersAndCookies() {
+            return this == LENIENT;
         }
     }
 
@@ -139,9 +156,34 @@ class CrlfDesyncAttackTest {
         return coordinates.stream();
     }
 
-    static Stream<Arguments> coordinatesUnderRejectingPresets() {
-        return Stream.of(Preset.values()).filter(Preset::rejectsLineBreakInPath)
+    static Stream<Arguments> coordinatesUnderLineBreakRejectingPresets() {
+        return Stream.of(Preset.values()).filter(preset -> !preset.admitsLineBreaksInParameterValues())
                 .flatMap(CrlfDesyncAttackTest::coordinatesUnder);
+    }
+
+    static Stream<Arguments> coordinatesUnderLineBreakAdmittingPresets() {
+        return Stream.of(Preset.values()).filter(Preset::admitsLineBreaksInParameterValues)
+                .flatMap(CrlfDesyncAttackTest::coordinatesUnder);
+    }
+
+    static Stream<Arguments> coordinatesUnderEncodedLineBreakRejectingPresets() {
+        return Stream.of(Preset.values()).filter(preset -> !preset.admitsEncodedLineBreaksInHeadersAndCookies())
+                .flatMap(CrlfDesyncAttackTest::coordinatesUnder);
+    }
+
+    static Stream<Arguments> coordinatesUnderEncodedLineBreakAdmittingPresets() {
+        return Stream.of(Preset.values()).filter(Preset::admitsEncodedLineBreaksInHeadersAndCookies)
+                .flatMap(CrlfDesyncAttackTest::coordinatesUnder);
+    }
+
+    static Stream<Arguments> lineBreaksUnderEncodedLineBreakRejectingPresets() {
+        return Stream.of(Preset.values()).filter(preset -> !preset.admitsEncodedLineBreaksInHeadersAndCookies())
+                .flatMap(CrlfDesyncAttackTest::lineBreaksUnder);
+    }
+
+    static Stream<Arguments> lineBreaksUnderEncodedLineBreakAdmittingPresets() {
+        return Stream.of(Preset.values()).filter(Preset::admitsEncodedLineBreaksInHeadersAndCookies)
+                .flatMap(CrlfDesyncAttackTest::lineBreaksUnder);
     }
 
     static Stream<Arguments> coordinatesUnderAllPresets() {
@@ -153,11 +195,6 @@ class CrlfDesyncAttackTest {
                 coordinate.get()[2]));
     }
 
-    static Stream<Arguments> lineBreaksUnderRejectingPresets() {
-        return Stream.of(Preset.values()).filter(Preset::rejectsLineBreakInPath)
-                .flatMap(CrlfDesyncAttackTest::lineBreaksUnder);
-    }
-
     static Stream<Arguments> lineBreaksUnderAllPresets() {
         return Stream.of(Preset.values()).flatMap(CrlfDesyncAttackTest::lineBreaksUnder);
     }
@@ -166,24 +203,12 @@ class CrlfDesyncAttackTest {
         return Stream.of(LineBreak.values()).map(lineBreak -> Arguments.of(preset, lineBreak));
     }
 
-    /**
-     * Every spelling, in lower and upper case, of every mutation whose verdict is settled.
-     * {@link Mutation#LINE_SEPARATOR} is left out: its acceptance is GAP-4 and is asserted by
-     * {@link KnownGaps}.
-     */
-    static Stream<Arguments> settledMutationSpellingsUnderAllPresets() {
+    /** Every spelling, in lower and upper case, of every mutation. */
+    static Stream<Arguments> mutationSpellingsUnderAllPresets() {
         return Stream.of(Preset.values())
                 .flatMap(preset -> Stream.of(Mutation.values())
-                        .filter(mutation -> mutation != Mutation.LINE_SEPARATOR)
                         .flatMap(mutation -> spellingsInBothCases(mutation)
                                 .map(spelling -> Arguments.of(preset, mutation, spelling))));
-    }
-
-    /** Every spelling of {@link Mutation#LINE_SEPARATOR}, in lower and upper case. */
-    static Stream<Arguments> lineSeparatorSpellingsUnderAllPresets() {
-        return Stream.of(Preset.values())
-                .flatMap(preset -> spellingsInBothCases(Mutation.LINE_SEPARATOR)
-                        .map(spelling -> Arguments.of(preset, spelling)));
     }
 
     private static Stream<String> spellingsInBothCases(Mutation mutation) {
@@ -196,8 +221,8 @@ class CrlfDesyncAttackTest {
     class UrlPath {
 
         @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
-        @MethodSource(COORDINATES_UNDER_REJECTING_PRESETS)
-        @DisplayName("rejects every technique in every line-break spelling and encoding")
+        @MethodSource(COORDINATES_UNDER_ALL_PRESETS)
+        @DisplayName("every preset rejects every technique in every line-break spelling and encoding")
         void shouldRejectEveryTechniqueInEverySpelling(Preset preset, Family family, LineBreak lineBreak,
                 Encoding encoding) {
             CrlfDesyncAttackGenerator generator = new CrlfDesyncAttackGenerator(Surface.URL_PATH);
@@ -211,6 +236,18 @@ class CrlfDesyncAttackTest {
         }
 
         @ParameterizedTest
+        @EnumSource(Preset.class)
+        @DisplayName("every preset rejects every database entry")
+        void shouldRejectEveryDatabaseEntry(Preset preset) {
+            List<AttackTestCase> entries = new CrlfDesyncAttackDatabase().streamTestCases().toList();
+            assertFalse(entries.isEmpty(), "The database must serve entries");
+            for (AttackTestCase entry : entries) {
+                assertRejected(counter -> new URLPathValidationPipeline(preset.configuration(), counter),
+                        entry.attackString(), entry.expectedFailureType());
+            }
+        }
+
+        @ParameterizedTest
         @TypeGeneratorSource(value = CrlfDesyncAttackGenerator.class, count = 200)
         @DisplayName("rejects randomly drawn path payloads at the default configuration")
         void shouldRejectRandomlyDrawnPayloads(String path) {
@@ -219,8 +256,8 @@ class CrlfDesyncAttackTest {
         }
 
         @ParameterizedTest(name = "{0}: {1}")
-        @MethodSource(LINE_BREAKS_UNDER_REJECTING_PRESETS)
-        @DisplayName("rejects a raw line break wherever control characters are forbidden")
+        @MethodSource(LINE_BREAKS_UNDER_ALL_PRESETS)
+        @DisplayName("every preset rejects a raw line break")
         void shouldRejectRawLineBreak(Preset preset, LineBreak lineBreak) {
             assertRejected(counter -> new URLPathValidationPipeline(preset.configuration(), counter),
                     "/a" + lineBreak.raw() + "X-Injected:1", UrlSecurityFailureType.CONTROL_CHARACTERS);
@@ -249,20 +286,64 @@ class CrlfDesyncAttackTest {
     }
 
     @Nested
-    @DisplayName("Parameter value with the line-break carve-out closed")
+    @DisplayName("Parameter value")
     class ParameterValue {
+
+        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
+        @MethodSource(COORDINATES_UNDER_LINE_BREAK_REJECTING_PRESETS)
+        @DisplayName("strict and paranoid reject every technique as shipped")
+        void shouldRejectEveryTechniqueUnderStrictAndParanoid(Preset preset, Family family, LineBreak lineBreak,
+                Encoding encoding) {
+            CrlfDesyncAttackGenerator generator = new CrlfDesyncAttackGenerator(Surface.PARAMETER_VALUE);
+            for (int draw = 0; draw < DRAWS_PER_COORDINATE; draw++) {
+                assertRejected(counter -> new URLParameterValidationPipeline(preset.configuration(), counter),
+                        generator.generate(family, lineBreak, encoding), UrlSecurityFailureType.CONTROL_CHARACTERS);
+            }
+        }
 
         @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
         @MethodSource(COORDINATES_UNDER_ALL_PRESETS)
         @DisplayName("every preset rejects every technique once allowLineBreaksInParameterValues is false")
         void shouldRejectEveryTechniqueInEverySpelling(Preset preset, Family family, LineBreak lineBreak,
                 Encoding encoding) {
-            SecurityConfiguration configuration = withLineBreakCarveOutClosed(preset.configuration());
+            SecurityConfiguration configuration = preset.configuration().withLineBreaksInParameterValues(false);
             CrlfDesyncAttackGenerator generator = new CrlfDesyncAttackGenerator(Surface.PARAMETER_VALUE);
             for (int draw = 0; draw < DRAWS_PER_COORDINATE; draw++) {
                 assertRejected(counter -> new URLParameterValidationPipeline(configuration, counter),
                         generator.generate(family, lineBreak, encoding), UrlSecurityFailureType.CONTROL_CHARACTERS);
             }
+        }
+
+        /**
+         * The form-data carve-out, kept by policy and not a gap: under {@code default} and
+         * {@code lenient} a decoded line break is ordinary content of a parameter value (a
+         * multi-line {@code textarea}), so these payloads are accepted and returned decoded. The
+         * residual risk is the application's: it must not write such a value unescaped into a
+         * response header (ADR-0026).
+         */
+        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
+        @MethodSource(COORDINATES_UNDER_LINE_BREAK_ADMITTING_PRESETS)
+        @DisplayName("default and lenient keep the form-data carve-out and return the line break decoded")
+        void shouldAcceptEveryTechniqueUnderDefaultAndLenient(Preset preset, Family family, LineBreak lineBreak,
+                Encoding encoding) {
+            String value = new CrlfDesyncAttackGenerator(Surface.PARAMETER_VALUE).generate(family, lineBreak, encoding);
+            String returned = assertAccepted(
+                    counter -> new URLParameterValidationPipeline(preset.configuration(), counter), value);
+            assertTrue(returned.contains(lineBreak.raw()),
+                    () -> "The returned value carries the decoded line break: " + visible(returned));
+        }
+
+        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
+        @MethodSource(COORDINATES_UNDER_LINE_BREAK_REJECTING_PRESETS)
+        @DisplayName("strict and paranoid accept the payloads again once the carve-out is re-opened")
+        void shouldAcceptEveryTechniqueOnceTheCarveOutIsReopened(Preset preset, Family family, LineBreak lineBreak,
+                Encoding encoding) {
+            SecurityConfiguration configuration = preset.configuration().withLineBreaksInParameterValues(true);
+            String value = new CrlfDesyncAttackGenerator(Surface.PARAMETER_VALUE).generate(family, lineBreak, encoding);
+            String returned = assertAccepted(counter -> new URLParameterValidationPipeline(configuration, counter),
+                    value);
+            assertTrue(returned.contains(lineBreak.raw()),
+                    () -> "The returned value carries the decoded line break: " + visible(returned));
         }
 
         @ParameterizedTest
@@ -275,8 +356,8 @@ class CrlfDesyncAttackTest {
     }
 
     @Nested
-    @DisplayName("Header, content type and cookie with the line break decoded")
-    class RawHeaderAndCookie {
+    @DisplayName("Header, content type and cookie")
+    class HeaderAndCookie {
 
         @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
         @MethodSource(COORDINATES_UNDER_ALL_PRESETS)
@@ -287,6 +368,51 @@ class CrlfDesyncAttackTest {
                     new CrlfDesyncAttackGenerator(Surface.HEADER_VALUE).generate(family, lineBreak, encoding));
             assertRejected(counter -> new HTTPHeaderValidationPipeline(preset.configuration(), counter,
                     ValidationType.HEADER_VALUE), decoded, UrlSecurityFailureType.INVALID_CHARACTER);
+        }
+
+        /**
+         * ADR-0026: the header pipeline does not decode, but a consumer behind it may. Under every
+         * preset but the permissive one a percent-encoded line break therefore earns the verdict
+         * of the raw one.
+         */
+        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
+        @MethodSource(COORDINATES_UNDER_ENCODED_LINE_BREAK_REJECTING_PRESETS)
+        @DisplayName("header value rejects every percent-encoded payload under default, strict and paranoid")
+        void shouldRejectEncodedPayloadAsHeaderValue(Preset preset, Family family, LineBreak lineBreak,
+                Encoding encoding) {
+            String value = new CrlfDesyncAttackGenerator(Surface.HEADER_VALUE).generate(family, lineBreak, encoding);
+            assertRejected(counter -> new HTTPHeaderValidationPipeline(preset.configuration(), counter,
+                    ValidationType.HEADER_VALUE), value, UrlSecurityFailureType.INVALID_CHARACTER);
+        }
+
+        /**
+         * Under RFC 9110 a percent-encoded line break is ordinary field content. {@code lenient}
+         * takes that reading: the value is returned unchanged, and an application that decodes it
+         * owns the result.
+         */
+        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
+        @MethodSource(COORDINATES_UNDER_ENCODED_LINE_BREAK_ADMITTING_PRESETS)
+        @DisplayName("header value accepts every percent-encoded payload, unchanged, under lenient")
+        void shouldAcceptEncodedPayloadAsHeaderValueUnderLenient(Preset preset, Family family, LineBreak lineBreak,
+                Encoding encoding) {
+            String value = new CrlfDesyncAttackGenerator(Surface.HEADER_VALUE).generate(family, lineBreak, encoding);
+            assertEquals(value, assertAccepted(counter -> new HTTPHeaderValidationPipeline(preset.configuration(),
+                    counter, ValidationType.HEADER_VALUE), value));
+        }
+
+        /** The verdict follows the setting, whatever else the preset carries. */
+        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
+        @MethodSource(COORDINATES_UNDER_ALL_PRESETS)
+        @DisplayName("header value follows the setting when a preset is derived the other way")
+        void shouldFollowTheSettingForEncodedPayloadAsHeaderValue(Preset preset, Family family, LineBreak lineBreak,
+                Encoding encoding) {
+            String value = new CrlfDesyncAttackGenerator(Surface.HEADER_VALUE).generate(family, lineBreak, encoding);
+            SecurityConfiguration rejecting = preset.configuration().withEncodedLineBreaksInHeadersAndCookies(false);
+            SecurityConfiguration admitting = preset.configuration().withEncodedLineBreaksInHeadersAndCookies(true);
+            assertRejected(counter -> new HTTPHeaderValidationPipeline(rejecting, counter,
+                    ValidationType.HEADER_VALUE), value, UrlSecurityFailureType.INVALID_CHARACTER);
+            assertEquals(value, assertAccepted(counter -> new HTTPHeaderValidationPipeline(admitting, counter,
+                    ValidationType.HEADER_VALUE), value));
         }
 
         @ParameterizedTest(name = "{0}: {1}")
@@ -320,13 +446,86 @@ class CrlfDesyncAttackTest {
                     () -> assertEquals(UrlSecurityFailureType.CONTROL_CHARACTERS, inName.getFailureType()));
         }
 
-        @ParameterizedTest(name = "{0} / {1} / {2}")
-        @MethodSource(COORDINATES)
-        @DisplayName("cookie value rejects every decoded payload")
-        void shouldRejectDecodedPayloadAsCookieValue(Family family, LineBreak lineBreak, Encoding encoding) {
+        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
+        @MethodSource(COORDINATES_UNDER_ENCODED_LINE_BREAK_ADMITTING_PRESETS)
+        @DisplayName("cookie value accepts every percent-encoded payload under lenient")
+        void shouldAcceptEncodedPayloadAsCookieValueUnderLenient(Preset preset, Family family, LineBreak lineBreak,
+                Encoding encoding) {
+            String value = new CrlfDesyncAttackGenerator(Surface.COOKIE_VALUE).generate(family, lineBreak, encoding);
+            CookiePrefixValidationStage stage = new CookiePrefixValidationStage(preset.configuration());
+            assertDoesNotThrow(() -> stage.validateCookie(new Cookie("sess", value, "")),
+                    () -> "lenient admits a percent-encoded line break in a cookie value: " + value);
+        }
+
+        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
+        @MethodSource(COORDINATES_UNDER_ENCODED_LINE_BREAK_REJECTING_PRESETS)
+        @DisplayName("cookie value rejects every percent-encoded payload under default, strict and paranoid")
+        void shouldRejectEncodedPayloadAsCookieValue(Preset preset, Family family, LineBreak lineBreak,
+                Encoding encoding) {
+            String value = new CrlfDesyncAttackGenerator(Surface.COOKIE_VALUE).generate(family, lineBreak, encoding);
+            CookiePrefixValidationStage stage = new CookiePrefixValidationStage(preset.configuration());
+            var exception = assertThrows(UrlSecurityException.class,
+                    () -> stage.validateCookie(new Cookie("sess", value, "")),
+                    () -> "A cookie value with a percent-encoded line break must be rejected: " + value);
+            assertEquals(UrlSecurityFailureType.CONTROL_CHARACTERS, exception.getFailureType());
+        }
+
+        @ParameterizedTest(name = "{0}: {1}")
+        @MethodSource(LINE_BREAKS_UNDER_ENCODED_LINE_BREAK_ADMITTING_PRESETS)
+        @DisplayName("header name, content type and cookie name accept a percent-encoded line break under lenient")
+        void shouldAcceptEncodedLineBreakInNamesAndContentTypeUnderLenient(Preset preset, LineBreak lineBreak) {
+            String headerName = "X-A" + lineBreak.spelling() + "X-B";
+            String contentType = "text/html" + lineBreak.spelling() + "X-Injected:%201";
+            CookiePrefixValidationStage stage = new CookiePrefixValidationStage(preset.configuration());
+            assertAll(
+                    () -> assertEquals(headerName, assertAccepted(counter -> new HTTPHeaderValidationPipeline(
+                            preset.configuration(), counter, ValidationType.HEADER_NAME), headerName)),
+                    () -> assertEquals(contentType, assertAccepted(
+                            counter -> new ContentTypeValidationPipeline(preset.configuration(), counter),
+                            contentType)),
+                    () -> assertDoesNotThrow(() -> stage.validateCookie(
+                            new Cookie("sess" + lineBreak.spelling() + "X", "abc", ""))));
+        }
+
+        @ParameterizedTest(name = "{0}: {1}")
+        @MethodSource(LINE_BREAKS_UNDER_ENCODED_LINE_BREAK_REJECTING_PRESETS)
+        @DisplayName("header name, content type and cookie name reject a percent-encoded line break under default, strict and paranoid")
+        void shouldRejectEncodedLineBreakInNamesAndContentType(Preset preset, LineBreak lineBreak) {
+            CookiePrefixValidationStage stage = new CookiePrefixValidationStage(preset.configuration());
+            assertRejected(counter -> new HTTPHeaderValidationPipeline(preset.configuration(), counter,
+                            ValidationType.HEADER_NAME), "X-A" + lineBreak.spelling() + "X-B",
+                    UrlSecurityFailureType.INVALID_CHARACTER);
+            assertRejected(counter -> new ContentTypeValidationPipeline(preset.configuration(), counter),
+                    "text/html" + lineBreak.spelling() + "X-Injected:%201", UrlSecurityFailureType.INVALID_CHARACTER);
+            var inCookieName = assertThrows(UrlSecurityException.class,
+                    () -> stage.validateCookie(new Cookie("sess" + lineBreak.spelling() + "X", "abc", "")));
+            assertEquals(UrlSecurityFailureType.CONTROL_CHARACTERS, inCookieName.getFailureType());
+        }
+
+        /**
+         * Positive control for the rule above. The check is the single decoding step a consumer
+         * applies: a second encoding layer is literal text after that step, and every other escape
+         * is none of its business. Without this the rule could pass by rejecting every percent
+         * sign.
+         */
+        @ParameterizedTest
+        @EnumSource(Preset.class)
+        @DisplayName("header value still accepts other escapes and a second encoding layer")
+        void shouldStillAcceptOtherEscapesInHeaderValue(Preset preset) {
+            for (String value : List.of("a%20b", "100%", "q=%22x%22", "sid=%250d%250a", "trace=%0", "%0g")) {
+                assertEquals(value, assertAccepted(counter -> new HTTPHeaderValidationPipeline(
+                        preset.configuration(), counter, ValidationType.HEADER_VALUE), value));
+            }
+        }
+
+        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
+        @MethodSource(COORDINATES_UNDER_ALL_PRESETS)
+        @DisplayName("cookie value rejects every decoded payload under every preset")
+        void shouldRejectDecodedPayloadAsCookieValue(Preset preset, Family family, LineBreak lineBreak,
+                Encoding encoding) {
             String decoded = CrlfDesyncAttackGenerator.decode(
                     new CrlfDesyncAttackGenerator(Surface.COOKIE_VALUE).generate(family, lineBreak, encoding));
-            CookiePrefixValidationStage stage = new CookiePrefixValidationStage();
+            CookiePrefixValidationStage stage = new CookiePrefixValidationStage(preset.configuration());
             assertThrows(UrlSecurityException.class, () -> stage.validateCookie(new Cookie("sess", decoded, "")),
                     () -> "A cookie value with a raw line break must be rejected: " + visible(decoded));
         }
@@ -337,7 +536,7 @@ class CrlfDesyncAttackTest {
     class Mutations {
 
         @ParameterizedTest(name = "{0}: {1} {2}")
-        @MethodSource(SETTLED_MUTATION_SPELLINGS_UNDER_ALL_PRESETS)
+        @MethodSource(MUTATION_SPELLINGS_UNDER_ALL_PRESETS)
         @DisplayName("every spelling of each mutation earns its verdict in a URL path under every preset")
         void shouldJudgeMutationInPath(Preset preset, Mutation mutation, String spelling) {
             LineBreakMutationGenerator generator = new LineBreakMutationGenerator();
@@ -348,13 +547,29 @@ class CrlfDesyncAttackTest {
         }
 
         @ParameterizedTest(name = "{0}: {1} {2}")
-        @MethodSource(SETTLED_MUTATION_SPELLINGS_UNDER_ALL_PRESETS)
+        @MethodSource(MUTATION_SPELLINGS_UNDER_ALL_PRESETS)
         @DisplayName("every spelling of each mutation earns its verdict in a parameter value under every preset")
         void shouldJudgeMutationInParameterValue(Preset preset, Mutation mutation, String spelling) {
             LineBreakMutationGenerator generator = new LineBreakMutationGenerator.ForParameterValue();
             for (int draw = 0; draw < DRAWS_PER_COORDINATE; draw++) {
                 assertMutationVerdict(counter -> new URLParameterValidationPipeline(preset.configuration(), counter),
                         mutation, spelling, generator.generate(mutation, spelling));
+            }
+        }
+
+        /**
+         * ADR-0017: the raw spelling of a Unicode line terminator earns the verdict of its encoded
+         * spelling, under every preset.
+         */
+        @ParameterizedTest
+        @EnumSource(Preset.class)
+        @DisplayName("a raw U+2028 or U+2029 earns the verdict of its encoded spelling")
+        void shouldRejectRawUnicodeLineTerminator(Preset preset) {
+            for (String separator : List.of("\u2028", "\u2029")) {
+                assertRejected(counter -> new URLPathValidationPipeline(preset.configuration(), counter),
+                        "/a" + separator + "X-Injected:1", UrlSecurityFailureType.INVALID_CHARACTER);
+                assertRejected(counter -> new URLParameterValidationPipeline(preset.configuration(), counter),
+                        "abc" + separator + "X-Injected:1", UrlSecurityFailureType.INVALID_CHARACTER);
             }
         }
 
@@ -376,8 +591,9 @@ class CrlfDesyncAttackTest {
                             () -> "Both look-alike code points %s must be returned whole and in order: %s"
                                     .formatted(visible(lookAlikePair), visible(returned)));
                 }
-                case LINE_SEPARATOR ->
-                    fail("LINE_SEPARATOR has no settled verdict; it is GAP-4 and belongs to KnownGaps");
+                // ADR-0026: U+2028 and U+2029 are line terminators to Unicode and to every consumer
+                // that follows it. The verdict is the one their raw spelling earns.
+                case LINE_SEPARATOR -> assertRejected(pipeline, value, UrlSecurityFailureType.INVALID_CHARACTER);
             }
         }
     }
@@ -429,119 +645,15 @@ class CrlfDesyncAttackTest {
     }
 
     /**
-     * Characterization of the gaps recorded in
-     * {@code doc/http-security/analysis/crlf-powered-desync-analysis.adoc}. Every test asserts what
-     * the library does <em>today</em>; none of them states that the behaviour is wanted. Closing a
-     * gap makes its test fail, and the test is then flipped to assert the rejection.
+     * Characterization of the one gap of
+     * {@code doc/http-security/analysis/crlf-powered-desync-analysis.adoc} that is left open by
+     * decision. GAP-1 to GAP-4 were closed and their tests flipped into the rejection tests of the
+     * classes above. The test here asserts what the library does <em>today</em>; if GAP-5 is ever
+     * closed, it fails and is flipped the same way.
      */
     @Nested
     @DisplayName("Known gaps (characterization of current behaviour)")
     class KnownGaps {
-
-        @ParameterizedTest(name = "{0} / {1} / {2}")
-        @MethodSource(COORDINATES)
-        @DisplayName("GAP-1: lenient accepts every path payload and returns it with a real line break")
-        void shouldAcceptEveryPathPayloadUnderLenient(Family family, LineBreak lineBreak, Encoding encoding) {
-            String path = new CrlfDesyncAttackGenerator(Surface.URL_PATH).generate(family, lineBreak, encoding);
-            String returned = assertAccepted(
-                    counter -> new URLPathValidationPipeline(SecurityConfiguration.lenient(), counter), path);
-            assertTrue(returned.contains(lineBreak.raw()),
-                    () -> "GAP-1: the returned path carries the decoded line break: " + visible(returned));
-        }
-
-        @ParameterizedTest
-        @ArgumentsSource(CrlfDesyncAttackDatabase.ArgumentsProvider.class)
-        @DisplayName("GAP-1: lenient accepts every database entry")
-        void shouldAcceptEveryDatabaseEntryUnderLenient(AttackTestCase testCase) {
-            String returned = assertAccepted(
-                    counter -> new URLPathValidationPipeline(SecurityConfiguration.lenient(), counter),
-                    testCase.attackString());
-            assertTrue(carriesLineBreak(returned),
-                    () -> "GAP-1: the returned path carries the decoded line break: " + visible(returned));
-        }
-
-        @ParameterizedTest
-        @EnumSource(LineBreak.class)
-        @DisplayName("GAP-1: lenient accepts a raw line break in a path")
-        void shouldAcceptRawLineBreakInLenientPath(LineBreak lineBreak) {
-            String path = "/a" + lineBreak.raw() + "X-Injected:1";
-            assertEquals(path, assertAccepted(
-                    counter -> new URLPathValidationPipeline(SecurityConfiguration.lenient(), counter), path));
-        }
-
-        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
-        @MethodSource(COORDINATES_UNDER_ALL_PRESETS)
-        @DisplayName("GAP-2: every preset accepts a parameter value and returns it with a real line break")
-        void shouldAcceptEveryParameterPayloadUnderEveryPreset(Preset preset, Family family, LineBreak lineBreak,
-                Encoding encoding) {
-            String value = new CrlfDesyncAttackGenerator(Surface.PARAMETER_VALUE).generate(family, lineBreak, encoding);
-            String returned = assertAccepted(
-                    counter -> new URLParameterValidationPipeline(preset.configuration(), counter), value);
-            assertTrue(returned.contains(lineBreak.raw()),
-                    () -> "GAP-2: the returned value carries the decoded line break: " + visible(returned));
-        }
-
-        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
-        @MethodSource(COORDINATES_UNDER_ALL_PRESETS)
-        @DisplayName("GAP-3: every preset accepts an encoded line break in a header value, unchanged")
-        void shouldAcceptEncodedPayloadAsHeaderValue(Preset preset, Family family, LineBreak lineBreak,
-                Encoding encoding) {
-            String value = new CrlfDesyncAttackGenerator(Surface.HEADER_VALUE).generate(family, lineBreak, encoding);
-            assertEquals(value, assertAccepted(counter -> new HTTPHeaderValidationPipeline(preset.configuration(),
-                    counter, ValidationType.HEADER_VALUE), value));
-        }
-
-        @ParameterizedTest(name = "{0}: {1} / {2} / {3}")
-        @MethodSource(COORDINATES_UNDER_ALL_PRESETS)
-        @DisplayName("GAP-3: every preset accepts an encoded line break in a cookie value")
-        void shouldAcceptEncodedPayloadAsCookieValue(Preset preset, Family family, LineBreak lineBreak,
-                Encoding encoding) {
-            String value = new CrlfDesyncAttackGenerator(Surface.COOKIE_VALUE).generate(family, lineBreak, encoding);
-            CookiePrefixValidationStage stage = new CookiePrefixValidationStage(preset.configuration());
-            assertDoesNotThrow(() -> stage.validateCookie(new Cookie("sess", value, "")),
-                    () -> "GAP-3: an encoded line break passes cookie validation: " + value);
-        }
-
-        @ParameterizedTest(name = "{0}: {1}")
-        @MethodSource(LINE_BREAKS_UNDER_ALL_PRESETS)
-        @DisplayName("GAP-3: every preset accepts an encoded line break in a header name, a cookie name and a content type")
-        void shouldAcceptEncodedLineBreakInNamesAndContentType(Preset preset, LineBreak lineBreak) {
-            String headerName = "X-A" + lineBreak.spelling() + "X-B";
-            String contentType = "text/html" + lineBreak.spelling() + "X-Injected:%201";
-            CookiePrefixValidationStage stage = new CookiePrefixValidationStage(preset.configuration());
-            assertAll(
-                    () -> assertEquals(headerName, assertAccepted(counter -> new HTTPHeaderValidationPipeline(
-                            preset.configuration(), counter, ValidationType.HEADER_NAME), headerName)),
-                    () -> assertEquals(contentType, assertAccepted(
-                            counter -> new ContentTypeValidationPipeline(preset.configuration(), counter),
-                            contentType)),
-                    () -> assertDoesNotThrow(() -> stage.validateCookie(
-                            new Cookie("sess" + lineBreak.spelling() + "X", "abc", ""))));
-        }
-
-        @ParameterizedTest(name = "{0}: {1}")
-        @MethodSource(LINE_SEPARATOR_SPELLINGS_UNDER_ALL_PRESETS)
-        @DisplayName("GAP-4: every preset accepts a decoded U+2028 and a decoded U+2029 in a path and a parameter value")
-        void shouldAcceptDecodedLineAndParagraphSeparator(Preset preset, String spelling) {
-            String separator = URLDecoder.decode(spelling, StandardCharsets.UTF_8);
-            assertTrue("\u2028".equals(separator) || "\u2029".equals(separator),
-                    () -> "The spelling must encode U+2028 or U+2029: " + spelling);
-            LineBreakMutationGenerator forPath = new LineBreakMutationGenerator();
-            LineBreakMutationGenerator forValue = new LineBreakMutationGenerator.ForParameterValue();
-            for (int draw = 0; draw < DRAWS_PER_COORDINATE; draw++) {
-                String inPath = assertAccepted(
-                        counter -> new URLPathValidationPipeline(preset.configuration(), counter),
-                        forPath.generate(Mutation.LINE_SEPARATOR, spelling));
-                String inValue = assertAccepted(
-                        counter -> new URLParameterValidationPipeline(preset.configuration(), counter),
-                        forValue.generate(Mutation.LINE_SEPARATOR, spelling));
-                assertAll(
-                        () -> assertTrue(inPath.contains(separator),
-                                () -> "GAP-4: returned path carries the separator: " + visible(inPath)),
-                        () -> assertTrue(inValue.contains(separator),
-                                () -> "GAP-4: returned value carries the separator: " + visible(inValue)));
-            }
-        }
 
         @ParameterizedTest
         @EnumSource(Preset.class)
@@ -560,27 +672,6 @@ class CrlfDesyncAttackTest {
 
     private static SecurityConfiguration lineBreakRejectingConfiguration() {
         return SecurityConfiguration.builder().allowLineBreaksInParameterValues(false).build();
-    }
-
-    /**
-     * Copies a preset with {@code allowLineBreaksInParameterValues} set to {@code false} and every
-     * other setting untouched, so the verdict is attributable to that one flag.
-     */
-    private static SecurityConfiguration withLineBreakCarveOutClosed(SecurityConfiguration base) {
-        return new SecurityConfiguration(
-                base.maxPathLength(), base.allowDoubleEncoding(),
-                base.maxParameterNameLength(), base.maxParameterValueLength(),
-                base.maxHeaderNameLength(), base.maxHeaderValueLength(),
-                base.maxCookieNameLength(), base.maxCookieValueLength(),
-                base.maxBodySize(),
-                base.allowNullBytes(), base.allowControlCharacters(), false,
-                base.allowExtendedAscii(), base.normalizeUnicode(),
-                base.caseSensitiveComparison(), base.failOnSuspiciousPatterns(),
-                base.requireSecureCookies(), base.requireHttpOnlyCookies(),
-                base.maxParameterCount(), base.maxHeaderCount(), base.maxCookieCount(),
-                base.allowedHeaderNames(), base.blockedHeaderNames(),
-                base.allowedContentTypes(), base.blockedContentTypes(),
-                base.blockedPathPatterns(), base.blockedParameterNames());
     }
 
     /**

@@ -287,7 +287,7 @@ is the authoritative inventory — browse the `pipeline`, `validation` and `test
 * link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/UnicodePathTraversalAttackTest.java[UnicodePathTraversalAttackTest] - Unicode attack tests
 * link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/HttpHeaderInjectionAttackTest.java[HttpHeaderInjectionAttackTest] - Header injection tests
 * link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/HttpRequestSmugglingAttackTest.java[HttpRequestSmugglingAttackTest] - Request smuggling tests
-* link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/CrlfDesyncAttackTest.java[CrlfDesyncAttackTest] - CRLF-powered desync tests: percent-encoded line breaks on every component and preset, with the known gaps pinned
+* link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/CrlfDesyncAttackTest.java[CrlfDesyncAttackTest] - CRLF-powered desync tests: percent-encoded line breaks on every component and preset
 
 == Performance Optimization
 
@@ -361,6 +361,12 @@ For usage examples, see the JavaDoc of link:../../../cui-http-core/src/main/java
   posture), and `.paranoid()` (`strict()` plus the application-layer content detection)
 - The out-of-the-box default (`SecurityConfiguration.defaults()`, identical to
   `builder().build()`) is the *balanced* preset — not the strict or paranoid preset
+- The presets differ on two line-break policies
+  (xref:../configuration.adoc#line-terminators-per-preset[Line terminators per preset]): a CR or
+  LF in a parameter value is accepted by `lenient()` and `defaults()` and rejected by `strict()`
+  and `paranoid()`; a percent-encoded CR or LF in a header or cookie is accepted by `lenient()`
+  only. A line terminator in a URL path and a raw one in a header or cookie are rejected by every
+  preset
 - The two optional checks switch on at different presets: the structural protocol-handler scheme
   check is off until `strict()` or `paranoid()` is selected, while the application-layer content
   detection stays off until `paranoid()` is selected or the caller supplies its own block-lists —

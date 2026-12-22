@@ -41,8 +41,9 @@ filter this repository cannot guarantee.
 | 23 | [A cache entry is bound to the credential material that produced it](0023-A_cache_entry_is_bound_to_the_credential_material_that_produced_it.adoc) | Accepted |
 | 24 | [Redirects are followed by HttpHandler behind a per-hop policy that is same-origin by default](0024-Redirects_are_followed_by_HttpHandler_behind_a_per-hop_policy_that_is_same-origin_by_default.adoc) | Proposed |
 | 25 | [Redirect credentials are stripped across origins by default and never sent to a cleartext target](0025-Redirect_credentials_are_stripped_across_origins_by_default_and_never_sent_to_a_cleartext_target.adoc) | Proposed |
+| 26 | [Line terminators are judged by component role, not by preset permissiveness](0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc) | Accepted |
 
-The highest allocated number is **25**. This table is written by hand and is not generated from
+The highest allocated number is **26**. This table is written by hand and is not generated from
 `doc/adr/`, so a rename, addition, or status change needs the matching edit here; treat the `.adoc`
 files as authoritative and update this table in the same change. The unit test
 `AdrIndexConsistencyTest` in `cui-http-core` checks the table against the records and fails the

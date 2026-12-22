@@ -67,15 +67,32 @@ import java.util.Set;
  * @param maxCookieValueLength Maximum allowed cookie value length in characters (positive)
  * @param maxBodySize Maximum allowed body size in bytes (non-negative)
  * @param allowNullBytes Whether null bytes are allowed in content
- * @param allowControlCharacters Whether control characters are allowed in content
+ * @param allowControlCharacters Whether control characters are allowed in content. It does not
+ *        relax the unconditional rules: header and cookie names and values and parameter names
+ *        reject them regardless, and a URL path rejects CR and LF regardless (ADR-0026)
  * @param allowLineBreaksInParameterValues Whether decoded CR ({@code U+000D}) and LF
- *        ({@code U+000A}) are tolerated inside query-parameter values. <strong>Defaults to
- *        {@code true} in every preset</strong>, which preserves the historical behaviour; set it to
- *        {@code false} to opt into rejecting decoded line breaks. It is consulted by
+ *        ({@code U+000A}) are tolerated inside query-parameter values. <strong>{@code true} in
+ *        {@link #defaults()} and {@link #lenient()}</strong>, where a line break is form data,
+ *        and <strong>{@code false} in {@link #strict()} and {@link #paranoid()}</strong>, which
+ *        do not take the response-splitting risk of a reflected value (ADR-0026);
+ *        {@link #withLineBreaksInParameterValues(boolean)} changes it on any preset. It is consulted by
  *        {@code DecodingStage} for {@code PARAMETER_VALUE} <em>only</em> - {@code BODY} and every
  *        header and cookie type are unaffected by it, because form-encoded bodies and multi-line
  *        header values legitimately carry line breaks. TAB ({@code U+0009}) is never gated by this
  *        flag.
+ * @param allowEncodedLineBreaksInHeadersAndCookies Whether a percent-encoded CR or LF
+ *        ({@code %0d}, {@code %0a}, either hex-digit case) is tolerated in a header or cookie name
+ *        or value. <strong>{@code false} in {@link #defaults()}, {@link #strict()} and
+ *        {@link #paranoid()}, {@code true} in {@link #lenient()}</strong> (ADR-0026);
+ *        {@link #withEncodedLineBreaksInHeadersAndCookies(boolean)} changes it on any preset. HTTP
+ *        does not percent-decode a field, so the sequence is ordinary text to this library, which
+ *        never decodes these components. It is rejected by default because a consumer behind the
+ *        library may decode it - a cookie parser, or a proxy that copies the decoded value into an
+ *        upstream request - and then holds a line break the validation never saw. Consulted by
+ *        {@code CharacterValidationStage} for {@code HEADER_NAME}, {@code HEADER_VALUE},
+ *        {@code COOKIE_NAME} and {@code COOKIE_VALUE}, so it also governs the content-type
+ *        pipeline and cookie validation. The <em>raw</em> CR or LF is rejected in these components
+ *        whatever this flag is set to.
  * @param allowExtendedAscii Whether extended ASCII (128-255) and applicable Unicode characters are
  *        allowed. <strong>Defaults to {@code false}</strong> (fail-secure); {@link #lenient()} still
  *        enables it. The flag has two blast radii, and the second is easy to miss: for
@@ -154,6 +171,7 @@ long maxBodySize,
 boolean allowNullBytes,
 boolean allowControlCharacters,
 boolean allowLineBreaksInParameterValues,
+boolean allowEncodedLineBreaksInHeadersAndCookies,
 boolean allowExtendedAscii,
 boolean normalizeUnicode,
 boolean caseSensitiveComparison,
@@ -239,6 +257,12 @@ Set<String> blockedParameterNames
      * <p>Delegates to {@link SecurityDefaults#STRICT_CONFIGURATION}, the single
      * source of truth for preset semantics.</p>
      *
+     * <p>It rejects a line break wherever it could be one (ADR-0026): in a URL path, in a
+     * parameter value, raw in a header or cookie, and percent-encoded ({@code %0d}, {@code %0a})
+     * in a header or cookie. {@link #withLineBreaksInParameterValues(boolean)} and
+     * {@link #withEncodedLineBreaksInHeadersAndCookies(boolean)} derive a configuration that
+     * relaxes one of the two policies.</p>
+     *
      * @return A SecurityConfiguration with strict security policies
      */
     public static SecurityConfiguration strict() {
@@ -278,6 +302,12 @@ Set<String> blockedParameterNames
      * never permits null bytes; path traversal is always blocked by the
      * validation stages regardless of configuration.</p>
      *
+     * <p>It is the only preset that accepts a percent-encoded CR or LF ({@code %0d},
+     * {@code %0a}) in a header or cookie name or value (ADR-0026). The library does not decode
+     * these components, so a consumer behind it that does receives a line break no validation
+     * saw; see {@link SecurityDefaults#LENIENT_CONFIGURATION}. A CR or LF in a URL path and a raw
+     * one in a header or cookie are rejected even here.</p>
+     *
      * @return A SecurityConfiguration with permissive policies
      */
     public static SecurityConfiguration lenient() {
@@ -290,10 +320,99 @@ Set<String> blockedParameterNames
      * <p>Delegates to {@link SecurityDefaults#DEFAULT_CONFIGURATION}, which is
      * identical to {@code builder().build()}.</p>
      *
+     * <p>On line breaks it accepts one thing the hardened presets reject: a decoded CR or LF in a
+     * parameter value, which is form data. A percent-encoded CR or LF in a header or cookie is
+     * rejected, as under {@link #strict()} (ADR-0026).</p>
+     *
      * @return A SecurityConfiguration with default security policies
      */
     public static SecurityConfiguration defaults() {
         return SecurityDefaults.DEFAULT_CONFIGURATION;
+    }
+
+    /**
+     * Returns a copy of this configuration with a different line-break policy for parameter
+     * values.
+     *
+     * <p>Every other setting is taken from {@code this}. The method exists because the policy is
+     * the one setting on which the presets differ for a reason an application has to decide for
+     * itself: {@link #strict()} and {@link #paranoid()} reject a decoded CR or LF in a parameter
+     * value, {@link #defaults()} and {@link #lenient()} accept it as form data (ADR-0026).</p>
+     *
+     * <pre>
+     * // strict(), for an application whose query parameters carry multi-line text. The
+     * // application must then never write such a value unescaped into a response header.
+     * SecurityConfiguration config = SecurityConfiguration.strict()
+     *         .withLineBreaksInParameterValues(true);
+     *
+     * // defaults(), hardened against line breaks in parameter values
+     * SecurityConfiguration hardened = SecurityConfiguration.defaults()
+     *         .withLineBreaksInParameterValues(false);
+     * </pre>
+     *
+     * @param allow {@code true} to accept a decoded CR or LF in a parameter value, {@code false}
+     *        to reject it with {@code CONTROL_CHARACTERS}
+     * @return A new SecurityConfiguration identical to this one except for
+     *         {@code allowLineBreaksInParameterValues}
+     */
+    public SecurityConfiguration withLineBreaksInParameterValues(boolean allow) {
+        return new SecurityConfiguration(
+                maxPathLength, allowDoubleEncoding,
+                maxParameterNameLength, maxParameterValueLength,
+                maxHeaderNameLength, maxHeaderValueLength,
+                maxCookieNameLength, maxCookieValueLength,
+                maxBodySize,
+                allowNullBytes, allowControlCharacters, allow,
+                allowEncodedLineBreaksInHeadersAndCookies,
+                allowExtendedAscii, normalizeUnicode,
+                caseSensitiveComparison, failOnSuspiciousPatterns,
+                requireSecureCookies, requireHttpOnlyCookies,
+                maxParameterCount, maxHeaderCount, maxCookieCount,
+                allowedHeaderNames, blockedHeaderNames, allowedContentTypes, blockedContentTypes,
+                blockedPathPatterns, blockedParameterNames);
+    }
+
+    /**
+     * Returns a copy of this configuration with a different policy for a percent-encoded CR or LF
+     * in a header or cookie name or value.
+     *
+     * <p>Every other setting is taken from {@code this}. {@link #defaults()}, {@link #strict()}
+     * and {@link #paranoid()} reject the sequence, {@link #lenient()} accepts it (ADR-0026). The
+     * method serves the application that wants one preset with the other answer - typically a
+     * hardened preset that must accept a {@code Referer} whose URL carries a multi-line form
+     * field.</p>
+     *
+     * <pre>
+     * // strict(), for an application that receives such header values. Whatever decodes a header
+     * // or cookie value behind this library must then treat the result as untrusted.
+     * SecurityConfiguration config = SecurityConfiguration.strict()
+     *         .withEncodedLineBreaksInHeadersAndCookies(true);
+     *
+     * // lenient(), but still rejecting the encoded line break
+     * SecurityConfiguration guarded = SecurityConfiguration.lenient()
+     *         .withEncodedLineBreaksInHeadersAndCookies(false);
+     * </pre>
+     *
+     * @param allow {@code true} to accept {@code %0d} and {@code %0a} in a header or cookie name
+     *        or value, {@code false} to reject them with the verdict of the raw character
+     * @return A new SecurityConfiguration identical to this one except for
+     *         {@code allowEncodedLineBreaksInHeadersAndCookies}
+     */
+    public SecurityConfiguration withEncodedLineBreaksInHeadersAndCookies(boolean allow) {
+        return new SecurityConfiguration(
+                maxPathLength, allowDoubleEncoding,
+                maxParameterNameLength, maxParameterValueLength,
+                maxHeaderNameLength, maxHeaderValueLength,
+                maxCookieNameLength, maxCookieValueLength,
+                maxBodySize,
+                allowNullBytes, allowControlCharacters, allowLineBreaksInParameterValues,
+                allow,
+                allowExtendedAscii, normalizeUnicode,
+                caseSensitiveComparison, failOnSuspiciousPatterns,
+                requireSecureCookies, requireHttpOnlyCookies,
+                maxParameterCount, maxHeaderCount, maxCookieCount,
+                allowedHeaderNames, blockedHeaderNames, allowedContentTypes, blockedContentTypes,
+                blockedPathPatterns, blockedParameterNames);
     }
 
     /**
@@ -325,6 +444,7 @@ Set<String> blockedParameterNames
                 maxCookieNameLength, maxCookieValueLength,
                 maxBodySize,
                 allowNullBytes, allowControlCharacters, allowLineBreaksInParameterValues,
+                allowEncodedLineBreaksInHeadersAndCookies,
                 allowExtendedAscii, normalizeUnicode,
                 caseSensitiveComparison, failOnSuspiciousPatterns,
                 requireSecureCookies, requireHttpOnlyCookies,

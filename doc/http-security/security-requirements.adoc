@@ -257,6 +257,11 @@ These requirements are derived from:
 * The system must use secure defaults for all security settings
 * The shipped default (`SecurityConfiguration.defaults()`, the *balanced* preset) includes:
   ** Null bytes and control characters blocked
+  ** Line terminators rejected in URL paths, headers and cookies - a percent-encoded CR or LF in
+     a header or cookie included (`allowEncodedLineBreaksInHeadersAndCookies=false`) - and
+     accepted in parameter values as form data (`allowLineBreaksInParameterValues=true`, which
+     `strict()` and `paranoid()` switch off); see
+     xref:configuration.adoc#line-terminators-per-preset[Line terminators per preset]
   ** Extended ASCII blocked (`allowExtendedAscii=false`)
   ** Double encoding rejected and Unicode normalization enabled
   ** Conservative length and count limits taken from `SecurityDefaults`

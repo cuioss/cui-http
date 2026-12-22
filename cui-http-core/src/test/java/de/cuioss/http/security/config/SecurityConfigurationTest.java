@@ -202,7 +202,7 @@ class SecurityConfigurationTest {
         assertThrows(IllegalArgumentException.class, () -> new SecurityConfiguration(
                 pathLength, false, paramNameLength, paramValueLength,
                 headerNameLength, headerValueLength, cookieNameLength, cookieValueLength,
-                bodySize, false, false, false, true, false, false, false,
+                bodySize, false, false, false, false, true, false, false, false,
                 false, false, 100, 50, 20,
                 Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of()));
     }
@@ -252,13 +252,59 @@ class SecurityConfigurationTest {
     }
 
     @Test
-    void everyPresetShouldAllowLineBreaksInParameterValuesByDefault() {
-        // The option is opt-in hardening below the strict baseline: no preset turns it on,
-        // so the historical behaviour is preserved everywhere until a caller opts in.
+    void presetsShouldDecideLineBreaksInParameterValuesByTheirStrictness() {
+        // ADR-0026: a line break in a parameter value is form data under the balanced and the
+        // permissive preset, and a response-splitting risk the hardened presets do not take.
         assertTrue(SecurityConfiguration.defaults().allowLineBreaksInParameterValues());
-        assertTrue(SecurityConfiguration.strict().allowLineBreaksInParameterValues());
         assertTrue(SecurityConfiguration.lenient().allowLineBreaksInParameterValues());
-        assertTrue(SecurityConfiguration.paranoid().allowLineBreaksInParameterValues());
+        assertFalse(SecurityConfiguration.strict().allowLineBreaksInParameterValues());
+        assertFalse(SecurityConfiguration.paranoid().allowLineBreaksInParameterValues());
+    }
+
+    /**
+     * ADR-0026: a percent-encoded CR or LF in a header or cookie is valid text under RFC 9110 and
+     * dangerous only where a consumer decodes it, so it is a policy. Every preset but the permissive
+     * one rejects it, as the OWASP Core Rule Set does at its default level.
+     */
+    @Test
+    void presetsShouldRejectEncodedLineBreaksInHeadersAndCookiesExceptLenient() {
+        assertFalse(SecurityConfiguration.defaults().allowEncodedLineBreaksInHeadersAndCookies());
+        assertFalse(SecurityConfiguration.strict().allowEncodedLineBreaksInHeadersAndCookies());
+        assertFalse(SecurityConfiguration.paranoid().allowEncodedLineBreaksInHeadersAndCookies());
+        assertTrue(SecurityConfiguration.lenient().allowEncodedLineBreaksInHeadersAndCookies());
+    }
+
+    @Test
+    void shouldDeriveAConfigurationThatDiffersOnlyInTheEncodedLineBreakPolicy() {
+        SecurityConfiguration strict = SecurityConfiguration.strict();
+
+        SecurityConfiguration admitting = strict.withEncodedLineBreaksInHeadersAndCookies(true);
+
+        assertTrue(admitting.allowEncodedLineBreaksInHeadersAndCookies());
+        assertNotEquals(strict, admitting);
+        assertEquals(strict, admitting.withEncodedLineBreaksInHeadersAndCookies(false));
+        assertEquals(strict, strict.withEncodedLineBreaksInHeadersAndCookies(false));
+        assertEquals(SecurityConfiguration.lenient(),
+                SecurityConfiguration.lenient().withEncodedLineBreaksInHeadersAndCookies(false)
+                        .withEncodedLineBreaksInHeadersAndCookies(true));
+        // The two line-break policies are independent settings
+        assertEquals(strict.allowLineBreaksInParameterValues(), admitting.allowLineBreaksInParameterValues());
+    }
+
+    @Test
+    void shouldDeriveAConfigurationThatDiffersOnlyInTheLineBreakPolicy() {
+        SecurityConfiguration strict = SecurityConfiguration.strict();
+
+        SecurityConfiguration admitting = strict.withLineBreaksInParameterValues(true);
+
+        assertTrue(admitting.allowLineBreaksInParameterValues());
+        assertNotEquals(strict, admitting);
+        // Setting the one component back restores an equal record, so nothing else moved
+        assertEquals(strict, admitting.withLineBreaksInParameterValues(false));
+        assertEquals(strict, strict.withLineBreaksInParameterValues(false));
+        assertEquals(SecurityConfiguration.defaults(),
+                SecurityConfiguration.defaults().withLineBreaksInParameterValues(false)
+                        .withLineBreaksInParameterValues(true));
     }
 
     private static SecurityConfigurationBuilder strictBuilder() {

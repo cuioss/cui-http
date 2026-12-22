@@ -285,6 +285,22 @@ public final class SecurityDefaults {
      * <p>Single source of truth for strict preset semantics -
      * {@link SecurityConfiguration#strict()} delegates to this constant.</p>
      *
+     * <p><strong>Line breaks in parameter values are rejected.</strong> A decoded CR or LF in a
+     * parameter value is legitimate form data, and it is also what turns a value that is reflected
+     * into a response header into a response-splitting attack. This preset does not take that
+     * risk: {@code allowLineBreaksInParameterValues} is {@code false} here and in
+     * {@link #PARANOID_CONFIGURATION}, which is derived from it (ADR-0026). An application that
+     * needs multi-line text in a query parameter derives its configuration with
+     * {@link SecurityConfiguration#withLineBreaksInParameterValues(boolean)}.</p>
+     *
+     * <p><strong>Percent-encoded line breaks in headers and cookies are rejected.</strong>
+     * {@code allowEncodedLineBreaksInHeadersAndCookies} is {@code false} here, as in
+     * {@link #DEFAULT_CONFIGURATION} and {@link #PARANOID_CONFIGURATION}: a {@code %0d} or
+     * {@code %0a} in a header or cookie name or value earns the verdict of the raw character,
+     * because a consumer behind the library may decode what the library does not (ADR-0026).
+     * {@link SecurityConfiguration#withEncodedLineBreaksInHeadersAndCookies(boolean)} derives the
+     * other policy.</p>
+     *
      * <p><strong>Why {@code caseSensitiveComparison} is {@code false} here.</strong>
      * Case-insensitive comparison lowercases both the input and the pattern set, so it matches a
      * superset of what case-sensitive comparison matches - enabling case sensitivity can only
@@ -303,7 +319,9 @@ public final class SecurityDefaults {
             MAX_HEADER_NAME_LENGTH_STRICT, MAX_HEADER_VALUE_LENGTH_STRICT,
             MAX_COOKIE_NAME_LENGTH_STRICT, MAX_COOKIE_VALUE_LENGTH_STRICT,
             MAX_BODY_SIZE_STRICT,
-            false, false, true, false, true, // no null bytes, no control chars, line breaks allowed in parameter values, no extended ASCII, normalize Unicode
+            false, false, false, // no null bytes, no control chars, no line breaks in parameter values
+            false, // no percent-encoded line breaks in headers and cookies
+            false, true, // no extended ASCII, normalize Unicode
             false, true, // case-insensitive comparison (detects a superset), fail on suspicious patterns
             false, false, // requireSecureCookies, requireHttpOnlyCookies (opt-in)
             MAX_PARAMETER_COUNT_STRICT, MAX_HEADER_COUNT_STRICT, MAX_COOKIE_COUNT_STRICT,
@@ -316,6 +334,15 @@ public final class SecurityDefaults {
      * <p>Single source of truth for default preset semantics -
      * {@link SecurityConfiguration#defaults()} delegates to this constant.
      * Identical to {@code SecurityConfiguration.builder().build()}.</p>
+     *
+     * <p><strong>Line breaks.</strong> This preset takes one position on each of the two
+     * line-break policies (ADR-0026). {@code allowLineBreaksInParameterValues} is {@code true}:
+     * a decoded CR or LF in a parameter value is form data and is accepted, so the application
+     * must never write a parameter value unescaped into a response header.
+     * {@code allowEncodedLineBreaksInHeadersAndCookies} is {@code false}: a {@code %0d} or
+     * {@code %0a} in a header or cookie name or value is rejected like the raw character, because
+     * a consumer behind the library may decode it. A line terminator in a URL path and a raw one in
+     * a header or cookie are rejected under this preset as under every other.</p>
      */
     public static final SecurityConfiguration DEFAULT_CONFIGURATION = SecurityConfiguration.builder().build();
 
@@ -350,9 +377,26 @@ public final class SecurityDefaults {
      * </ul>
      *
      * <p>What this preset does relax is its length and count limits and its character rules -
-     * it permits control characters and extended ASCII. Choose it only where that added
-     * compatibility is genuinely required; prefer {@link #DEFAULT_CONFIGURATION} when it is
-     * not.</p>
+     * it permits control characters and extended ASCII. A line terminator is not among them where
+     * the component has no use for one and the library itself reads it as one: a CR or LF in a
+     * URL path, raw or percent-encoded, and a raw CR or LF in a header or cookie are rejected
+     * under this preset as under every other (ADR-0026).</p>
+     *
+     * <p><strong>Security callout - this is the only preset that accepts a percent-encoded line
+     * break in a header or cookie.</strong> {@code allowEncodedLineBreaksInHeadersAndCookies} is
+     * {@code true} here and {@code false} in every other preset. HTTP does not percent-decode a
+     * field and neither does this library, so {@code %0d%0a} in a header or cookie name or value
+     * is returned as it arrived. Whatever decodes it afterwards - a cookie parser, a proxy that
+     * builds an upstream request from the value - receives a real line break that no validation
+     * saw, which is the request-splitting primitive of the CRLF-powered desync attacks. Use this
+     * preset only where no such consumer exists, or derive it with
+     * {@link SecurityConfiguration#withEncodedLineBreaksInHeadersAndCookies(boolean)
+     * withEncodedLineBreaksInHeadersAndCookies(false)}. It also accepts a decoded CR or LF in a
+     * parameter value ({@code allowLineBreaksInParameterValues}), as
+     * {@link #DEFAULT_CONFIGURATION} does.</p>
+     *
+     * <p>Choose this preset only where that added compatibility is genuinely required; prefer
+     * {@link #DEFAULT_CONFIGURATION} when it is not.</p>
      */
     public static final SecurityConfiguration LENIENT_CONFIGURATION = new SecurityConfiguration(
             MAX_PATH_LENGTH_LENIENT, true,
@@ -360,7 +404,9 @@ public final class SecurityDefaults {
             MAX_HEADER_NAME_LENGTH_LENIENT, MAX_HEADER_VALUE_LENGTH_LENIENT,
             MAX_COOKIE_NAME_LENGTH_LENIENT, MAX_COOKIE_VALUE_LENGTH_LENIENT,
             MAX_BODY_SIZE_LENIENT,
-            false, true, true, true, false, // no null bytes (never allowed), control chars, line breaks allowed in parameter values, extended ASCII, no normalization
+            false, true, true, // no null bytes (never allowed), control chars, line breaks allowed in parameter values
+            true, // percent-encoded line breaks allowed in headers and cookies
+            true, false, // extended ASCII, no normalization
             false, false, // case-insensitive comparison, no suspicious-pattern failures
             false, false, // requireSecureCookies, requireHttpOnlyCookies (opt-in)
             MAX_PARAMETER_COUNT_LENIENT, MAX_HEADER_COUNT_LENIENT, MAX_COOKIE_COUNT_LENIENT,

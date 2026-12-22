@@ -537,8 +537,9 @@ ValidationType validationType) implements HttpSecurityValidator {
      *       {@code U+007F}-{@code U+009F}) - always rejected for header names/values and cookie
      *       names/values (they travel inside HTTP headers, so a decoded control character is a
      *       response-splitting / header-injection vector) and for parameter <em>names</em>
-     *       (structural). For URL paths, rejected unless control characters are explicitly
-     *       allowed. Parameter <em>values</em> and bodies tolerate CR, LF and TAB because those
+     *       (structural). For URL paths, CR and LF are always rejected (ADR-0026) and every other
+     *       control character is rejected unless control characters are explicitly allowed.
+     *       Parameter <em>values</em> and bodies tolerate CR, LF and TAB because those
      *       are legitimate form data, but reject the remaining control characters unless
      *       explicitly allowed. The offending code point is reported in escaped {@code U+XXXX}
      *       form so no raw control character reaches a log.</li>
@@ -552,6 +553,10 @@ ValidationType validationType) implements HttpSecurityValidator {
      *       e.g. {@code U+00A0} NBSP) - always rejected, for the same reason: they render as
      *       whitespace but are not the ASCII SP the parsers and the character sets reason about.
      *       ASCII SP itself is excluded from this rule and keeps its existing per-type treatment</li>
+     *   <li><strong>Unicode line terminators</strong> ({@code U+2028} LINE SEPARATOR, category
+     *       {@code Zl}, and {@code U+2029} PARAGRAPH SEPARATOR, category {@code Zp}) - always
+     *       rejected. They are line breaks to Unicode and to every consumer that follows it, and
+     *       no category above covers them (ADR-0026)</li>
      *   <li><strong>Decoded parameter-name delimiters</strong> ({@code = &amp; ; # space}) - rejected
      *       for parameter <em>names</em> only, since a decoded delimiter would split the name and
      *       enable parameter injection</li>
@@ -597,6 +602,20 @@ ValidationType validationType) implements HttpSecurityValidator {
                         .validationType(validationType)
                         .originalInput(originalInput)
                         .detail("Decoded invisible character (" + escaped(cp) + AT_POSITION_SUFFIX + i)
+                        .build();
+            }
+
+            // U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR are the two Unicode line
+            // terminators outside category Cc, so neither the control check below nor the
+            // invisible-character rule above sees them. They are rejected unconditionally, like
+            // NEL (U+0085), and with the verdict their raw spelling earns in the wire-form stage
+            // (ADR-0017, ADR-0026).
+            if (isUnicodeLineTerminator(cp)) {
+                throw UrlSecurityException.builder()
+                        .failureType(UrlSecurityFailureType.INVALID_CHARACTER)
+                        .validationType(validationType)
+                        .originalInput(originalInput)
+                        .detail("Decoded Unicode line terminator (" + escaped(cp) + AT_POSITION_SUFFIX + i)
                         .build();
             }
 
@@ -652,6 +671,24 @@ ValidationType validationType) implements HttpSecurityValidator {
     }
 
     /**
+     * Whether a decoded code point is one of the two Unicode line terminators that are not
+     * control characters: {@code U+2028} LINE SEPARATOR (category {@code Zl}) and {@code U+2029}
+     * PARAGRAPH SEPARATOR (category {@code Zp}). They are the only members of their categories.
+     *
+     * <p>The Unicode newline guidelines list both, next to CR, LF and NEL, as characters a
+     * conforming process treats as a line break, and ECMAScript, JSON-in-script consumers and
+     * several log and header parsers do. A value that carries one is therefore split into lines by
+     * some consumers and not by others - the discrepancy a splitting attack needs.</p>
+     *
+     * @param ch the decoded code point to classify
+     * @return {@code true} for {@code U+2028} and {@code U+2029}
+     */
+    private static boolean isUnicodeLineTerminator(int ch) {
+        int type = Character.getType(ch);
+        return type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
+    }
+
+    /**
      * Characters that delimit parameters in a query string and therefore must not appear
      * inside a decoded parameter <em>name</em>.
      *
@@ -692,9 +729,12 @@ ValidationType validationType) implements HttpSecurityValidator {
      * <p>Header and cookie names/values all travel inside HTTP headers, and a parameter name is
      * structural, so any decoded control character in those contexts is a response-splitting or
      * injection vector and is rejected unconditionally - {@code allowControlCharacters} does not
-     * relax them. URL paths honour {@code allowControlCharacters}. Parameter values and bodies
-     * carry form data, in which CR, LF and TAB are legitimate content; every other control
-     * character is rejected there unless {@code allowControlCharacters} is set.</p>
+     * relax them. URL paths honour {@code allowControlCharacters} for every control character
+     * except CR and LF, which are rejected unconditionally: a path has no legitimate use for a
+     * line terminator, and a forwarded path that carries one ends the request line (ADR-0026).
+     * Parameter values and bodies carry form data, in which CR, LF and TAB are legitimate content;
+     * every other control character is rejected there unless {@code allowControlCharacters} is
+     * set.</p>
      *
      * <h3>Threat model: the CR/LF carve-out for PARAMETER_VALUE and BODY</h3>
      * <p><strong>Decoded CR and LF are allowed by default for
@@ -706,8 +746,9 @@ ValidationType validationType) implements HttpSecurityValidator {
      *
      * <p>For {@code PARAMETER_VALUE} that carve-out is now <strong>closable</strong>: setting
      * {@code allowLineBreaksInParameterValues(false)} rejects a decoded CR or LF in a parameter
-     * value with {@code CONTROL_CHARACTERS}. The flag defaults to {@code true} in every preset, so
-     * the stage behaves exactly as before unless a deployment opts in. {@code BODY} retains the
+     * value with {@code CONTROL_CHARACTERS}. The flag is {@code true} in {@code defaults()} and
+     * {@code lenient()} and {@code false} in {@code strict()} and {@code paranoid()} (ADR-0026).
+     * {@code BODY} retains the
      * unconditional carve-out and has <strong>no lever</strong> - a form-encoded body is line-break
      * carrying content by construction. TAB ({@code U+0009}) is never gated by the flag for either
      * type: it terminates nothing and splits no header.</p>
@@ -728,7 +769,7 @@ ValidationType validationType) implements HttpSecurityValidator {
      * of that class. Its subject is a <em>policy</em> - which characters this deployment permits
      * inside a parameter value - which is the same question {@code allowControlCharacters} answers,
      * not a question about how a character was spelled on the wire. It can also only ever move the
-     * verdict in the safe direction: at its {@code true} default the stage behaves exactly as it
+     * verdict in the safe direction: at {@code true} the stage behaves exactly as it
      * did before the flag existed, and setting it {@code false} <em>removes</em> the pre-existing
      * encoded-softer-than-raw gap (a raw CR is already rejected by
      * {@link CharacterValidationStage} under the strict character set while its {@code %0D}
@@ -754,7 +795,7 @@ ValidationType validationType) implements HttpSecurityValidator {
         }
         return switch (validationType) {
             case HEADER_NAME, HEADER_VALUE, COOKIE_NAME, COOKIE_VALUE, PARAMETER_NAME -> true;
-            case URL_PATH -> !config.allowControlCharacters();
+            case URL_PATH -> isLineBreak(cp) || !config.allowControlCharacters();
             case BODY -> !isFormDataWhitespace(cp) && !config.allowControlCharacters();
             case PARAMETER_VALUE -> isLineBreak(cp)
                     ? !config.allowLineBreaksInParameterValues()

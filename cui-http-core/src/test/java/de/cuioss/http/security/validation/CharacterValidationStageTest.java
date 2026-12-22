@@ -46,6 +46,18 @@ class CharacterValidationStageTest {
             SecurityConfiguration.lenient()
     };
 
+    /**
+     * Configurations that reject a percent-encoded CR or LF in a header or cookie: the three presets
+     * that do so by policy, and the permissive preset with the setting switched off - which shows
+     * that the verdict follows the setting and nothing else a preset carries.
+     */
+    private static final SecurityConfiguration[] ENCODED_LINE_BREAK_REJECTING_CONFIGURATIONS = {
+            SecurityConfiguration.defaults(),
+            SecurityConfiguration.strict(),
+            SecurityConfiguration.paranoid(),
+            SecurityConfiguration.lenient().withEncodedLineBreaksInHeadersAndCookies(false)
+    };
+
     @Test
     void shouldAllowNullAndEmptyValues() throws Exception {
         CharacterValidationStage stage = new CharacterValidationStage(config, ValidationType.URL_PATH);
@@ -317,6 +329,172 @@ class CharacterValidationStageTest {
                 assertEquals(type, exception.getValidationType());
             }
         }
+    }
+
+    /**
+     * A header or cookie type is never decoded by this library, but a consumer behind it may decode
+     * it - PHP and the common Node.js cookie parsers percent-decode a cookie value, and a proxy
+     * that copies a decoded value into an upstream header is the root cause of the CRLF-powered
+     * desync attacks. Unless the configuration admits it, a percent-encoded CR or LF therefore earns
+     * the verdict of the raw character for the same type (ADR-0026).
+     */
+    @ParameterizedTest
+    @EnumSource(value = ValidationType.class, names = {"HEADER_NAME", "HEADER_VALUE", "COOKIE_NAME", "COOKIE_VALUE"})
+    void shouldRejectPercentEncodedLineBreakInHeadersAndCookiesUnlessAdmitted(ValidationType type) {
+        boolean isHeaderType = type == ValidationType.HEADER_NAME || type == ValidationType.HEADER_VALUE;
+        UrlSecurityFailureType expectedFailureType = isHeaderType
+                ? UrlSecurityFailureType.INVALID_CHARACTER
+                : UrlSecurityFailureType.CONTROL_CHARACTERS;
+
+        for (SecurityConfiguration preset : ENCODED_LINE_BREAK_REJECTING_CONFIGURATIONS) {
+            CharacterValidationStage stage = new CharacterValidationStage(preset, type);
+
+            for (String escape : new String[]{"%0d", "%0D", "%0a", "%0A"}) {
+                for (String input : new String[]{escape + "tail", "head" + escape + "tail", "head" + escape}) {
+                    UrlSecurityException encoded = assertThrows(UrlSecurityException.class,
+                            () -> stage.validate(input),
+                            "'%s' must be rejected in a %s under %s".formatted(input, type, preset));
+                    String raw = input.replace(escape, "%0d".equalsIgnoreCase(escape) ? "\r" : "\n");
+                    UrlSecurityException rawForm = assertThrows(UrlSecurityException.class,
+                            () -> stage.validate(raw));
+
+                    assertEquals(expectedFailureType, encoded.getFailureType());
+                    assertEquals(rawForm.getFailureType(), encoded.getFailureType(),
+                            "The encoded spelling must earn the verdict of the raw one");
+                    assertEquals(type, encoded.getValidationType());
+                    assertEquals(input, encoded.getOriginalInput());
+                }
+            }
+        }
+    }
+
+    /**
+     * The rule is a policy, not a spelling gate: under RFC 9110 the three characters {@code %0d}
+     * are ordinary field content. A configuration that admits them - {@code lenient()}, or any
+     * other with the setting switched on - gets the value back unchanged, while the raw character
+     * stays rejected whatever the setting says (ADR-0020).
+     */
+    @ParameterizedTest
+    @EnumSource(value = ValidationType.class, names = {"HEADER_NAME", "HEADER_VALUE", "COOKIE_NAME", "COOKIE_VALUE"})
+    void shouldAcceptPercentEncodedLineBreakInHeadersAndCookiesWhenAdmitted(ValidationType type) throws Exception {
+        SecurityConfiguration[] admitting = {
+                SecurityConfiguration.lenient(),
+                SecurityConfiguration.defaults().withEncodedLineBreaksInHeadersAndCookies(true),
+                SecurityConfiguration.strict().withEncodedLineBreaksInHeadersAndCookies(true)
+        };
+        for (SecurityConfiguration configuration : admitting) {
+            CharacterValidationStage stage = new CharacterValidationStage(configuration, type);
+
+            for (String input : new String[]{"head%0d%0atail", "head%0Atail", "%0Dtail"}) {
+                assertEquals(input, stage.validate(input).orElseThrow(),
+                        "'%s' is admitted in a %s under %s".formatted(input, type, configuration));
+            }
+            assertThrows(UrlSecurityException.class, () -> stage.validate("head\r\ntail"),
+                    "The setting must not reach the raw line break");
+        }
+    }
+
+    /**
+     * Positive control for the rule above: it is one decoding step and it names CR and LF. A second
+     * encoding layer, any other escape and a truncated escape stay what they are for the type -
+     * literal characters of its grammar.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"a%20b", "%250d%250a", "100%", "trace%0", "%0g", "%00d", "%d0", "%a0"})
+    void shouldStillAcceptOtherPercentSequencesInHeaderAndCookieValues(String value) throws Exception {
+        for (SecurityConfiguration preset : SHARED_GATE_PRESETS) {
+            for (ValidationType type : new ValidationType[]{ValidationType.HEADER_VALUE, ValidationType.COOKIE_VALUE}) {
+                CharacterValidationStage stage = new CharacterValidationStage(preset, type);
+
+                assertEquals(value, stage.validate(value).orElseThrow(),
+                        "'%s' is not an encoded line break and stays legal in a %s".formatted(value, type));
+            }
+        }
+    }
+
+    /**
+     * The rule is scoped to the types this library never decodes. For a URL type the wire-form
+     * stage leaves a well-formed escape alone; what it decodes to is {@link DecodingStage}'s
+     * decision (ADR-0011), including the form-data carve-out for parameter values.
+     */
+    @Test
+    void shouldLeavePercentEncodedLineBreakInParameterValueToTheDecodingStage() throws Exception {
+        CharacterValidationStage stage = new CharacterValidationStage(config, ValidationType.PARAMETER_VALUE);
+
+        assertEquals("line1%0d%0aline2", stage.validate("line1%0d%0aline2").orElseThrow());
+    }
+
+    /**
+     * U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR are line terminators to Unicode and to
+     * every consumer that follows it. A header value is the one header or cookie type that can
+     * carry non-ASCII text at all - under {@code allowExtendedAscii}, which {@code lenient()} sets -
+     * and this stage is its only character gate (ADR-0020), so the two code points are rejected
+     * there whatever the flag says (ADR-0026).
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"value\u2028X-Injected: 1", "value\u2029X-Injected: 1"})
+    void shouldRejectRawUnicodeLineTerminatorInHeaderValueUnderEveryPreset(String headerValue) {
+        for (SecurityConfiguration preset : SHARED_GATE_PRESETS) {
+            CharacterValidationStage stage = new CharacterValidationStage(preset, ValidationType.HEADER_VALUE);
+
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                    () -> stage.validate(headerValue),
+                    "A Unicode line terminator must be rejected in a header value under " + preset);
+
+            assertEquals(UrlSecurityFailureType.INVALID_CHARACTER, exception.getFailureType());
+            assertEquals(ValidationType.HEADER_VALUE, exception.getValidationType());
+        }
+    }
+
+    /**
+     * Positive control for the rule above: it removes the two line terminators only. Other
+     * non-ASCII text stays accepted in a header value under {@code lenient()}.
+     */
+    @Test
+    void shouldStillAcceptOtherUnicodeInLenientHeaderValue() throws Exception {
+        CharacterValidationStage lenient = new CharacterValidationStage(SecurityConfiguration.lenient(),
+                ValidationType.HEADER_VALUE);
+
+        assertEquals("caf\u00E9 \u4F60\u597D", lenient.validate("caf\u00E9 \u4F60\u597D").orElseThrow());
+    }
+
+    /**
+     * A raw CR or LF is never part of a URL path (RFC 3986 admits neither, RFC 9112 forbids
+     * whitespace in the request-target), and a path that carries one ends the request line of every
+     * HTTP/1.1 message it is written into. The verdict therefore does not depend on
+     * {@code allowControlCharacters}: {@code lenient()}, which enables that flag, rejects it like
+     * every other preset (ADR-0026).
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/a\rb", "/a\nb", "/a\r\nX-Injected: 1"})
+    void shouldRejectRawLineBreakInUrlPathUnderEveryPreset(String path) {
+        for (SecurityConfiguration preset : SHARED_GATE_PRESETS) {
+            CharacterValidationStage stage = new CharacterValidationStage(preset, ValidationType.URL_PATH);
+
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class, () -> stage.validate(path),
+                    "A raw line break must be rejected in a URL path under " + preset);
+
+            assertEquals(UrlSecurityFailureType.CONTROL_CHARACTERS, exception.getFailureType());
+            assertEquals(ValidationType.URL_PATH, exception.getValidationType());
+        }
+    }
+
+    /**
+     * Positive control for the rule above: it is scoped to CR and LF. Any other C0 control in a URL
+     * path still follows {@code allowControlCharacters}, so the rule cannot pass by rejecting every
+     * control character under every preset.
+     */
+    @Test
+    void shouldStillHonourAllowControlCharactersForOtherControlsInUrlPath() throws Exception {
+        CharacterValidationStage lenient = new CharacterValidationStage(SecurityConfiguration.lenient(),
+                ValidationType.URL_PATH);
+        CharacterValidationStage defaults = new CharacterValidationStage(SecurityConfiguration.defaults(),
+                ValidationType.URL_PATH);
+        String withVerticalTab = "/a\u000Bb";
+
+        assertEquals(withVerticalTab, lenient.validate(withVerticalTab).orElseThrow());
+        assertEquals(UrlSecurityFailureType.CONTROL_CHARACTERS,
+                assertThrows(UrlSecurityException.class, () -> defaults.validate(withVerticalTab)).getFailureType());
     }
 
     /**

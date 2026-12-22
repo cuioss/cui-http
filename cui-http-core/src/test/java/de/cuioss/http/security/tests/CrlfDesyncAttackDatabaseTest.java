@@ -41,9 +41,9 @@ import static org.junit.jupiter.api.Assertions.*;
  *
  * <h3>What each test verifies</h3>
  * <p>{@link #shouldRejectCrlfDesyncAttacksWithCorrectFailureTypes} verifies the pipeline verdict
- * under every preset that forbids control characters in a URL path - {@code strict},
- * {@code default} and {@code paranoid}. The {@code lenient} preset accepts these entries; that is
- * a recorded gap, pinned by {@code CrlfDesyncAttackTest.KnownGaps}, and is not asserted here.
+ * under all four presets: a line break in a URL path is rejected whatever
+ * {@code allowControlCharacters} says (ADR-0026), so {@code lenient} reaches the same verdict as
+ * {@code strict}, {@code default} and {@code paranoid}.
  * {@link #shouldCarryTheFeatureItsNameClaims} verifies, on the payload itself, that each entry
  * carries the feature its constant name claims.</p>
  *
@@ -83,15 +83,16 @@ class CrlfDesyncAttackDatabaseTest {
                     claim("FULLY_ENCODED", pattern("^/(?:%[0-9a-fA-F]{2})+$"))),
             Set.of("PROBE", "UPSTREAM", "DOWNGRADE"));
 
-    /** The presets under which a decoded line break in a URL path is rejected. */
-    private static final Map<String, SecurityConfiguration> REJECTING_PRESETS = Map.of(
+    /** Every preset: a decoded line break in a URL path is rejected under each of them. */
+    private static final Map<String, SecurityConfiguration> PRESETS = Map.of(
             "strict", SecurityConfiguration.strict(),
             "default", SecurityConfiguration.defaults(),
-            "paranoid", SecurityConfiguration.paranoid());
+            "paranoid", SecurityConfiguration.paranoid(),
+            "lenient", SecurityConfiguration.lenient());
 
-    static Stream<Arguments> entriesUnderEveryRejectingPreset() {
+    static Stream<Arguments> entriesUnderEveryPreset() {
         List<AttackTestCase> entries = new CrlfDesyncAttackDatabase().streamTestCases().toList();
-        return REJECTING_PRESETS.keySet().stream().sorted()
+        return PRESETS.keySet().stream().sorted()
                 .flatMap(preset -> entries.stream().map(entry -> Arguments.of(preset, entry)));
     }
 
@@ -103,11 +104,11 @@ class CrlfDesyncAttackDatabaseTest {
      * @param testCase the database entry
      */
     @ParameterizedTest(name = "{0}: {1}")
-    @MethodSource("entriesUnderEveryRejectingPreset")
+    @MethodSource("entriesUnderEveryPreset")
     @DisplayName("CRLF desync vectors should be rejected with correct failure types")
     void shouldRejectCrlfDesyncAttacksWithCorrectFailureTypes(String preset, AttackTestCase testCase) {
         SecurityEventCounter eventCounter = new SecurityEventCounter();
-        URLPathValidationPipeline pipeline = new URLPathValidationPipeline(REJECTING_PRESETS.get(preset), eventCounter);
+        URLPathValidationPipeline pipeline = new URLPathValidationPipeline(PRESETS.get(preset), eventCounter);
         String attackString = testCase.attackString();
 
         assertEquals(PathWireForm.WIRE_CLEAN, PathWireForm.of(attackString),

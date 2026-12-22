@@ -71,6 +71,9 @@ import java.util.Set;
  *       {@link SecurityDefaults#MAX_HEADER_COUNT_DEFAULT} /
  *       {@link SecurityDefaults#MAX_COOKIE_COUNT_DEFAULT}</li>
  *   <li>Null bytes and control characters: blocked</li>
+ *   <li>Line breaks in parameter values: {@code true} - accepted as form data</li>
+ *   <li>Percent-encoded line breaks in headers and cookies: {@code false} - {@code %0d} and
+ *       {@code %0a} are rejected like the raw character</li>
  *   <li>Extended ASCII: {@code false} - blocked. Note this flag also gates <em>all</em> Unicode
  *       above 255 for {@code HEADER_VALUE} and {@code BODY}, so those two types are ASCII-only
  *       unless the integrator opts in with {@link #allowExtendedAscii(boolean)}</li>
@@ -108,6 +111,7 @@ public class SecurityConfigurationBuilder {
     private boolean allowNullBytes = false;
     private boolean allowControlCharacters = false;
     private boolean allowLineBreaksInParameterValues = true;
+    private boolean allowEncodedLineBreaksInHeadersAndCookies = false;
     private boolean allowExtendedAscii = false;
     private boolean normalizeUnicode = true;
 
@@ -305,6 +309,12 @@ public class SecurityConfigurationBuilder {
     /**
      * Sets whether control characters are allowed in content.
      *
+     * <p>The flag does not reach every control character. Whatever it is set to, header and cookie
+     * names and values and parameter names reject every C0 control character other than the HTAB a
+     * header value admits, a URL path rejects CR and LF, raw and percent-encoded (ADR-0026), and
+     * the C1 range is rejected for every validation type. Line breaks in parameter values have
+     * their own flag, {@link #allowLineBreaksInParameterValues(boolean)}.</p>
+     *
      * @param allow true to allow control characters, false to block them
      * @return This builder for method chaining
      */
@@ -322,14 +332,49 @@ public class SecurityConfigurationBuilder {
      * multi-line header values legitimately carry line breaks. TAB ({@code U+0009}) is never gated
      * by this flag.</p>
      *
-     * <p>Default: {@code true} (the historical behaviour). Set it to {@code false} to opt into
-     * rejecting decoded line breaks in parameter values.</p>
+     * <p>Default: {@code true}, as in {@code defaults()} and {@code lenient()} - a line break is
+     * ordinary form data, for example a multi-line {@code textarea}. Set it to {@code false} to
+     * reject decoded line breaks in parameter values, as {@code strict()} and {@code paranoid()}
+     * do (ADR-0026). An application that leaves it {@code true} must never write a parameter value
+     * unescaped into a response header.</p>
      *
      * @param allow true to tolerate decoded CR/LF in parameter values, false to reject them
      * @return This builder for method chaining
      */
     public SecurityConfigurationBuilder allowLineBreaksInParameterValues(boolean allow) {
         this.allowLineBreaksInParameterValues = allow;
+        return this;
+    }
+
+    /**
+     * Sets whether a percent-encoded CR or LF ({@code %0d}, {@code %0a}, either hex-digit case) is
+     * tolerated in a header or cookie name or value.
+     *
+     * <p>HTTP does not percent-decode a field, and neither does this library, so the sequence is
+     * ordinary text here. It becomes a line break in whatever decodes the value afterwards - a
+     * cookie parser, or a proxy that copies the decoded value into an upstream request - which is
+     * how an encoded CRLF in a {@code Cookie} value turns into a request-splitting attack.
+     * Consulted by {@code CharacterValidationStage} for {@code HEADER_NAME}, {@code HEADER_VALUE},
+     * {@code COOKIE_NAME} and {@code COOKIE_VALUE}; the raw CR or LF is rejected in these
+     * components whatever this flag is set to.</p>
+     *
+     * <p>Default: {@code false}, as in {@code defaults()}, {@code strict()} and {@code paranoid()}
+     * (ADR-0026). Set it to {@code true}, as {@code lenient()} does, only if nothing behind this
+     * library decodes a header or cookie value without validating the result - for example to
+     * accept a {@code Referer} whose URL carries a multi-line form field.</p>
+     *
+     * <pre>
+     * SecurityConfiguration config = SecurityConfiguration.builder()
+     *         .allowEncodedLineBreaksInHeadersAndCookies(true)
+     *         .build();
+     * </pre>
+     *
+     * @param allow true to tolerate {@code %0d} and {@code %0a} in header and cookie names and
+     *        values, false to reject them
+     * @return This builder for method chaining
+     */
+    public SecurityConfigurationBuilder allowEncodedLineBreaksInHeadersAndCookies(boolean allow) {
+        this.allowEncodedLineBreaksInHeadersAndCookies = allow;
         return this;
     }
 
@@ -627,6 +672,7 @@ public class SecurityConfigurationBuilder {
                 maxCookieNameLength, maxCookieValueLength,
                 maxBodySize,
                 allowNullBytes, allowControlCharacters, allowLineBreaksInParameterValues,
+                allowEncodedLineBreaksInHeadersAndCookies,
                 allowExtendedAscii, normalizeUnicode,
                 caseSensitiveComparison, failOnSuspiciousPatterns,
                 requireSecureCookies, requireHttpOnlyCookies,
