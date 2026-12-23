@@ -163,7 +163,7 @@ The following classes implement the validation stages:
 
 [#_encodingvalidationstage]
 [#_decodingstage]
-* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/DecodingStage.java[DecodingStage] - URL decoding with security checks and Unicode canonicalization (OWASP canonicalize-then-validate: normalize-and-continue, rejecting only folds that introduce a structural separator; NFKC for paths, NFC for parameter values). Legitimate international text passes; NFKC is not confusable/homograph defense.
+* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/DecodingStage.java[DecodingStage] - URL decoding with security checks and Unicode canonicalization (OWASP canonicalize-then-validate: normalize-and-continue, rejecting only folds that introduce a structural separator; NFKC for paths, NFC for parameter values). Legitimate international text passes; NFKC is not confusable/homograph defense. For a URL path it also applies the encoded-path-separator policy: `%2F` and `%5C` are rejected with `ENCODED_PATH_SEPARATOR` unless `allowEncodedPathSeparators` admits them (xref:../../adr/0029-A_percent-encoded_path_separator_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0029])
 
 [#_normalizationstage]
 * link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/NormalizationStage.java[NormalizationStage] - Path normalization per RFC 3986; a pass-through for every non-path validation type
@@ -330,6 +330,7 @@ For usage examples, see the JavaDoc of link:../../../cui-http-core/src/main/java
 
 - Path traversal: ../, ..\, a `..` segment that ends the value, `..;` with a path parameter, encoded variants
 - HTTP protocol encoding attacks: Double/triple URL encoding, UTF-8 overlong encoding, mixed case hex encoding
+- Segment-structure attacks: a percent-encoded path separator (`%2F`, `%5C`) in a URL path, rejected under every preset but `lenient()`
 - Unicode attacks: Normalization, control characters (NFKC folds compatibility homoglyphs of separators; note NFKC is not confusable/homograph defense)
 - Protocol attacks: Header injection (CRLF), request smuggling patterns
 - DoS: Size limits, algorithmic complexity

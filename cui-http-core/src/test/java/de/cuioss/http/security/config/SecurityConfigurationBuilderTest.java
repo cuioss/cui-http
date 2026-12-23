@@ -277,6 +277,24 @@ class SecurityConfigurationBuilderTest {
     }
 
     @Test
+    void shouldDefaultToRejectingEncodedPathSeparators() {
+        SecurityConfiguration config = SecurityConfiguration.builder().build();
+
+        // Fail-secure: a caller that never names the setting gets the protection (ADR-0029).
+        assertFalse(config.allowEncodedPathSeparators());
+    }
+
+    @Test
+    void shouldSetAllowEncodedPathSeparators() {
+        // true differs from the builder default, so the assertion cannot pass vacuously.
+        SecurityConfiguration config = SecurityConfiguration.builder()
+                .allowEncodedPathSeparators(true)
+                .build();
+
+        assertTrue(config.allowEncodedPathSeparators());
+    }
+
+    @Test
     void shouldSetGeneralPolicySettings() {
         SecurityConfiguration config = SecurityConfiguration.builder()
                 .caseSensitiveComparison(true)

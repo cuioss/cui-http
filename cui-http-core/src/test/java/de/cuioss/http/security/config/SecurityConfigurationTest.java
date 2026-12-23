@@ -202,7 +202,7 @@ class SecurityConfigurationTest {
         assertThrows(IllegalArgumentException.class, () -> new SecurityConfiguration(
                 pathLength, false, paramNameLength, paramValueLength,
                 headerNameLength, headerValueLength, cookieNameLength, cookieValueLength,
-                bodySize, false, false, false, false, true, false, false, false,
+                bodySize, false, false, false, false, false, true, false, false, false,
                 false, false, 100, 50, 20,
                 Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of()));
     }
@@ -288,6 +288,38 @@ class SecurityConfigurationTest {
                 SecurityConfiguration.lenient().withEncodedLineBreaksInHeadersAndCookies(false)
                         .withEncodedLineBreaksInHeadersAndCookies(true));
         // The two line-break policies are independent settings
+        assertEquals(strict.allowLineBreaksInParameterValues(), admitting.allowLineBreaksInParameterValues());
+    }
+
+    /**
+     * ADR-0029: a percent-encoded path separator ({@code %2F}, {@code %5C}) is data inside one
+     * segment under RFC 3986 and a separator once it is decoded. Every preset but the permissive
+     * one rejects it in a URL path, as the Jakarta Servlet 6.0 specification does by default.
+     */
+    @Test
+    void presetsShouldRejectEncodedPathSeparatorsExceptLenient() {
+        assertFalse(SecurityConfiguration.defaults().allowEncodedPathSeparators());
+        assertFalse(SecurityConfiguration.strict().allowEncodedPathSeparators());
+        assertFalse(SecurityConfiguration.paranoid().allowEncodedPathSeparators());
+        assertTrue(SecurityConfiguration.lenient().allowEncodedPathSeparators());
+    }
+
+    @Test
+    void shouldDeriveAConfigurationThatDiffersOnlyInTheEncodedPathSeparatorPolicy() {
+        SecurityConfiguration strict = SecurityConfiguration.strict();
+
+        SecurityConfiguration admitting = strict.withEncodedPathSeparators(true);
+
+        assertTrue(admitting.allowEncodedPathSeparators());
+        assertNotEquals(strict, admitting);
+        assertEquals(strict, admitting.withEncodedPathSeparators(false));
+        assertEquals(strict, strict.withEncodedPathSeparators(false));
+        assertEquals(SecurityConfiguration.lenient(),
+                SecurityConfiguration.lenient().withEncodedPathSeparators(false)
+                        .withEncodedPathSeparators(true));
+        // Independent of the line-break policies
+        assertEquals(strict.allowEncodedLineBreaksInHeadersAndCookies(),
+                admitting.allowEncodedLineBreaksInHeadersAndCookies());
         assertEquals(strict.allowLineBreaksInParameterValues(), admitting.allowLineBreaksInParameterValues());
     }
 

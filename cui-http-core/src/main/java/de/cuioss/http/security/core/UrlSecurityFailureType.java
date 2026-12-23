@@ -137,7 +137,16 @@ public enum UrlSecurityFailureType {
     COOKIE_PREFIX_VIOLATION("Cookie prefix requirements violated"),
 
     /** Invalid input that cannot be validated */
-    INVALID_INPUT("Invalid input");
+    INVALID_INPUT("Invalid input"),
+
+    // === Appended later: new constants go here, so that existing ordinals stay stable ===
+
+    /**
+     * A percent-encoded path separator ({@code %2F}, {@code %5C}) in a URL path, under a
+     * configuration that does not admit it. Decoding it would turn data inside one segment into a
+     * separator (ADR-0029). Reported by {@link #isEncodingIssue()}.
+     */
+    ENCODED_PATH_SEPARATOR("Encoded path separator detected");
 
     private final String description;
 
@@ -167,6 +176,7 @@ public enum UrlSecurityFailureType {
     public boolean isEncodingIssue() {
         return this == INVALID_ENCODING ||
                 this == DOUBLE_ENCODING ||
+                this == ENCODED_PATH_SEPARATOR ||
                 this == UNICODE_NORMALIZATION_CHANGED;
     }
 

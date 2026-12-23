@@ -268,6 +268,10 @@ These requirements are derived from:
      accepted in parameter values as form data (`allowLineBreaksInParameterValues=true`, which
      `strict()` and `paranoid()` switch off); see
      xref:configuration.adoc#line-terminators-per-preset[Line terminators per preset]
+  ** A percent-encoded path separator (`%2F`, `%5C`) rejected in a URL path
+     (`allowEncodedPathSeparators=false`, which only `lenient()` switches on), so that the decoded
+     path the pipeline returns holds exactly the segments the request named; see
+     xref:configuration.adoc#encoded-path-separators-per-preset[Encoded path separators per preset]
   ** Extended ASCII blocked (`allowExtendedAscii=false`)
   ** Double encoding rejected and Unicode normalization enabled
   ** Conservative length and count limits taken from `SecurityDefaults`

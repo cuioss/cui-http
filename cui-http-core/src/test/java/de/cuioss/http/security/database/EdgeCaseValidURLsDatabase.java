@@ -34,6 +34,13 @@ import java.util.List;
  *   <li><strong>Special Schemes</strong> - Non-HTTP URL patterns</li>
  * </ul>
  *
+ * <p><strong>Not in this database: a percent-encoded path separator.</strong> A path such as
+ * {@code /path%2Fwith%2Fencoded%2Fslashes} is valid under RFC 3986, but whether the library
+ * accepts it is a policy bound to the preset and no longer an unconditional acceptance
+ * (ADR-0029): {@code defaults()}, {@code strict()} and {@code paranoid()} reject it,
+ * {@code lenient()} and a configuration derived with {@code withEncodedPathSeparators(true)}
+ * accept it. {@code EncodedPathSeparatorAttackTest} covers both answers.</p>
+ *
  * @since 1.0
  */
 public class EdgeCaseValidURLsDatabase implements LegitimatePatternDatabase {
@@ -141,12 +148,6 @@ public class EdgeCaseValidURLsDatabase implements LegitimatePatternDatabase {
             "Empty segments are technically valid though often normalized away"
     );
 
-    public static final LegitimateTestCase PERCENT_ENCODED_SLASH = new LegitimateTestCase(
-            "/path%2Fwith%2Fencoded%2Fslashes",
-            "Path with percent-encoded slashes",
-            "Encoded slashes (%2F) are valid when slashes are data, not separators"
-    );
-
     public static final LegitimateTestCase SEMICOLON_PARAMS = new LegitimateTestCase(
             "/path;param=value",
             "Path with semicolon parameters (matrix parameters)",
@@ -240,7 +241,6 @@ public class EdgeCaseValidURLsDatabase implements LegitimatePatternDatabase {
             LEADING_ZEROS,
             NEGATIVE_NUMBER,
             EMPTY_SEGMENT,
-            PERCENT_ENCODED_SLASH,
             SEMICOLON_PARAMS,
             COLON_IN_PATH,
             COMMA_SEPARATED,

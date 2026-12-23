@@ -34,6 +34,13 @@ import java.util.List;
  *   <li><strong>Business Identifiers</strong> - Common business naming patterns</li>
  * </ul>
  *
+ * <p><strong>Not in this database: an identifier with an encoded slash.</strong> A path such as
+ * {@code /product/ABC%2F123%2FXL} is legitimate for an API whose identifiers contain a slash,
+ * but whether the library accepts a percent-encoded path separator is a policy bound to the
+ * preset (ADR-0029): {@code defaults()}, {@code strict()} and {@code paranoid()} reject it,
+ * {@code lenient()} and a configuration derived with {@code withEncodedPathSeparators(true)}
+ * accept it. {@code EncodedPathSeparatorAttackTest} covers both answers.</p>
+ *
  * @since 1.0
  */
 public class LegitimateSpecialCharactersDatabase implements LegitimatePatternDatabase {
@@ -133,12 +140,6 @@ public class LegitimateSpecialCharactersDatabase implements LegitimatePatternDat
             "Phone numbers with country codes require encoded plus signs"
     );
 
-    public static final LegitimateTestCase SKU_WITH_SLASH = new LegitimateTestCase(
-            "/product/ABC%2F123%2FXL",
-            "Product SKU 'ABC/123/XL' with encoded slashes",
-            "SKUs often contain slashes that must be encoded as %2F"
-    );
-
     // Currency and Financial
     public static final LegitimateTestCase CURRENCY_SYMBOL = new LegitimateTestCase(
             "/price/%2410.99",
@@ -181,7 +182,6 @@ public class LegitimateSpecialCharactersDatabase implements LegitimatePatternDat
             COORDINATES,
             EMAIL_LIKE_ID,
             PHONE_NUMBER,
-            SKU_WITH_SLASH,
             CURRENCY_SYMBOL,
             PERCENTAGE,
             PARENTHESES,

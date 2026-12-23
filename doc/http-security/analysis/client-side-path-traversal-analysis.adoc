@@ -20,16 +20,19 @@ part is a summary of the article. The second part assesses each technique for ap
 *Result in one paragraph.* Every URL and every value the article publishes that carries a
 traversal is rejected by the URL-path, parameter-value and parameter-name pipelines under all four
 presets. The article's URLs that hold an encoded slash and no `..` segment, such as
-`/files/a%2Fb`, are accepted (xref:#open-2[OPEN-2]). The library was
+`/files/a%2Fb`, were accepted and returned decoded when the analysis was made; that is now a
+policy bound to the preset (xref:#open-2[OPEN-2]). The library was
 nevertheless affected by the article's primitive, in two spellings the article does not list:
 a complete `..` segment that *ends* the value was accepted, and the path pipeline resolved it
 itself, so `/api/users/42/..` was returned as `/api/users` (xref:#gap-1[GAP-1]); and a `..` segment
 that carries a `;` path parameter was accepted in a parameter value, so `..;/..;/admin` passed
 (xref:#gap-2[GAP-2]). Both are closed for every preset
 (xref:../../adr/0028-A_dot-dot_segment_is_traversal_whichever_side_its_separator_stands_on.adoc[ADR-0028]).
-Two behaviours stay as they are by decision: a parameter whose whole value is `..`
-(xref:#open-1[OPEN-1]), and an encoded separator that the path pipeline returns decoded
-(xref:#open-2[OPEN-2]).
+One behaviour stays as it is by decision: a parameter whose whole value is `..`
+(xref:#open-1[OPEN-1]). The second open item of the analysis, an encoded separator that the path
+pipeline returned decoded (xref:#open-2[OPEN-2]), was decided afterwards: `defaults()`, `strict()`
+and `paranoid()` now reject it, `lenient()` keeps the earlier behaviour
+(xref:../../adr/0029-A_percent-encoded_path_separator_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0029]).
 
 === Method
 
@@ -411,20 +414,38 @@ check that the resolved target stays under the prefix it was built for. Percent-
 does not help: `URLEncoder` leaves a period unchanged, so `..` stays `..`.
 
 [#open-2]
-=== OPEN-2: the path pipeline returns an encoded separator decoded (low) - open by decision
+=== OPEN-2: the path pipeline returned an encoded separator decoded (low) - decided, a policy bound to the preset
 
-`/files/a%2Fb` is accepted and returned as `/files/a/b`; `/files/a%5Cb` as `/files/a\b`. This is
-the article's "slash injected" row, with the difference that the same value combined with a `..`
-segment is rejected. Accepting it is deliberate: an encoded slash is legitimate path data, and
-`LegitimateSpecialCharactersDatabase` and `EdgeCaseValidURLsDatabase` hold such paths
-(`/product/ABC%2F123%2FXL`). The consequence is that the returned value can hold more segments
-than the request named, so the distinction between a separator and data is lost.
+*As measured.* `/files/a%2Fb` was accepted under every preset and returned as `/files/a/b`;
+`/files/a%5Cb` as `/files/a\b`. This is the article's "slash injected" row, with the difference
+that the same value combined with a `..` segment was rejected. An encoded slash is legitimate path
+data under RFC 3986, and `LegitimateSpecialCharactersDatabase` and `EdgeCaseValidURLsDatabase`
+held such paths (`/product/ABC%2F123%2FXL`). The consequence was that the returned value could hold
+more segments than the request named, so the distinction between a separator and data was lost,
+and a proxy that decided on the wire form and an application that decided on the returned path
+could disagree.
 
-It is left as it is because closing it is a policy decision with a compatibility cost, not a
-missing spelling: Spring Security's `StrictHttpFirewall` rejects `%2F` and `%5C` in a URL by
-default and lets the application allow them. A preset-bound setting of that kind is the natural
-form if the decision is taken. Until then: a caller that routes or authorizes on the returned
-path must know that it is the decoded form.
+*What the sources say.* OWASP does not require rejection: ASVS 5.0 requirement 1.1.1 asks for
+one decoding step before validation, which the library performs, and the Core Rule Set has no
+rule for a lone `%2F`; requirement 1.5.3 asks that the URL parsers of one system agree, which is
+the disagreement described above. The platforms reject by default: the Jakarta Servlet 6.0
+specification (section 3.5.2) lists the encoded `/` among the suspicious sequences answered with
+status 400 and treats `%5C` the same way, Tomcat 11's `encodedSolidusHandling` defaults to
+`reject`, Apache httpd's `AllowEncodedSlashes` defaults to `Off`, and Spring Security's
+`StrictHttpFirewall` rejects both unless told otherwise.
+
+*Decision* (xref:../../adr/0029-A_percent-encoded_path_separator_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0029]). The question is a policy, the setting `allowEncodedPathSeparators`:
+
+* `defaults()`, `strict()` and `paranoid()` reject `%2F` and `%5C` in a URL path with the new
+  failure type `ENCODED_PATH_SEPARATOR`.
+* `lenient()` accepts them and returns the path decoded, as every preset did before.
+* `withEncodedPathSeparators(boolean)` derives the other answer on any preset, for an API whose
+  path identifiers legitimately contain a slash.
+* Parameter names and values are not affected, and a traversal spelled with an encoded separator
+  keeps the verdict `PATH_TRAVERSAL_DETECTED` under every configuration.
+
+The two database entries were removed, because both databases list paths that every default
+configuration accepts. This is a breaking change; see xref:../../upgrade-notes.adoc[Upgrade notes].
 
 === Not a finding
 
@@ -494,10 +515,23 @@ against payloads built from known coordinates.
   value and the parameter name. Before the change 344 of these 900 cases failed, each because
   a payload was accepted.
 * `Controls` - names that merely contain two dots pass unchanged.
-* `OpenByDecision` - xref:#open-1[OPEN-1] and xref:#open-2[OPEN-2], asserted as they are today.
+* `OpenByDecision` - xref:#open-1[OPEN-1], asserted as it is today.
+
+`EncodedPathSeparatorGenerator`::
+Composes a URL path whose only oddity is a percent-encoded separator: the *placement* in its
+segment (`INSIDE_SEGMENT`, `SEGMENT_START`, `SEGMENT_END`, `REPEATED`) and the *separator*
+(`%2f`, `%2F`, `%5c`, `%5C`). No value carries a dot, so no traversal rule can be the reason for
+a verdict. `EncodedPathSeparatorGeneratorTest` is its contract.
+
+`EncodedPathSeparatorAttackTest`::
+The policy of xref:#open-2[OPEN-2]: all 16 coordinates and the published examples are rejected
+under `strict`, `default` and `paranoid` and accepted, decoded, under `lenient`; the derived
+configurations give the other answer; traversal and double encoding keep their failure types;
+parameter names and values are unaffected. Before the change 74 of its cases failed, each
+because a path was accepted.
 
 `AllGeneratorsIntegrationTest`::
-Registers both generator instances with one arm per coordinate value.
+Registers the generator instances with one arm per coordinate value.
 
 == Guidance for Applications
 
@@ -512,8 +546,10 @@ sink. An application that builds a URL or a file path from a request value shoul
   and the restriction above are the defences against a bare `..` (xref:#open-1[OPEN-1]).
 . Encode a value before it is placed in a path segment, so that a separator in it stays data.
   Encoding alone does not stop a dot segment: `URLEncoder.encode("..", UTF_8)` is `..`.
-. Not route or authorize on the returned path while another component decided on the wire form
-  (xref:#open-2[OPEN-2]).
+. Keep the default policy for encoded path separators unless an identifier must carry a slash.
+  Where it is admitted (`lenient()`, `withEncodedPathSeparators(true)`), not route or authorize
+  on the returned path while another component decided on the wire form, and not split it into
+  segments again (xref:#open-2[OPEN-2]).
 . In the front end, read the encoding-preserving sources the article lists, and do not render a
   fetched response as HTML.
 
@@ -541,3 +577,8 @@ sink. An application that builds a URL or a file path from a request value shoul
 * link:../../../cui-http-core/src/test/java/de/cuioss/http/security/generators/encoding/DotDotSegmentGenerator.java[DotDotSegmentGenerator]
 * link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/DotDotSegmentTraversalAttackTest.java[DotDotSegmentTraversalAttackTest]
 * xref:../../adr/0028-A_dot-dot_segment_is_traversal_whichever_side_its_separator_stands_on.adoc[ADR-0028]
+* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/DecodingStage.java[DecodingStage] - the encoded-path-separator policy
+* link:../../../cui-http-core/src/test/java/de/cuioss/http/security/generators/encoding/EncodedPathSeparatorGenerator.java[EncodedPathSeparatorGenerator]
+* link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/EncodedPathSeparatorAttackTest.java[EncodedPathSeparatorAttackTest]
+* xref:../../adr/0029-A_percent-encoded_path_separator_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0029]
+* xref:../../upgrade-notes.adoc[Upgrade notes]

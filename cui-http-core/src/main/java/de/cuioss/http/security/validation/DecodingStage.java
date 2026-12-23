@@ -49,14 +49,21 @@ import java.util.regex.Pattern;
  *       character and is preserved literally; every other type uses form
  *       ({@code application/x-www-form-urlencoded}) semantics, in which {@code +} decodes
  *       to a space</li>
+ *   <li><strong>Encoded Path Separator Policy</strong> - For {@code URL_PATH}, rejects a
+ *       percent-encoded {@code /} or {@code \} ({@code %2F}, {@code %5C}) with
+ *       {@code ENCODED_PATH_SEPARATOR} unless
+ *       {@link SecurityConfiguration#allowEncodedPathSeparators()} admits it (ADR-0029)</li>
  *   <li><strong>Unicode Normalization</strong> - Always inspects the canonical form and rejects a
  *       fold that introduces a structural separator; {@code normalizeUnicode} decides only
  *       whether the canonical form or the input form is the value returned</li>
  * </ol>
  *
  * <h3>Raw and encoded spellings receive the same verdict</h3>
- * <p>Every gate above is unconditional, so a value cannot buy a softer verdict by being spelled
- * in encoded form. The two gates that were previously configuration-dependent - the double-encoding
+ * <p>Every detection gate above is unconditional, so a value cannot buy a softer verdict by being
+ * spelled in encoded form. (The encoded-path-separator policy is the one configurable step and
+ * works in the opposite direction: it gives the encoded spelling of a separator a
+ * <em>harsher</em> verdict than the raw one, because the two are not equivalent under RFC 3986,
+ * and a configuration that admits it gives up segment structure, not a detection.) The two gates that were previously configuration-dependent - the double-encoding
  * pair and the Unicode structural-fold check - are the ones that made the encoded spelling of a
  * value outrank its raw spelling: a raw {@code /} is inspected by {@code CharacterValidationStage}
  * and the pattern stages, whereas under a relaxed configuration a {@code %252F} or a fullwidth
@@ -82,6 +89,9 @@ import java.util.regex.Pattern;
  *   <li><strong>Malformed UTF-8</strong> - Rejects every byte sequence a reporting UTF-8 decoder
  *       refuses, which subsumes the overlong encodings a fixed denylist could only enumerate</li>
  *   <li><strong>Invalid Encoding</strong> - Catches malformed percent-encoded sequences</li>
+ *   <li><strong>Encoded Path Separators</strong> - Rejects {@code %2F} and {@code %5C} in a URL
+ *       path under every preset but {@code lenient()}, so the decoded path never holds more
+ *       segments than the request named</li>
  *   <li><strong>Unicode Normalization Attacks</strong> - Canonicalizes input and rejects folds that
  *       introduce a structural separator (e.g. fullwidth solidus U+FF0F &rarr; {@code /})</li>
  * </ul>
@@ -94,9 +104,14 @@ import java.util.regex.Pattern;
  *
  * // Validate and decode input
  * try {
- *     String decoded = pathDecoder.validate("/api/users%2F123")
+ *     String decoded = pathDecoder.validate("/api/users/John%20Doe")
  *             .orElseThrow(() -&gt; new IllegalArgumentException("input must not be null"));
- *     // decoded is: "/api/users/123"
+ *     // decoded is: "/api/users/John Doe"
+ *
+ *     pathDecoder.validate("/api/users%2F123");
+ *     // Throws UrlSecurityException with ENCODED_PATH_SEPARATOR: defaults() does not admit an
+ *     // encoded separator. With config.withEncodedPathSeparators(true) it decodes to
+ *     // "/api/users/123".
  * } catch (UrlSecurityException e) {
  *     // Handle security violation
  *     logger.warn("Encoding attack detected: {}", e.getFailureType());
@@ -262,6 +277,11 @@ ValidationType validationType) implements HttpSecurityValidator {
         // seen as valid percent-encoding. The decoded characters must be checked
         // again or encoding becomes a bypass for the character rules.
         validateDecodedCharacters(value, decoded);
+
+        // Step 2.6: Apply the encoded-path-separator policy (ADR-0029). It runs behind the
+        // decoded-character validation, so a null byte or a line break next to the separator
+        // keeps its own verdict.
+        rejectEncodedPathSeparator(value, decoded);
 
         // Step 2.75: Reject a percent-encoding layer that survived the decode. The wire-form
         // gate in step 1 only recognises the literal spelling %25XX, so a nested spelling such
@@ -509,6 +529,58 @@ ValidationType validationType) implements HttpSecurityValidator {
             }
         }
         return false;
+    }
+
+    /**
+     * Rejects a percent-encoded path separator in a URL path unless the configuration admits it
+     * (ADR-0029).
+     *
+     * <p>Under RFC 3986 a {@code %2F} or {@code %5C} is data inside one segment and is not
+     * equivalent to the separator, but this stage returns the decoded path, in which the two can no
+     * longer be told apart: {@code /files/a%2Fb} would come back as {@code /files/a/b}, one segment
+     * more than the request named.</p>
+     *
+     * <p>The check compares separator counts instead of looking for a spelling, so it holds for
+     * every escape the decoder accepts: decoding copies each literal character, hence the decoded
+     * path holds more separators than the wire form exactly when an escape decoded into one.</p>
+     *
+     * <p>This is a policy, not a spelling gate: {@code lenient()} admits the sequence, and a
+     * parameter name or value is never affected, because a separator is ordinary data there. In the
+     * path pipeline the wire-form pattern stage runs before this stage, so a traversal spelled with
+     * an encoded separator ({@code ..%2F}) is reported as a traversal under every
+     * configuration.</p>
+     *
+     * @param value the wire form of the component
+     * @param decoded the percent-decoded form of {@code value}
+     * @throws UrlSecurityException with {@link UrlSecurityFailureType#ENCODED_PATH_SEPARATOR} if
+     *         this stage validates a URL path, the configuration does not admit an encoded
+     *         separator, and decoding added at least one
+     */
+    private void rejectEncodedPathSeparator(String value, String decoded) throws UrlSecurityException {
+        if (validationType != ValidationType.URL_PATH || config.allowEncodedPathSeparators()) {
+            return;
+        }
+        int hidden = countPathSeparators(decoded) - countPathSeparators(value);
+        if (hidden > 0) {
+            throw UrlSecurityException.builder()
+                    .failureType(UrlSecurityFailureType.ENCODED_PATH_SEPARATOR)
+                    .validationType(validationType)
+                    .originalInput(value)
+                    .detail("Percent-encoded path separator (%2F or %5C) in URL path: decoding would add "
+                            + hidden + " separator(s) to the path")
+                    .build();
+        }
+    }
+
+    /**
+     * Counts the path separators of a value: the slash, and the backslash that Windows file
+     * systems, some servers and every browser's URL parser read as one.
+     *
+     * @param value the wire-form or decoded path
+     * @return the number of {@code /} and {@code \} characters in {@code value}
+     */
+    private static int countPathSeparators(String value) {
+        return countOccurrences(value, '/') + countOccurrences(value, '\\');
     }
 
     private static int countOccurrences(String value, char target) {

@@ -34,7 +34,8 @@
  *   <li><strong>Feature Toggles</strong> - Boolean switches such as {@code allowNullBytes},
  *       {@code allowExtendedAscii}, {@code normalizeUnicode}, {@code failOnSuspiciousPatterns},
  *       the two line-break policies ({@code allowLineBreaksInParameterValues},
- *       {@code allowEncodedLineBreaksInHeadersAndCookies}) and the cookie requirements</li>
+ *       {@code allowEncodedLineBreaksInHeadersAndCookies}), the encoded-path-separator policy
+ *       ({@code allowEncodedPathSeparators}) and the cookie requirements</li>
  *   <li><strong>Literal Block Lists</strong> - {@code blockedPathPatterns} and
  *       {@code blockedParameterNames}, matched as literal strings rather than as patterns</li>
  *   <li><strong>Allow/Block Lists</strong> - {@code allowedHeaderNames} / {@code blockedHeaderNames}

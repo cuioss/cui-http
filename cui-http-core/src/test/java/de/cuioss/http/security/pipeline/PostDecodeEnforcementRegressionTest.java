@@ -118,27 +118,48 @@ class PostDecodeEnforcementRegressionTest {
         /**
          * A percent-encoded backslash is <em>not</em> stopped by character validation:
          * {@code CharacterValidationStage} judges the wire form, where {@code %5C} is a well-formed
-         * escape, and {@code DecodingStage} then yields a literal backslash without re-checking
-         * RFC 3986 membership. The Windows literals therefore have to survive the re-tiering and be
-         * matched in their backslash-delimited spelling, or a Windows filesystem path reaches the
-         * application unexamined.
+         * escape, and the decoded-character rules of {@code DecodingStage} do not re-check RFC 3986
+         * membership. Where the configuration admits an encoded path separator (ADR-0029), the
+         * stage therefore yields a literal backslash, and the Windows literals have to survive the
+         * re-tiering and be matched in their backslash-delimited spelling, or a Windows filesystem
+         * path reaches the application unexamined.
          */
         @ParameterizedTest
-        @DisplayName("paranoid() rejects a Windows filesystem path smuggled in as %5C")
+        @DisplayName("paranoid() that admits encoded separators rejects a Windows filesystem path smuggled in as %5C")
         @ValueSource(strings = {
                 "/api/%5cwindows%5csystem32%5cconfig",
                 "/%5cWindows%5cwin.ini",
                 "%5cusers%5cadmin"})
         void paranoidRejectsPercentEncodedBackslashPath(String path) {
-            HttpSecurityValidator pipeline = pipeline(SecurityConfiguration.paranoid());
+            HttpSecurityValidator pipeline = pipeline(SecurityConfiguration.paranoid().withEncodedPathSeparators(true));
 
             UrlSecurityException exception = assertThrows(UrlSecurityException.class,
                     () -> pipeline.validate(path),
-                    "paranoid() must detect '" + path + "' - %5C survives wire-form character "
+                    "the block-list must detect '" + path + "' - %5C survives wire-form character "
                             + "validation and decodes to a literal backslash, so dropping the "
                             + "Windows literals would let the whole path through unexamined");
 
             assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED, exception.getFailureType());
+        }
+
+        /**
+         * The paranoid() preset itself does not admit an encoded path separator (ADR-0029), so the
+         * same paths are stopped one stage earlier, before a backslash is ever produced. The path
+         * is rejected either way; only the failure type names a different reason.
+         */
+        @ParameterizedTest
+        @DisplayName("paranoid() rejects a path that carries %5C for the encoded separator")
+        @ValueSource(strings = {
+                "/api/%5cwindows%5csystem32%5cconfig",
+                "/%5cWindows%5cwin.ini",
+                "%5cusers%5cadmin"})
+        void paranoidRejectsPercentEncodedBackslashAsEncodedSeparator(String path) {
+            HttpSecurityValidator pipeline = pipeline(SecurityConfiguration.paranoid());
+
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                    () -> pipeline.validate(path));
+
+            assertEquals(UrlSecurityFailureType.ENCODED_PATH_SEPARATOR, exception.getFailureType());
         }
 
         @ParameterizedTest

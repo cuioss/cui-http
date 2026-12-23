@@ -93,6 +93,20 @@ import java.util.Set;
  *        {@code COOKIE_NAME} and {@code COOKIE_VALUE}, so it also governs the content-type
  *        pipeline and cookie validation. The <em>raw</em> CR or LF is rejected in these components
  *        whatever this flag is set to.
+ * @param allowEncodedPathSeparators Whether a percent-encoded path separator ({@code %2F} for
+ *        {@code /}, {@code %5C} for {@code \}, either hex-digit case) is tolerated in a URL path.
+ *        <strong>{@code false} in {@link #defaults()}, {@link #strict()} and {@link #paranoid()},
+ *        {@code true} in {@link #lenient()}</strong> (ADR-0029);
+ *        {@link #withEncodedPathSeparators(boolean)} changes it on any preset. Under RFC 3986 the
+ *        encoded form is data inside one segment and is not equivalent to the separator, but the
+ *        path pipeline returns the decoded path, so {@code /files/a%2Fb} comes back as
+ *        {@code /files/a/b} - one segment more than the request named, and more than a proxy that
+ *        routed on the wire form saw. When {@code false}, {@code DecodingStage} rejects the
+ *        sequence for {@code URL_PATH} with {@code ENCODED_PATH_SEPARATOR}, as the Jakarta Servlet
+ *        6.0 specification, Tomcat and Apache httpd do by default. Parameter names and values are
+ *        not affected: an encoded separator is ordinary data there. A traversal spelled with an
+ *        encoded separator ({@code ..%2F}) is rejected with {@code PATH_TRAVERSAL_DETECTED}
+ *        whatever this flag is set to.
  * @param allowExtendedAscii Whether extended ASCII (128-255) and applicable Unicode characters are
  *        allowed. <strong>Defaults to {@code false}</strong> (fail-secure); {@link #lenient()} still
  *        enables it. The flag has two blast radii, and the second is easy to miss: for
@@ -172,6 +186,7 @@ boolean allowNullBytes,
 boolean allowControlCharacters,
 boolean allowLineBreaksInParameterValues,
 boolean allowEncodedLineBreaksInHeadersAndCookies,
+boolean allowEncodedPathSeparators,
 boolean allowExtendedAscii,
 boolean normalizeUnicode,
 boolean caseSensitiveComparison,
@@ -363,7 +378,7 @@ Set<String> blockedParameterNames
                 maxCookieNameLength, maxCookieValueLength,
                 maxBodySize,
                 allowNullBytes, allowControlCharacters, allow,
-                allowEncodedLineBreaksInHeadersAndCookies,
+                allowEncodedLineBreaksInHeadersAndCookies, allowEncodedPathSeparators,
                 allowExtendedAscii, normalizeUnicode,
                 caseSensitiveComparison, failOnSuspiciousPatterns,
                 requireSecureCookies, requireHttpOnlyCookies,
@@ -406,7 +421,51 @@ Set<String> blockedParameterNames
                 maxCookieNameLength, maxCookieValueLength,
                 maxBodySize,
                 allowNullBytes, allowControlCharacters, allowLineBreaksInParameterValues,
-                allow,
+                allow, allowEncodedPathSeparators,
+                allowExtendedAscii, normalizeUnicode,
+                caseSensitiveComparison, failOnSuspiciousPatterns,
+                requireSecureCookies, requireHttpOnlyCookies,
+                maxParameterCount, maxHeaderCount, maxCookieCount,
+                allowedHeaderNames, blockedHeaderNames, allowedContentTypes, blockedContentTypes,
+                blockedPathPatterns, blockedParameterNames);
+    }
+
+    /**
+     * Returns a copy of this configuration with a different policy for a percent-encoded path
+     * separator ({@code %2F}, {@code %5C}) in a URL path.
+     *
+     * <p>Every other setting is taken from {@code this}. {@link #defaults()}, {@link #strict()}
+     * and {@link #paranoid()} reject the sequence, {@link #lenient()} accepts it and returns it
+     * decoded (ADR-0029). The method serves the application that wants one preset with the other
+     * answer - typically a hardened preset for an API whose identifiers legitimately contain a
+     * slash, such as {@code /product/ABC%2F123}.</p>
+     *
+     * <pre>
+     * // strict(), for an API whose path identifiers may contain an encoded slash. The path the
+     * // pipeline returns is decoded: it must not be split into segments again, and nothing in
+     * // front of the application may have routed or authorized on the encoded form.
+     * SecurityConfiguration config = SecurityConfiguration.strict()
+     *         .withEncodedPathSeparators(true);
+     *
+     * // lenient(), but still rejecting the encoded separator
+     * SecurityConfiguration guarded = SecurityConfiguration.lenient()
+     *         .withEncodedPathSeparators(false);
+     * </pre>
+     *
+     * @param allow {@code true} to accept {@code %2F} and {@code %5C} in a URL path and return
+     *        them decoded, {@code false} to reject them with {@code ENCODED_PATH_SEPARATOR}
+     * @return A new SecurityConfiguration identical to this one except for
+     *         {@code allowEncodedPathSeparators}
+     */
+    public SecurityConfiguration withEncodedPathSeparators(boolean allow) {
+        return new SecurityConfiguration(
+                maxPathLength, allowDoubleEncoding,
+                maxParameterNameLength, maxParameterValueLength,
+                maxHeaderNameLength, maxHeaderValueLength,
+                maxCookieNameLength, maxCookieValueLength,
+                maxBodySize,
+                allowNullBytes, allowControlCharacters, allowLineBreaksInParameterValues,
+                allowEncodedLineBreaksInHeadersAndCookies, allow,
                 allowExtendedAscii, normalizeUnicode,
                 caseSensitiveComparison, failOnSuspiciousPatterns,
                 requireSecureCookies, requireHttpOnlyCookies,
@@ -444,7 +503,7 @@ Set<String> blockedParameterNames
                 maxCookieNameLength, maxCookieValueLength,
                 maxBodySize,
                 allowNullBytes, allowControlCharacters, allowLineBreaksInParameterValues,
-                allowEncodedLineBreaksInHeadersAndCookies,
+                allowEncodedLineBreaksInHeadersAndCookies, allowEncodedPathSeparators,
                 allowExtendedAscii, normalizeUnicode,
                 caseSensitiveComparison, failOnSuspiciousPatterns,
                 requireSecureCookies, requireHttpOnlyCookies,

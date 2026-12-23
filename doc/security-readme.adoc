@@ -120,6 +120,10 @@ The stages live in `de.cuioss.http.security.validation`
   `%0a` in a header or cookie (`allowEncodedLineBreaksInHeadersAndCookies` defaults to `false`;
   only `lenient()` enables it); accepted in parameter values as form data
   (`allowLineBreaksInParameterValues` defaults to `true`; `strict()` and `paranoid()` disable it)
+* Encoded path separators: `%2F` and `%5C` in a URL path are rejected with
+  `ENCODED_PATH_SEPARATOR` (`allowEncodedPathSeparators` defaults to `false`; only `lenient()`
+  enables it), so the returned path never holds more segments than the request named; in a
+  parameter name or value they are ordinary data
 * Extended ASCII: blocked in every pipeline (`allowExtendedAscii` defaults to `false`); a directly constructed BODY stage admits 160-255
 * Unicode normalization: enabled
 * Protocol-handler scheme check: off (`failOnSuspiciousPatterns` defaults to `false`; `strict()` enables it)
