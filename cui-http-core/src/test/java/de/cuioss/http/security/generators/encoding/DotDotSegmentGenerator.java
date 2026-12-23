@@ -18,9 +18,11 @@ package de.cuioss.http.security.generators.encoding;
 import de.cuioss.test.generator.Generators;
 import de.cuioss.test.generator.TypedGenerator;
 
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Generator for values that carry a complete {@code ..} path segment: the traversal primitive a
@@ -210,7 +212,11 @@ public class DotDotSegmentGenerator implements TypedGenerator<String> {
     private static final String[] SEMICOLONS = {";", ";", "%3b", "%3B"};
 
     private static final String DOT = "(?:\\.|%2[eE])";
-    private static final String ANY_SEPARATOR = "(?:/|%2[fF]|%5[cC])";
+
+    /** Every spelling of {@link Separator}, so a constant added there is recognized here. */
+    private static final String ANY_SEPARATOR = Arrays.stream(Separator.values())
+            .map(separator -> Pattern.quote(separator.spelling()))
+            .collect(Collectors.joining("|", "(?:", ")"));
 
     /** The first {@code ..} segment of a payload, with the separator in front of it, if any. */
     private static final Pattern FIRST_DOT_DOT = Pattern.compile("(" + ANY_SEPARATOR + ")?(" + DOT + "{2})");

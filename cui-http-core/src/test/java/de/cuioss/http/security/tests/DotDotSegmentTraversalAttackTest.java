@@ -34,11 +34,13 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Tests the URL path, parameter value and parameter name pipelines against the traversal
@@ -55,7 +57,8 @@ import static org.junit.jupiter.api.Assertions.*;
  *       the same way whether a separator follows it or the path ends behind it, and a Servlet
  *       container strips a {@code ;} path parameter before it resolves the path. A value whose
  *       decoded form holds such a segment next to a separator is therefore traversal in every
- *       spelling, and is expected to be rejected as such under every preset (ADR-0028).</li>
+ *       spelling, and is expected to be rejected with {@code PATH_TRAVERSAL_DETECTED} under every
+ *       preset (ADR-0028).</li>
  *   <li>{@link Controls} - a name that merely contains two dots navigates nowhere and is expected
  *       to pass unchanged.</li>
  *   <li>{@link OpenByDecision} - behaviour that is kept on purpose and asserted as it is today.</li>
@@ -137,9 +140,9 @@ class DotDotSegmentTraversalAttackTest {
     }
 
     private static void assertRejectedAsTraversal(HttpSecurityValidator pipeline, String value, Preset preset) {
-        UrlSecurityFailureType failureType = assertRejected(pipeline, value, preset).getFailureType();
-        assertTrue(failureType.isPathTraversalAttack(),
-                () -> "Expected a traversal failure under %s for %s, but was %s".formatted(preset, value, failureType));
+        assertEquals(UrlSecurityFailureType.PATH_TRAVERSAL_DETECTED,
+                assertRejected(pipeline, value, preset).getFailureType(),
+                () -> "Expected PATH_TRAVERSAL_DETECTED under %s for %s".formatted(preset, value));
     }
 
     /** The URLs and values the article publishes, in the form a server reads them off the wire. */
@@ -150,7 +153,7 @@ class DotDotSegmentTraversalAttackTest {
         static Stream<Arguments> paths() {
             UrlSecurityFailureType traversal = UrlSecurityFailureType.PATH_TRAVERSAL_DETECTED;
             return underEveryPreset(
-                    // "Some things to understand": what the browser sends when the dots or the slash are encoded
+                    // "Some things to understand": the encoded dots and the encoded slash of the article's examples
                     row("/path/%2E%2E/second", traversal),
                     row("/path/..%2Fadmin", traversal),
                     // React Router, useParams()
@@ -270,7 +273,14 @@ class DotDotSegmentTraversalAttackTest {
             for (int draw = 0; draw < DRAWS_PER_COORDINATE; draw++) {
                 String name = generator.generate(shape, dotSpelling, separator);
                 if (shape == Shape.PATH_PARAMETER) {
-                    assertRejected(preset.parameterNamePipeline(), name, preset);
+                    // A name admits no semicolon, so this shape never reaches the traversal rule:
+                    // the length limit of the preset decides first, then the character rule.
+                    UrlSecurityFailureType expected = name.length() > preset.configuration().maxParameterNameLength()
+                            ? UrlSecurityFailureType.INPUT_TOO_LONG
+                            : UrlSecurityFailureType.INVALID_CHARACTER;
+                    assertEquals(expected,
+                            assertRejected(preset.parameterNamePipeline(), name, preset).getFailureType(),
+                            () -> "Expected %s under %s for %s".formatted(expected, preset, name));
                 } else {
                     assertRejectedAsTraversal(preset.parameterNamePipeline(), name, preset);
                 }
@@ -333,12 +343,9 @@ class DotDotSegmentTraversalAttackTest {
     class OpenByDecision {
 
         static Stream<Arguments> bareDotDot() {
-            return underEveryPreset(
-                    row(DotSpelling.LITERAL.spelling()),
-                    row(DotSpelling.ENCODED_LOWER.spelling()),
-                    row(DotSpelling.ENCODED_UPPER.spelling()),
-                    row(DotSpelling.FIRST_ENCODED.spelling()),
-                    row(DotSpelling.SECOND_ENCODED.spelling()));
+            return underEveryPreset(Arrays.stream(DotSpelling.values())
+                    .map(dotSpelling -> row(dotSpelling.spelling()))
+                    .toArray(Object[][]::new));
         }
 
         static Stream<Arguments> encodedSeparators() {
@@ -354,7 +361,8 @@ class DotDotSegmentTraversalAttackTest {
          * next to it, so the component alone does not say that it is a path segment; the OWASP
          * Core Rule Set stopped matching it for the false positives it caused. Interpolated into
          * {@code /api/users/${id}/profile} it still climbs one level, which only the code that
-         * builds the URL can rule out.
+         * builds the URL can rule out - by restricting the value or checking the resolved target,
+         * not by percent-encoding it, which leaves the dots as they are.
          */
         @ParameterizedTest(name = "{0}: {1}")
         @MethodSource("bareDotDot")

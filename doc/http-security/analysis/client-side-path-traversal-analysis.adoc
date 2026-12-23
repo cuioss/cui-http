@@ -17,8 +17,10 @@ CSPT Across Every Major Frontend Framework"
 part is a summary of the article. The second part assesses each technique for applicability to
 `de.cuioss.http.security`, measures the existing coverage and lists what was found and changed.
 
-*Result in one paragraph.* Every URL and every value the article publishes is rejected by the
-URL-path, parameter-value and parameter-name pipelines under all four presets. The library was
+*Result in one paragraph.* Every URL and every value the article publishes that carries a
+traversal is rejected by the URL-path, parameter-value and parameter-name pipelines under all four
+presets. The article's URLs that hold an encoded slash and no `..` segment, such as
+`/files/a%2Fb`, are accepted (xref:#open-2[OPEN-2]). The library was
 nevertheless affected by the article's primitive, in two spellings the article does not list:
 a complete `..` segment that *ends* the value was accepted, and the path pipeline resolved it
 itself, so `/api/users/42/..` was returned as `/api/users` (xref:#gap-1[GAP-1]); and a `..` segment
@@ -64,8 +66,16 @@ to application code through at least one source.
 * A browser resolves a literal `../` in the *path* before it sends the request:
   `https://target.com/path/../second` goes on the wire as `/second`. This is part of the URL
   specification and no server or framework changes it.
-* Percent-encoding defeats that normalization. `/path/%2E%2E/second` and `/path/..%2Fadmin` are
-  sent as they are.
+* Percent-encoding defeats that normalization: the article states that `/path/%2E%2E/second` and
+  `/path/..%2Fadmin` are sent as they are.
++
+_Beyond the article:_ this holds for the encoded slash only. The WHATWG URL Standard defines a
+double-dot path segment as `..` or an ASCII case-insensitive match for `.%2e`, `%2e.` or
+`%2e%2e`, so a browser resolves `/path/%2E%2E/second` to `/second` like the literal form.
+`/path/..%2Fadmin` stays one segment and is sent unchanged. The article's own SolidStart
+measurement agrees: it notes that "browsers decode `%2E` in the pathname" while the slash stays
+encoded. A client that is not a browser sends either form as written, which is why both remain
+test inputs for the server.
 * A backslash in the path is normalized to a forward slash.
 * None of this applies to the *query string*: `?q=../admin` is sent unchanged.
 * The *fragment* is never sent to the server and is neither encoded nor decoded by the browser.
@@ -396,7 +406,9 @@ It stays accepted because no separator stands next to the dots, so the component
 say that the value is a path segment, and because the OWASP Core Rule Set removed exactly this
 match from rule 930110 for the false positives it caused (see
 xref:#_what_other_implementations_do[below]). The residual risk belongs to the code that builds
-the URL: encode the value with `URLEncoder`, or admit only what an identifier may hold.
+the URL: admit only what an identifier may hold, with a rule that excludes a `.` or `..` value, or
+check that the resolved target stays under the prefix it was built for. Percent-encoding the value
+does not help: `URLEncoder` leaves a period unchanged, so `..` stays `..`.
 
 [#open-2]
 === OPEN-2: the path pipeline returns an encoded separator decoded (low) - open by decision
@@ -494,10 +506,12 @@ sink. An application that builds a URL or a file path from a request value shoul
 
 . Validate the path and every parameter with the pipelines, and treat a rejection as the end of
   the request.
-. Encode a value before it is placed in a path segment (`URLEncoder.encode(value, UTF_8)`), or
-  restrict it to the characters an identifier may hold. This is the only defence against a bare
-  `..` (xref:#open-1[OPEN-1]).
-. Compare the resolved target with the directory or the endpoint prefix it must stay under.
+. Restrict a value that becomes a path segment to what an identifier may hold, with a rule that
+  excludes a `.` or `..` value, for example `[A-Za-z0-9_-]+`.
+. Compare the resolved target with the directory or the endpoint prefix it must stay under. This
+  and the restriction above are the defences against a bare `..` (xref:#open-1[OPEN-1]).
+. Encode a value before it is placed in a path segment, so that a separator in it stays data.
+  Encoding alone does not stop a dot segment: `URLEncoder.encode("..", UTF_8)` is `..`.
 . Not route or authorize on the returned path while another component decided on the wire form
   (xref:#open-2[OPEN-2]).
 . In the front end, read the encoding-preserving sources the article lists, and do not render a

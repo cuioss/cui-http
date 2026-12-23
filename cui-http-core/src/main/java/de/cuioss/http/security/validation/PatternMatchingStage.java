@@ -240,11 +240,9 @@ ValidationType validationType) implements HttpSecurityValidator {
      * because the first run of this stage in the path pipeline sees the wire form.
      * ReDoS-safe: fixed-length alternations without a quantifier over a group that can repeat.
      */
-    @SuppressWarnings({"java:S5869", "java:S5855"})
     private static final Pattern UNFOLLOWED_DOT_DOT_SEGMENT_PATTERN = Pattern.compile(
-            """
-                    (?:/|\\\\|%2f|%5c)(?:\\.|%2e){2}$|\
-                    (?:^|/|\\\\|%2f|%5c)(?:\\.|%2e){2}(?:;|%3b)""",
+            "(?:^|/|\\\\|%2f|%5c)(?:\\.|%2e){2}(?:;|%3b)"
+                    + "|(?:/|\\\\|%2f|%5c)(?:\\.|%2e){2}$",
             Pattern.CASE_INSENSITIVE
     );
 

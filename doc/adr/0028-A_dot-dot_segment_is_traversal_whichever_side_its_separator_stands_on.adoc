@@ -62,8 +62,11 @@ addition to the existing rules, which need the separator behind the dots, it rej
 * **a `..` segment followed by a `;` path parameter**, at the start of the value or behind a
   separator - `..;/admin`, `x/..;jsessionid=1/admin`.
 
-Both raise `PATH_TRAVERSAL_DETECTED`, for `URL_PATH`, `PARAMETER_VALUE` and `PARAMETER_NAME`,
-under every preset. Like the existing traversal rules they are not gated by
+Both raise `PATH_TRAVERSAL_DETECTED` for `URL_PATH` and `PARAMETER_VALUE`, under every preset.
+For `PARAMETER_NAME` the terminal segment raises `PATH_TRAVERSAL_DETECTED` as well; the
+path-parameter form never reaches this stage there, because a parameter name admits no `;` and
+is rejected earlier with `INVALID_CHARACTER`, in the literal and the `%3b` spelling. That earlier
+rejection is kept. Like the existing traversal rules the two new ones are not gated by
 `failOnSuspiciousPatterns`. The dots, the separators and the semicolon are matched in their
 literal and their percent-encoded spelling (`%2e`, `%2f`, `%5c`, `%3b`, either hex-digit case),
 because the first run of the stage in the URL-path pipeline sees the wire form.
