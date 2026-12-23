@@ -4,7 +4,7 @@
 :sectnums:
 
 // adr-metadata
-// summary: An RFC 7239 Forwarded header that cannot be believed - rejected by sanitization or malformed - contests every field it names anywhere in its value, not only the fields named before the point where it broke. The parser reads the whole header, treats an unterminated quoted-string as malformed and then reads the header without its quotes, and a sanitization-rejected value is read for the fields it names. No value of such a header is ever used. This closes the erasure of a statement a trusted proxy appended behind content a client wrote.
+// summary: An RFC 7239 Forwarded header that cannot be believed - rejected by sanitization or malformed - contests every field it names anywhere in its value, not only the fields named before the point where it broke. The parser reads the whole header, treats a quote that stands where the grammar admits none as malformed and then reads the header without its quotes, and a sanitization-rejected value is read for the fields it names. No value of such a header is ever used. This closes the erasure of a statement a trusted proxy appended behind content a client wrote.
 // tags: security, trust-boundary, forwarded-headers, fail-closed
 // affects: cui-http-core
 // supersedes: 0021
@@ -47,7 +47,7 @@ resolver reads: the parse stops at "broken" -> the header names no host
                 -> nothing contests X-Forwarded-Host -> host = attacker.example
 ----
 
-The same result follows from a quoted-string that never closes (`ext="a`), which swallows the
+The same result follows from a quote the client leaves open (`ext="a`), which swallows the
 proxy's element into a quoted value without violating anything the parser checked, and from any
 content the header-value pipeline rejects - a non-ASCII byte under the default
 `allowExtendedAscii=false`, or since
@@ -76,11 +76,19 @@ changes make the set of named fields independent of where the header is broken:
 * **The parse does not stop at a malformed pair.** `RfcForwardedParser` marks the header malformed
   and reads every remaining pair. A pair with an empty value is malformed and still names its
   field; a bare token without `=` is not a pair and names nothing.
-* **An unterminated quoted-string is malformed, and the header is then read without its quotes.**
-  When the value ends inside a quoted-string, the quotes cannot say where a pair ends, so the
-  header is split on every `,` and `;`. A proxy writes balanced quotes, so the value ends inside a
-  quote exactly when the client's part did - no arrangement of quotes hides the proxy's element
-  without being detected.
+* **A misplaced quote is malformed, and the header is then read without its quotes.** The grammar
+  admits a quote in one place: a quoted-string opens directly after the `=` of its pair and is
+  followed by a separator or the end of the header. A quote anywhere else, or a quoted-string
+  that never closes, means the quotes cannot say where a pair ends, so the header is split on
+  every `,` and `;`.
++
+The check is on position, not on balance. A quote a client leaves open is closed by the first
+quote of the element the proxy appends, and every later quote of that element is then read with
+the opposite meaning. If one of the proxy's quoted values holds an escaped quote, the count comes
+back into balance and the header ends outside a quote with the proxy's pairs swallowed
+(`ext="a, host=app.example;ext="foo\"bar"`). Position gives it away: the quote that closes the
+client's string where the proxy opened one is followed by the proxy's value, not by a separator,
+and a quote that opens where the proxy closed or escaped one is not preceded by `=`.
 * **A sanitization-rejected value is read for the fields it names.** `ForwardedHeaderResolver`
   passes the rejected raw value to the same parser and keeps the result as unresolvable.
 
@@ -88,7 +96,10 @@ No value of an unresolvable header is used. `rfcResolution` returns nothing for 
 such a header, so a named field meets an empty RFC 7239 resolution and is withheld through the
 ordinary disagreement path, and a field the header does not name is untouched. The one thing read
 from a named `host` directive is structural: whether its token carries a port, which decides
-whether the port is contested with the host (ADR-0021).
+whether the port is contested with the host (ADR-0021). An unresolvable header may name the host
+more than once, and each naming is a statement: the port is contested when *any* of its `host`
+pairs bore one, so a later bare or empty `host` pair does not take an earlier port statement back.
+A header that can be believed keeps the last-host-wins reading.
 
 == Consequences
 
@@ -118,14 +129,19 @@ whether the port is contested with the host (ADR-0021).
 * The parser now runs over a value the header-value pipeline rejected, including one that is over
   the configured length. The parse is a single pass with no backtracking, and its result is never
   read for a value or written to a log.
-* When a quote is left open, a field can be contested because its name occurs inside what was
+* When a quote is misplaced, a field can be contested because its name occurs inside what was
   meant as a quoted value. The header is not believed in that case anyway, and the error is on the
   fail-closed side.
+* A value with a quote inside a token (`for=a"b`), which the parser used to pass on as a value
+  that then failed its own validation, now makes the whole header malformed.
 
 === Risks
 
-* The quote argument assumes the trusted proxy writes balanced quotes. A proxy that itself emits
-  an unterminated quoted-string makes the header malformed on its own, which fails closed.
+* The quote argument assumes the element the trusted proxy appends follows the RFC 7239 grammar:
+  quoted-strings in value position only, and no backslash outside a quoted-string. A proxy that
+  appends anything else can be made to line up with a client-written prefix in ways the position
+  check does not see. A proxy element that breaks the grammar on its own makes the header
+  malformed, which fails closed.
 * A field is named by `proto`, `host` and `for` only. If the resolver ever honors another
   directive, the parser must report it as well, or that field regains the hole closed here.
 
@@ -148,8 +164,12 @@ undecidable, and because believing part of a header whose other part is known to
 trades a withheld field for a trusted one on the strength of a tokenizer.
 
 **Always read a malformed header without its quotes.** One code path instead of two. It is not
-taken because balanced quotes are still reliable pair boundaries; ignoring them would contest
+taken because well-placed quotes are still reliable pair boundaries; ignoring them would contest
 fields named only inside a properly quoted value without closing anything further.
+
+**Detect an open quote by counting.** The first implementation treated the header as malformed
+when it ended inside a quoted-string. It is rejected because the count can be brought back into
+balance by an escaped quote inside the proxy's own element, as described under Decision.
 
 == References
 
@@ -164,5 +184,6 @@ fields named only inside a properly quoted value without closing anything furthe
   `de.cuioss.http.forwarded.ForwardedHeaderResolver` - the parser and its caller.
 * `RfcForwardedParserTest.MalformedPairs`, `RfcForwardedParserTest.UnterminatedQuote` and the
   `ForwardedHeaderResolverTest` methods `malformedForwardedContestsTheHostWhereverItIsBroken`,
-  `rejectedForwardedStillContestsTheHostItNamed` and
-  `rejectedForwardedWithoutHostDirectiveSuppressesNoHost` - the tests that pin the decision.
+  `rejectedForwardedStillContestsTheHostItNamed`,
+  `rejectedForwardedWithoutHostDirectiveSuppressesNoHost` and
+  `unresolvableForwardedContestsThePortAnyHostPairBore` - the tests that pin the decision.

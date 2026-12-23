@@ -184,7 +184,7 @@ Immutable trust-model configuration built through a validating builder. See xref
 * `HTTP-124` (`FORWARDED_SOURCES_DISAGREE`) — a field dropped because the reconciled de-facto value
   and the RFC 7239 `Forwarded` header disagree;
 * `HTTP-125` (`FORWARDED_DIRECTIVE_MALFORMED`) — a `Forwarded` header that carries a malformed
-  `forwarded-pair` or an unterminated quoted-string and so supplies no accepted value; every field
+  `forwarded-pair` or a misplaced quote and so supplies no accepted value; every field
   the header names still has its own value suppressed, and only those fields
   (xref:adr/0021-Unresolvable_Forwarded_header_suppresses_only_the_fields_it_carried.adoc[ADR-0021],
   xref:adr/0027-An_unresolvable_Forwarded_header_contests_every_field_it_names.adoc[ADR-0027]);
@@ -318,12 +318,18 @@ de-facto header. The header is therefore read to its end in every case:
 * A pair is malformed when it is non-blank and carries no `=`, an empty directive name, or an
   empty value. The pairs after it are still read. A pair with an empty value still names its
   field; a bare token without `=` names nothing.
-* A quoted-string that never closes is malformed, and the header is then split on every `,` and
-  `;` as if it had no quotes, because an open quote would otherwise swallow the proxy's element.
+* A quote is legal in one place: a quoted-string opens directly after the `=` of its pair and is
+  followed by a separator or the end of the header. A quote anywhere else, or a quoted-string that
+  never closes, is malformed, and the header is then split on every `,` and `;` as if it had no
+  quotes, because a misplaced quote would otherwise swallow the proxy's element. This holds for a
+  proxy whose own element follows the RFC 7239 grammar.
 * A raw value that fails sanitization is read for the fields it names and for nothing else.
+* The port is contested when *any* `host` pair of an unresolvable header bore one; a later bare or
+  empty `host` pair does not take that back.
 
-A malformed header is logged once as an `HTTP-125` warning and a sanitization-rejected one as
-`HTTP-122`, each with a log-sanitized value. The rule and its trade-offs are recorded in
+Sanitization is judged first. A value it rejects is logged once as `HTTP-122`, whether or not it is
+also malformed; `HTTP-125` is logged for a malformed value that passed sanitization. Both carry a
+log-sanitized value. The rule and its trade-offs are recorded in
 xref:adr/0021-Unresolvable_Forwarded_header_suppresses_only_the_fields_it_carried.adoc[ADR-0021] and
 xref:adr/0027-An_unresolvable_Forwarded_header_contests_every_field_it_names.adoc[ADR-0027].
 
@@ -350,6 +356,8 @@ Forwarded: for=203.0.113.7;                       -> parses normally            
 X-Forwarded-Port: 8080 + Forwarded: host="t.ex:9000";bad
                                                   -> port = empty                  (the host directive carried a port, so the port fails closed)
 X-Forwarded-Port: 8080 + Forwarded: host=t.ex;bad -> port = 8080                   (that host directive stated no port)
+X-Forwarded-Port: 8080 + Forwarded: host="t.ex:9000";bad;host=u.ex
+                                                  -> port = empty                  (an earlier host pair bore a port, and still counts)
 ----
 
 [#trust-model]

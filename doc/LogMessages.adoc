@@ -143,7 +143,7 @@ reworded; `LogMessagesDocumentationTest` fails the build until it is.
 |HTTP-125
 |Forwarded
 |Rejecting Forwarded header: malformed forwarded-pair: %s
-|Logged when the RFC 7239 Forwarded header is malformed: it carries a non-blank pair with no `=`, an empty directive name or an empty value, or a quoted-string that never closes. The header supplies no accepted value for any field. Every field it names anywhere in its value is still suppressed — each meets an empty RFC 7239 resolution and is dropped — while fields the header does not name are untouched (ADR-0021, ADR-0027). A grammatically legal blank pair (a trailing `;`) is not malformed. Parameters: sanitized header value.
+|Logged when the RFC 7239 Forwarded header passed sanitization and is malformed: it carries a non-blank pair with no `=`, an empty directive name or an empty value, or a quote outside the value position of a pair (a quoted-string that never closes included). A value that sanitization rejects is logged as HTTP-122 instead, whether or not it is also malformed. The header supplies no accepted value for any field. Every field it names anywhere in its value is still suppressed — each meets an empty RFC 7239 resolution and is dropped — while fields the header does not name are untouched (ADR-0021, ADR-0027). A grammatically legal blank pair (a trailing `;`) is not malformed. Parameters: sanitized header value.
 
 |HTTP-126
 |Forwarded

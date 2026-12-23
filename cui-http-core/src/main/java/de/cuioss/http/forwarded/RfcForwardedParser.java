@@ -53,12 +53,14 @@ import java.util.Optional;
  * client erased it (ADR-0027). A pair with an empty value still names its field and is reported;
  * a bare token without {@code =} is not a pair and names nothing.</p>
  *
- * <p><strong>An unterminated quoted-string is malformed, and the header is then read without its
- * quotes.</strong> A quote that never closes swallows every separator behind it — the proxy's
- * appended element included — so the quotes can no longer say where a pair ends. The header is
- * split on every {@code ,} and {@code ;} instead. That may report a field whose name only occurs
- * inside what was meant as a quoted value; for a header that is not believed anyway, reporting one
- * field too many fails closed, and reporting one too few is the hole.</p>
+ * <p><strong>A misplaced quote is malformed, and the header is then read without its
+ * quotes.</strong> The grammar admits a quote in one place only: a quoted-string opens directly
+ * after the {@code =} of its pair and is followed by a separator or the end of the header. A quote
+ * anywhere else, or a quoted-string that never closes, swallows separators it should not — the
+ * proxy's appended element included — so the quotes can no longer say where a pair ends. The
+ * header is split on every {@code ,} and {@code ;} instead. That may report a field whose name
+ * only occurs inside what was meant as a quoted value; for a header that is not believed anyway,
+ * reporting one field too many fails closed, and reporting one too few is the hole.</p>
  *
  * <p>What a malformed result reports is a <em>presence</em> signal, not a licence to honor anything:
  * a malformed header is unresolvable, and the caller supplies nothing from it to the
@@ -87,21 +89,32 @@ final class RfcForwardedParser {
      * from it, yet it still contests the fields it did speak about, which fail closed through the
      * ordinary disagreement path.</p>
      *
-     * @param proto     the last {@code proto} directive of the header, if it names one
-     * @param host      the last {@code host} directive of the header, if it names one
-     * @param forValues the ordered {@code for} node identifiers (unquoted) of the header, possibly
-     *                  empty
-     * @param malformed whether a non-blank {@code forwarded-pair} violated the grammar or a
-     *                  quoted-string was left unterminated
+     * @param proto      the last {@code proto} directive of the header, if it names one
+     * @param hostValues every {@code host} directive of the header, in appearance order, possibly
+     *                   empty. The last one is {@linkplain #host() the host}; the earlier ones are
+     *                   kept because each is a statement the header made, which matters once the
+     *                   header cannot be believed
+     * @param forValues  the ordered {@code for} node identifiers (unquoted) of the header, possibly
+     *                   empty
+     * @param malformed  whether a non-blank {@code forwarded-pair} violated the grammar or a quote
+     *                   stands where the grammar admits none
      */
-    record Parsed(Optional<String> proto, Optional<String> host, List<String> forValues, boolean malformed) {
+    record Parsed(Optional<String> proto, List<String> hostValues, List<String> forValues, boolean malformed) {
+
+        /**
+         * @return the last {@code host} directive of the header, if it names one: the one the
+         *         nearest hop contributed
+         */
+        Optional<String> host() {
+            return hostValues.isEmpty() ? Optional.empty() : Optional.of(hostValues.getLast());
+        }
     }
 
     static Parsed parse(String headerValue) {
         Accumulator acc = new Accumulator();
-        // An unterminated quote makes the header malformed and its quotes meaningless as pair
-        // boundaries, so the header is split on every separator instead.
-        boolean honorQuotes = !hasUnterminatedQuote(headerValue);
+        // A quote outside the one place the grammar admits it makes the header malformed and its
+        // quotes meaningless as pair boundaries, so the header is split on every separator instead.
+        boolean honorQuotes = quotesAreWellPlaced(headerValue);
         acc.malformed = !honorQuotes;
         for (String element : split(headerValue, ',', honorQuotes)) {
             for (String pair : split(element, ';', honorQuotes)) {
@@ -120,15 +133,15 @@ final class RfcForwardedParser {
     private static final class Accumulator {
 
         private String proto;
-        private String host;
         private boolean malformed;
+        private final List<String> hostValues = new ArrayList<>();
         private final List<String> forValues = new ArrayList<>();
 
         /**
          * Snapshots what has been accumulated over the whole header, malformed or not.
          */
         private Parsed toParsed() {
-            return new Parsed(Optional.ofNullable(proto), Optional.ofNullable(host),
+            return new Parsed(Optional.ofNullable(proto), List.copyOf(hostValues),
                     List.copyOf(forValues), malformed);
         }
 
@@ -152,7 +165,7 @@ final class RfcForwardedParser {
             }
             switch (name) {
                 case "proto" -> proto = value;
-                case "host" -> host = value;
+                case "host" -> hostValues.add(value);
                 case "for" -> forValues.add(value);
                 default -> { /* ignore by, ext, and unknown directives */
                 }
@@ -185,29 +198,74 @@ final class RfcForwardedParser {
     }
 
     /**
-     * Whether the value ends inside a double-quoted string, by the same quote and escape rules
-     * {@link #split(String, char, boolean)} applies.
+     * Whether every double quote of the value stands where the RFC 7239 grammar admits one:
+     * {@code value = token / quoted-string}, so a quoted-string opens directly after the {@code =}
+     * of its pair and is followed by a separator or the end of the value, and a token holds no
+     * quote at all. Optional whitespace around the quoted-string is tolerated, as it is by the pair
+     * parsing.
+     *
+     * <p>Counting quotes does not answer this. An open quote written by a client is closed by the
+     * first quote of the element a proxy appends, and from there every quote of the proxy's element
+     * is read with the opposite meaning. If one of the proxy's quoted values holds an escaped
+     * quote, the count comes back into balance and the value ends outside a quote, with the
+     * proxy's pairs swallowed. Position does answer it: a quote that closes a client's string
+     * where the proxy opened one is followed by the proxy's value instead of a separator, and a
+     * quote that opens where the proxy closed or escaped one is not preceded by {@code =}.</p>
+     *
+     * @return {@code false} when a quote is misplaced or a quoted-string never closes
      */
-    private static boolean hasUnterminatedQuote(String input) {
+    private static boolean quotesAreWellPlaced(String input) {
         boolean inQuotes = false;
         boolean escaped = false;
         for (int i = 0; i < input.length(); i++) {
             char c = input.charAt(i);
-            if (escaped) {
+            if (!inQuotes) {
+                if (c == '"') {
+                    if (!opensAValue(input, i)) {
+                        return false;
+                    }
+                    inQuotes = true;
+                }
+            } else if (escaped) {
                 escaped = false;
-            } else if (c == '\\' && inQuotes) {
+            } else if (c == '\\') {
                 escaped = true;
             } else if (c == '"') {
-                inQuotes = !inQuotes;
+                if (!endsAValue(input, i)) {
+                    return false;
+                }
+                inQuotes = false;
             }
         }
-        return inQuotes;
+        return !inQuotes;
+    }
+
+    /** Whether the quote at {@code position} follows the {@code =} of its pair. */
+    private static boolean opensAValue(String input, int position) {
+        int before = position - 1;
+        while (before >= 0 && isOptionalWhitespace(input.charAt(before))) {
+            before--;
+        }
+        return before >= 0 && input.charAt(before) == '=';
+    }
+
+    /** Whether the quote at {@code position} is followed by a separator or the end of the value. */
+    private static boolean endsAValue(String input, int position) {
+        int after = position + 1;
+        while (after < input.length() && isOptionalWhitespace(input.charAt(after))) {
+            after++;
+        }
+        return after == input.length() || input.charAt(after) == ',' || input.charAt(after) == ';';
+    }
+
+    private static boolean isOptionalWhitespace(char c) {
+        return c == ' ' || c == '\t';
     }
 
     /**
      * Splits on {@code separator}. With {@code honorQuotes} a separator inside a double-quoted
      * string is not a split point (backslash escapes are honored inside quotes); without it every
-     * occurrence of the separator splits, which is how a header with an unterminated quote is read.
+     * occurrence of the separator splits, which is how a header with a misplaced quote is read.
      */
     private static List<String> split(String input, char separator, boolean honorQuotes) {
         List<String> parts = new ArrayList<>();

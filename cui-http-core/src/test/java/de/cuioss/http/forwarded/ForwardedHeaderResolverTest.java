@@ -1474,6 +1474,38 @@ class ForwardedHeaderResolverTest {
          * value whose {@code host} token bore a port contests the port, one whose token bore none
          * leaves {@code X-Forwarded-Port} standing.
          */
+        /**
+         * An unresolvable header may name the host more than once, and each naming is a statement.
+         * The port is contested when <em>any</em> of them bore one - a later bare or empty host pair
+         * does not take an earlier port statement back. A header that can be believed keeps the
+         * last-host-wins reading, and one whose host pairs bear no port contests no port.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "host=\"a.example:9000\";bad;host=b.example",
+                "host=a.example:9000;host=",
+                "host=b.example;bad;host=a.example:9000",
+                "host=a.example:9000;ext=a%0d%0ab;host=b.example"})
+        @DisplayName("an unresolvable Forwarded header contests the port when any of its host pairs bore one")
+        void unresolvableForwardedContestsThePortAnyHostPairBore(String unresolvableForwarded) {
+            var result = proxyAwareResolver().resolve(headers(Map.of(
+                    "X-Forwarded-Port", "8080",
+                    "Forwarded", unresolvableForwarded)));
+
+            assertTrue(result.port().isEmpty(), unresolvableForwarded);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"host=a.example;bad;host=b.example", "host=a.example:9000, host=b.example"})
+        @DisplayName("controls: bare host pairs contest no port, and a believable header reads its last host")
+        void portStandsWhenNoStatementContestsIt(String forwarded) {
+            var result = proxyAwareResolver().resolve(headers(Map.of(
+                    "X-Forwarded-Port", "8080",
+                    "Forwarded", forwarded)));
+
+            assertEquals(8080, result.port().orElseThrow(), forwarded);
+        }
+
         @Test
         @DisplayName("a rejected Forwarded header drops the port only when its host directive bore one")
         void rejectedForwardedDropsDeFactoPortOnlyWhenItStatedOne() {
@@ -1505,7 +1537,9 @@ class ForwardedHeaderResolverTest {
                 "=x;host=trusted.example",
                 "ext=;host=trusted.example",
                 "ext=\"a, host=trusted.example",
-                "ext=\"a\\\", host=\"trusted.example\""})
+                "ext=\"a\\\", host=\"trusted.example\"",
+                "ext=\"a, host=trusted.example;ext=\"foo\\\"bar\"",
+                "for=a\"b;host=trusted.example;ext=c\"d"})
         @DisplayName("a malformed Forwarded header contests the host it names, wherever it is broken")
         void malformedForwardedContestsTheHostWhereverItIsBroken(String malformedForwarded) {
             var result = proxyAwareResolver().resolve(headers(Map.of(

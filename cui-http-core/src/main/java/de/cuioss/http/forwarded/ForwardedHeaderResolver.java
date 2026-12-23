@@ -178,8 +178,8 @@ import static de.cuioss.http.forwarded.ForwardedHeaderNames.*;
  *
  * <p><strong>An unresolvable {@code Forwarded} header drops only the fields it spoke about, and all
  * of those.</strong> When its raw value fails sanitization, <em>or</em> when it is malformed (a
- * non-blank pair with no {@code =}, an empty directive name, or an empty value, or a quoted-string
- * that never closes — a grammatically legal blank pair is still accepted), the header contributes
+ * non-blank pair with no {@code =}, an empty directive name, or an empty value, or a quote outside
+ * the value position of a pair — a grammatically legal blank pair is still accepted), the header contributes
  * no <em>value</em>: it never supplies one to the reconciliation, yet any field it names is still
  * contested and fails closed through the ordinary disagreement path. It is <em>not</em> treated as
  * present for every field it could theoretically have carried. Scope is per field, decided by the
@@ -195,9 +195,9 @@ import static de.cuioss.http.forwarded.ForwardedHeaderNames.*;
  * proxy's statement. Reading the header only up to the broken place - or not at all once
  * sanitization rejected it - therefore let a client erase that statement:
  * {@code Forwarded: broken, host=app.example} named no host, and a forged {@code X-Forwarded-Host}
- * was honored unopposed. The header is read to its end in every case, an unterminated quote does
- * not hide the pairs behind it, and a sanitization-rejected value is still read for the fields it
- * names.</p>
+ * was honored unopposed. The header is read to its end in every case, a misplaced quote does not
+ * hide the pairs behind it, a sanitization-rejected value is still read for the fields it names,
+ * and the port is contested when any host pair of such a header bore one.</p>
  *
  * <h3>Usage Example</h3>
  * <pre>{@code
@@ -461,8 +461,14 @@ public final class ForwardedHeaderResolver {
         if (rfc == null) {
             return RfcHost.ABSENT;
         }
-        return new RfcHost(true, statesPort(lastToken(rfc)),
-                rfcResolution(forwarded, rfc, this::hostPortOf));
+        // A header that can be believed is read by its last host directive. One that cannot be
+        // believed made a statement with each host directive it carries, so the port is contested
+        // when ANY of them bore one: a later bare or empty host pair does not take an earlier port
+        // statement back (ADR-0027).
+        boolean statesPort = forwarded.unresolvable()
+                ? forwarded.parsed().hostValues().stream().anyMatch(host -> statesPort(lastToken(host)))
+                : statesPort(lastToken(rfc));
+        return new RfcHost(true, statesPort, rfcResolution(forwarded, rfc, this::hostPortOf));
     }
 
     /**
@@ -1370,7 +1376,7 @@ public final class ForwardedHeaderResolver {
     private record ForwardedResult(boolean present, boolean unresolvable, RfcForwardedParser.Parsed parsed) {
 
         private static final RfcForwardedParser.Parsed NO_DIRECTIVES =
-                new RfcForwardedParser.Parsed(Optional.empty(), Optional.empty(), List.of(), false);
+                new RfcForwardedParser.Parsed(Optional.empty(), List.of(), List.of(), false);
 
         private static final ForwardedResult ABSENT = new ForwardedResult(false, false, NO_DIRECTIVES);
     }

@@ -167,6 +167,21 @@ class RfcForwardedParserTest {
                     () -> assertTrue(parsed.forValues().isEmpty(), "it names no for chain"));
         }
 
+        /**
+         * Reading on must not forget what was read: a later host pair replaces the earlier one as
+         * "the" host, and the earlier one is still a statement the header made.
+         */
+        @Test
+        @DisplayName("keeps every host pair of the header, in order")
+        void keepsEveryHostPair() {
+            RfcForwardedParser.Parsed parsed = RfcForwardedParser.parse("host=\"a:9000\";bad;host=b");
+
+            assertAll(
+                    () -> assertTrue(parsed.malformed()),
+                    () -> assertEquals(List.of("a:9000", "b"), parsed.hostValues()),
+                    () -> assertEquals("b", parsed.host().orElseThrow(), "the last host pair is the host"));
+        }
+
         @Test
         @DisplayName("reports a for pair that follows a malformed pair")
         void reportsForChainAfterAMalformedPair() {
@@ -199,6 +214,42 @@ class RfcForwardedParserTest {
             assertAll(header,
                     () -> assertTrue(parsed.malformed(), "an unterminated quoted-string violates the grammar"),
                     () -> assertTrue(parsed.host().isPresent(), "the host pair behind the open quote names the host"));
+        }
+
+        /**
+         * Counting quotes is not enough. A quote state inherited from an open client quote can come
+         * back into balance inside the proxy's own element - through an escaped quote in one of its
+         * quoted values - and the header then ends outside a quote with the proxy's pair swallowed.
+         * What gives such a header away is where its quotes stand: a quoted-string opens directly
+         * after {@code =} and is followed by a separator, and nowhere else.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "ext=\"a, host=trusted.example;ext=\"foo\\\"bar\"",
+                "for=a\"b;host=trusted.example;ext=c\"d",
+                "ext=\"a\"b;host=trusted.example",
+                "ext=\"a, host=\";x=\"b"})
+        @DisplayName("a misplaced quote is malformed even when the quotes balance, and hides no directive")
+        void reportsDirectivesBehindAMisplacedQuote(String header) {
+            RfcForwardedParser.Parsed parsed = RfcForwardedParser.parse(header);
+
+            assertAll(header,
+                    () -> assertTrue(parsed.malformed(), "a quote outside the value position violates the grammar"),
+                    () -> assertTrue(parsed.host().isPresent(), "the host pair is still reported"));
+        }
+
+        /** Controls for the placement rule: every legal position of a quoted-string still parses. */
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "for=\"[2001:db8::1]:4711\";host=\"h.example:8443\"",
+                "host= \"h.example\" ; proto=https",
+                "ext=\"a\\\"b\";host=h.example",
+                "ext=\"\";host=h.example, for=\"10.0.0.5\""})
+        @DisplayName("a quoted-string in value position is not a misplaced quote")
+        void acceptsQuotedStringsInValuePosition(String header) {
+            RfcForwardedParser.Parsed parsed = RfcForwardedParser.parse(header);
+
+            assertTrue(parsed.host().orElseThrow().startsWith("h.example"), header);
         }
 
         /** The control: a closed quote is honored, and what it contains is a value, not a pair. */
