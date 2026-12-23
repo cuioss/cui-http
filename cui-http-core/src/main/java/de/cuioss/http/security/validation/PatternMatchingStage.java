@@ -154,10 +154,13 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li><strong>{@code validation/PatternMatchingStage}</strong> (this class) - matches raw and
  *       encoded traversal literals via {@link SecurityDefaults#PATH_TRAVERSAL_PATTERNS}, the
- *       {@code ENCODED_TRAVERSAL_PATTERN} regex, and the dot-plus-separator regex. All three
- *       checks raise {@link UrlSecurityFailureType#PATH_TRAVERSAL_DETECTED}, always - they are
- *       not gated by {@code failOnSuspiciousPatterns}. This stage <em>never</em> raises
- *       {@code DIRECTORY_ESCAPE_ATTEMPT}.</li>
+ *       {@code ENCODED_TRAVERSAL_PATTERN} regex, the dot-plus-separator regex, and the regex for
+ *       a {@code ..} segment that no separator follows - one that ends the value or carries a
+ *       {@code ;} path parameter (ADR-0028). All four checks raise
+ *       {@link UrlSecurityFailureType#PATH_TRAVERSAL_DETECTED}, always - they are not gated by
+ *       {@code failOnSuspiciousPatterns}. This stage <em>never</em> raises
+ *       {@code DIRECTORY_ESCAPE_ATTEMPT}. A parameter whose whole value is {@code ..} matches
+ *       none of them and is accepted.</li>
  *   <li><strong>{@code validation/NormalizationStage}</strong> - detects traversal in two layers
  *       around RFC 3986 dot-segment resolution. Both its intent check (before normalization) and
  *       its residual-segment check (after) raise
@@ -216,6 +219,32 @@ ValidationType validationType) implements HttpSecurityValidator {
                     \\.\\.\\.(/|\\\\)|\\.\\.\\.%2f|\\.\\.\\.%5c|\
                     \\.\\.\\.\\.(/|\\\\)|\\.\\.\\.\\.%2f|\\.\\.\\.\\.%5c|\
                     \\.\\.\\.\\.\\.(/|\\\\)|\\.\\.\\.\\.\\.%2f|\\.\\.\\.\\.\\.%5c""",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    /**
+     * Pre-compiled regex pattern for a complete {@code ..} segment that no separator follows.
+     * The literal and regex checks above all require a separator <em>behind</em> the two dots;
+     * this pattern covers the two remaining ways such a segment is bounded (ADR-0028):
+     * <ul>
+     *   <li><strong>it ends the value</strong>, with a separator in front of it -
+     *       {@code /api/users/42/..} or {@code widgets%2f%2e%2e}. RFC 3986 Section 5.2.4 resolves
+     *       {@code /..} at the end of a path exactly like {@code /../}.</li>
+     *   <li><strong>it carries a path parameter</strong> - {@code ..;/..;/admin}. A Servlet-style
+     *       container strips the {@code ;} parameter before it resolves the path, so the segment
+     *       is {@code ..} to it.</li>
+     * </ul>
+     * A value that is nothing but {@code ..} matches neither alternative: no separator stands
+     * next to it, so the component alone does not say that it is a path segment.
+     * The dots and separators are matched in their literal and their percent-encoded spelling,
+     * because the first run of this stage in the path pipeline sees the wire form.
+     * ReDoS-safe: fixed-length alternations without a quantifier over a group that can repeat.
+     */
+    @SuppressWarnings({"java:S5869", "java:S5855"})
+    private static final Pattern UNFOLLOWED_DOT_DOT_SEGMENT_PATTERN = Pattern.compile(
+            """
+                    (?:/|\\\\|%2f|%5c)(?:\\.|%2e){2}$|\
+                    (?:^|/|\\\\|%2f|%5c)(?:\\.|%2e){2}(?:;|%3b)""",
             Pattern.CASE_INSENSITIVE
     );
 
@@ -375,6 +404,16 @@ ValidationType validationType) implements HttpSecurityValidator {
                     .build();
         }
 
+        // A complete ".." segment that no separator follows: it ends the value, or it carries a
+        // ";" path parameter. Every check above needs the separator behind the dots.
+        if (UNFOLLOWED_DOT_DOT_SEGMENT_PATTERN.matcher(originalValue).find()) {
+            throw UrlSecurityException.builder()
+                    .failureType(UrlSecurityFailureType.PATH_TRAVERSAL_DETECTED)
+                    .validationType(validationType)
+                    .originalInput(originalValue)
+                    .detail("Path traversal pattern detected: dot-dot segment at the end of the value or with a path parameter")
+                    .build();
+        }
     }
 
     // XSS pattern checking removed - application layer responsibility.

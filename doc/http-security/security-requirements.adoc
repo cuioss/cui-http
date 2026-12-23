@@ -80,6 +80,12 @@ These requirements are derived from:
   ** link:https://nvd.nist.gov/vuln/detail/CVE-2021-42013[CVE-2021-42013]: Apache httpd double encoding — encoded in link:../../cui-http-core/src/test/java/de/cuioss/http/security/database/ApacheCVEAttackDatabase.java[ApacheCVEAttackDatabase]
   ** link:https://nvd.nist.gov/vuln/detail/CVE-2020-5410[CVE-2020-5410]: Spring Cloud Config Server traversal via double-encoded path separators — encoded in link:../../cui-http-core/src/test/java/de/cuioss/http/security/database/SpringCVEAttackDatabase.java[SpringCVEAttackDatabase]
 
+* Must detect a complete `..` segment whichever side its separator stands on: followed by a
+  separator (`../`), ending the value (`docs/..`), or carrying a `;` path parameter (`..;/`), in
+  the literal and the percent-encoded spelling, for URL paths, parameter values and parameter
+  names
+  (link:../adr/0028-A_dot-dot_segment_is_traversal_whichever_side_its_separator_stands_on.adoc[ADR-0028],
+  xref:analysis/client-side-path-traversal-analysis.adoc[analysis])
 * Must detect novel combinations of known techniques
 * Must maintain pattern database for emerging threats
 * Reference: link:../../cui-http-core/src/test/java/de/cuioss/http/security/database/[Attack Databases]. The three CVEs above are *not* covered by xref:analysis/cve-analysis.adoc[CVE Analysis], which analyses a different CVE set.

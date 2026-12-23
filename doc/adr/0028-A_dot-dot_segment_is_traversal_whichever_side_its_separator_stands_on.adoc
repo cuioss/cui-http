@@ -1,0 +1,151 @@
+= ADR-0028: A dot-dot segment is traversal whichever side its separator stands on
+:toc: left
+:toclevels: 2
+:sectnums:
+
+// adr-metadata
+// summary: PatternMatchingStage rejects a complete ".." segment that has a separator on either side - also when it ends the value, and when it carries a ";" path parameter - for URL paths, parameter values and parameter names under every preset. A value that is nothing but ".." stays accepted in a parameter.
+// tags: security, url-path, parameter, path-traversal, rfc-3986
+// affects: cui-http-core
+// end-adr-metadata
+
+== Status
+
+Accepted
+
+== Context
+
+Path-traversal detection in `PatternMatchingStage` is unconditional: it is not bound to a preset
+flag, because a traversal pattern is a statement about the structure of the value and not a
+judgement about its content (ADR-0015). Every rule the stage held, however, described the same
+shape - two dots with a separator *behind* them: `../`, `..\`, `..%2f`, `..%5c` and their
+encodings.
+
+The analysis of the research "The Dot-Dot-Slash That Frameworks Hand You"
+(xref:../http-security/analysis/client-side-path-traversal-analysis.adoc[client-side path
+traversal analysis]) measured what that leaves out. The article's primitive is a decoded value
+with a `..` segment that application code interpolates into a request URL. Its own payloads all
+have the separator behind the dots and were all rejected. Two other spellings of the same
+segment were accepted under every preset:
+
+[source,text]
+----
+/api/users/42/..         URL path          accepted, returned as /api/users
+/files/docs%2f%2e.       URL path          accepted, returned as /files
+widgets/..               parameter value   accepted
+..;/..;/admin            parameter value   accepted
+----
+
+* *The segment ends the value.* RFC 3986 Section 5.2.4 handles "`/../` or `/..`, where `..` is a
+  complete path segment" in one step: the two are the same segment. The pipeline rejected the
+  first and accepted the second, so the verdict depended on a trailing slash. For a URL path
+  `NormalizationStage` then resolved the segment, and the pipeline returned a different path than
+  the request named.
+* *The segment carries a path parameter.* A Servlet container strips a `;` parameter before it
+  resolves the path, so `..;x=1` is `..` to it. `NormalizationStage` rejects this for a URL path,
+  but it neither rewrites nor inspects a parameter value, so the parameter pipelines accepted it
+  at any depth.
+
+Other implementations draw the line as follows. Spring Security's `StrictHttpFirewall` rejects a
+`..` segment in any position of the URL, including the last, and offers no way to disable the
+check. The OWASP Core Rule Set's rule 930110 treats `/`, `\` and `;` as separators and states the
+intent that a separator on *either* side makes the dots a traversal, while a bare `..` must not
+match: that match was removed twice for the false positives it caused.
+
+== Decision
+
+`PatternMatchingStage` rejects a complete `..` segment that has a separator on either side. In
+addition to the existing rules, which need the separator behind the dots, it rejects:
+
+* **a `..` segment that ends the value, with a separator in front of it** - `/api/users/42/..`,
+  `widgets/..`, `x\..`;
+* **a `..` segment followed by a `;` path parameter**, at the start of the value or behind a
+  separator - `..;/admin`, `x/..;jsessionid=1/admin`.
+
+Both raise `PATH_TRAVERSAL_DETECTED`, for `URL_PATH`, `PARAMETER_VALUE` and `PARAMETER_NAME`,
+under every preset. Like the existing traversal rules they are not gated by
+`failOnSuspiciousPatterns`. The dots, the separators and the semicolon are matched in their
+literal and their percent-encoded spelling (`%2e`, `%2f`, `%5c`, `%3b`, either hex-digit case),
+because the first run of the stage in the URL-path pipeline sees the wire form.
+
+**A value that is nothing but `..` stays accepted in a parameter value and a parameter name.**
+No separator stands next to it, so the component alone does not say that it is a path segment.
+As a URL path it is rejected, as before, by `NormalizationStage`.
+
+**Only the complete segment counts.** `a..`, `..config`, `v1..v2` and `x/..c` are names and pass
+unchanged, as ADR-0016 already states for the normalization stage. A `;` in front of the dots
+does not make a segment either: `b;..` is the segment `b` with a path parameter.
+
+`NormalizationStage` is not changed. Used on its own it still resolves a `..` that has a parent
+to consume (ADR-0016); inside the URL-path pipeline no `..` segment reaches it any more.
+
+== Consequences
+
+=== Positive
+
+* The pipelines' verdict on a `..` segment no longer depends on a trailing slash or on which
+  side of the dots the separator stands.
+* The URL-path pipeline no longer returns a path that names a different location than the
+  request: with every `..` segment rejected, dot-segment resolution inside the pipeline only
+  ever removes `.` segments.
+* A parameter value can no longer carry a multi-level traversal to a Servlet back-end in the
+  `..;/` spelling.
+
+=== Negative
+
+* A request whose path or parameter legitimately ends in a `..` segment is now rejected. For a
+  URL path that is a relative reference a client failed to resolve before sending. For a
+  parameter it is a value such as `docs/..` that names a parent directory, which is exactly the
+  case the rule is for.
+* A parameter value that is exactly `..` is still accepted and still climbs one level when it is
+  interpolated into a path. The decision trades that residual for the false positives a
+  separator-free match is known to cause; it is stated in the analysis and pinned by a test, and
+  only the code that builds the URL can close it.
+
+=== Risks
+
+* The rule is one more regular expression next to the literal set and two older expressions in
+  `PatternMatchingStage`. A spelling that none of them describes stays possible. The
+  `DotDotSegmentGenerator` composes every combination of shape, dot spelling and separator
+  spelling so that a new spelling is one enum constant, not a new test.
+* The expression ends with `$`, which also matches in front of a final line terminator. A
+  parameter value that ends in `/..` followed by a line break is therefore rejected too. That is
+  intended: a URL parser removes the line break and reads the same segment.
+
+== Alternatives Considered
+
+**Reject a bare `..` in a parameter as well.** It closes the one-level climb of `?id=..`. It was
+not taken because the value carries no separator and the rule would rest on the dots alone; the
+OWASP Core Rule Set matched exactly this in version 3 and removed it for false positives.
+
+**Bind the bare `..` to a preset, rejecting it under `strict` and `paranoid`.** It would follow
+the pattern of ADR-0026. It was not taken because it needs a new configuration setting for a
+single two-character value, and `failOnSuspiciousPatterns` is scoped to the protocol-handler
+check alone and must not be widened again.
+
+**Detect the terminal segment in `NormalizationStage`.** The stage sees the decoded path and would
+need no encoded spellings. It was not taken because the stage's contract is to resolve a `..`
+that has a parent (ADR-0016) and because it does not run for parameter values at all, so the
+rule would have had to exist twice.
+
+**Treat `;` as a separator in front of the dots too**, as the Core Rule Set does. It was not
+taken because no server reads `b;..` as a `..` segment: a Servlet container strips it as a
+parameter of `b`, and every other server reads it as a name.
+
+**Reject an encoded separator in a URL path.** `/files/a%2Fb` is returned as `/files/a/b`, which
+is the same loss of segment structure the article describes. It is a separate, policy-shaped
+decision with a compatibility cost - an encoded slash is legitimate path data - and is recorded
+as open in the analysis instead of being folded into this spelling fix.
+
+== References
+
+* `PatternMatchingStage` - `UNFOLLOWED_DOT_DOT_SEGMENT_PATTERN` and
+  `checkPathTraversalPatterns`.
+* `DotDotSegmentGenerator`, `DotDotSegmentGeneratorTest` and
+  `DotDotSegmentTraversalAttackTest` - the generator and the tests that pin the decision,
+  including the accepted bare `..`.
+* xref:../http-security/analysis/client-side-path-traversal-analysis.adoc[Client-side path
+  traversal analysis] - the measured behaviour and the evidence from other implementations.
+* ADR-0015 - why a structural pattern is enforced by every preset.
+* ADR-0016 - the normalization stage's treatment of `..`, which is unchanged.
+* RFC 3986 Section 5.2.4 "Remove Dot Segments".
