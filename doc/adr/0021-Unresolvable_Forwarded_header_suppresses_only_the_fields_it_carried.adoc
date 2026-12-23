@@ -12,7 +12,19 @@
 
 == Status
 
-Accepted
+Superseded
+
+Superseded in part by xref:0027-An_unresolvable_Forwarded_header_contests_every_field_it_names.adoc[ADR-0027].
+This ADR settles three choice points, and ADR-0027 changes one detail of the first:
+
+* **Which fields an unresolvable header carried — SUPERSEDED.** The decision below takes them to
+  be "the directives the parser reached" before a malformed pair, and none at all for a value that
+  failed sanitization. ADR-0027 replaces that with every field the header names anywhere, because
+  the earlier reading let a client erase a statement the proxy appended behind it. Read the
+  sentences about what the parser reached, and the first negative consequence, as the record of
+  what was reversed.
+* **Per-field scope of the suppression, the reconciliation of the two de-facto families, and the
+  independent reconciliation of host and port — still in force.**
 
 Supersedes xref:0002-Fail_closed_when_X-Forwarded-For_and_RFC_7239_Forwarded_disagree.adoc[ADR-0002:
 Fail closed when X-Forwarded-For and RFC 7239 Forwarded disagree].

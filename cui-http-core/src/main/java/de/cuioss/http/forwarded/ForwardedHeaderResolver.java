@@ -176,18 +176,28 @@ import static de.cuioss.http.forwarded.ForwardedHeaderNames.*;
  * reconciled de-facto value and a stated RFC 7239 field drops the field under the
  * conflicting-source rule above.</p>
  *
- * <p><strong>An unresolvable {@code Forwarded} header drops only the fields it spoke about.</strong>
- * When its raw value fails sanitization, <em>or</em> when it carries a malformed
- * {@code forwarded-pair} (a non-blank pair with no {@code =}, an empty directive name, or an empty
- * value — a grammatically legal blank pair is still accepted), the header contributes no
- * <em>value</em>: it never supplies one to the reconciliation, yet any field it did carry a
- * directive for is still contested and fails closed through the ordinary disagreement path. It is <em>not</em> treated as
+ * <p><strong>An unresolvable {@code Forwarded} header drops only the fields it spoke about, and all
+ * of those.</strong> When its raw value fails sanitization, <em>or</em> when it is malformed (a
+ * non-blank pair with no {@code =}, an empty directive name, or an empty value, or a quote outside
+ * the value position of a pair — a grammatically legal blank pair is still accepted), the header contributes
+ * no <em>value</em>: it never supplies one to the reconciliation, yet any field it names is still
+ * contested and fails closed through the ordinary disagreement path. It is <em>not</em> treated as
  * present for every field it could theoretically have carried. Scope is per field, decided by the
- * directives the parser reached before it stopped: {@code Forwarded: proto=http;broken} drops the
- * scheme but leaves an {@code X-Forwarded-Host} value standing, because that header never spoke
- * about the host. Suppressing every field on any garbage input was a denial of service on the trust
- * model — an attacker appended one broken directive and erased everything a legitimate proxy
- * attested, which is the inverse of the fail-closed intent.</p>
+ * {@code proto}, {@code host} and {@code for} pairs the header carries anywhere in its value:
+ * {@code Forwarded: proto=http;broken} drops the scheme but leaves an {@code X-Forwarded-Host}
+ * value standing, because that header never spoke about the host. Suppressing every field on any
+ * garbage input was a denial of service on the trust model — an attacker appended one broken
+ * directive and erased everything a legitimate proxy attested, which is the inverse of the
+ * fail-closed intent.</p>
+ *
+ * <p><strong>Where the header is broken does not decide what it names (ADR-0027).</strong> A proxy
+ * appends its element at the end of the header, so what a client wrote always sits in front of the
+ * proxy's statement. Reading the header only up to the broken place - or not at all once
+ * sanitization rejected it - therefore let a client erase that statement:
+ * {@code Forwarded: broken, host=app.example} named no host, and a forged {@code X-Forwarded-Host}
+ * was honored unopposed. The header is read to its end in every case, a misplaced quote does not
+ * hide the pairs behind it, a sanitization-rejected value is still read for the fields it names,
+ * and the port is contested when any host pair of such a header bore one.</p>
  *
  * <h3>Usage Example</h3>
  * <pre>{@code
@@ -451,8 +461,14 @@ public final class ForwardedHeaderResolver {
         if (rfc == null) {
             return RfcHost.ABSENT;
         }
-        return new RfcHost(true, statesPort(lastToken(rfc)),
-                rfcResolution(forwarded, rfc, this::hostPortOf));
+        // A header that can be believed is read by its last host directive. One that cannot be
+        // believed made a statement with each host directive it carries, so the port is contested
+        // when ANY of them bore one: a later bare or empty host pair does not take an earlier port
+        // statement back (ADR-0027).
+        boolean statesPort = forwarded.unresolvable()
+                ? forwarded.parsed().hostValues().stream().anyMatch(host -> statesPort(lastToken(host)))
+                : statesPort(lastToken(rfc));
+        return new RfcHost(true, statesPort, rfcResolution(forwarded, rfc, this::hostPortOf));
     }
 
     /**
@@ -921,18 +937,21 @@ public final class ForwardedHeaderResolver {
         if (!isPresent(raw)) {
             return ForwardedResult.ABSENT;
         }
-        // Sanitize the Forwarded header value before parsing its directives. A rejected value must
-        // NOT collapse into the absent case: the header WAS sent, so it stays present-but-unresolvable.
-        // But it carries no parseable directives, so it suppresses no field and contests nothing —
-        // reconcileSources sees rfcPresent=false everywhere and simply defers to the de-facto sibling.
+        // Sanitize the Forwarded header value before believing any of its directives. A rejected
+        // value must NOT collapse into the absent case: the header WAS sent, so it stays
+        // present-but-unresolvable. It is still read for the one thing that needs no belief - which
+        // fields it carries a directive for - so that it contests exactly those fields. Reading
+        // nothing instead let a tainted extension erase the statement a trusted proxy had appended
+        // to the same header: the header then contested no field, and a conflicting de-facto value
+        // was honored unopposed. No VALUE of the rejected header is ever used: unresolvable=true
+        // makes rfcResolution return empty for every field.
         Optional<String> sanitized = sanitize(FORWARDED, raw);
         if (sanitized.isEmpty()) {
-            // Nothing parsed, so the header spoke about no field and suppresses none.
-            return ForwardedResult.SANITIZATION_REJECTED;
+            return new ForwardedResult(true, true, RfcForwardedParser.parse(raw));
         }
-        // A grammar-violating forwarded-pair makes the header unbelievable, but the directives the
-        // parser reached before it stopped are RETAINED — they are what scopes the drop to the
-        // fields this header actually spoke about instead of erasing all of them.
+        // A grammar violation makes the header unbelievable, and the parser still reports every
+        // directive the header names - they are what scopes the drop to the fields this header
+        // actually spoke about instead of erasing all of them.
         RfcForwardedParser.Parsed parsed = RfcForwardedParser.parse(sanitized.get());
         if (parsed.malformed()) {
             LOGGER.warn(ForwardedLogMessages.WARN.FORWARDED_DIRECTIVE_MALFORMED, sanitizeForLog(raw));
@@ -1337,8 +1356,9 @@ public final class ForwardedHeaderResolver {
      *       ({@link #rfcResolution} returns empty), so each field it actually carried a directive
      *       for meets an empty RFC resolution and is dropped (fail closed) — and each field it did
      *       NOT carry a directive for is untouched. Scope is per field; the header's directives
-     *       still say which fields those are, because the parser retains what it read before it
-     *       stopped.</li>
+     *       still say which fields those are, because the parser reads the whole value, wherever
+     *       it is broken, and a sanitization-rejected value is parsed for its directives too
+     *       (ADR-0027).</li>
      *   <li>Present and sanitized — the parsed directives decide per field. A well-formed value that
      *       simply carries no {@code proto} (say) leaves that one field's RFC source with nothing to
      *       contribute, which is an ordinary fallback rather than a disagreement.</li>
@@ -1346,23 +1366,19 @@ public final class ForwardedHeaderResolver {
      *
      * <p>Presence and belief are therefore separate axes, and only their combination is per-field:
      * {@code parsed} answers "did this header speak about the field", {@code unresolvable} answers
-     * "may anything it said be believed". A sanitization failure yields no directives at all
-     * ({@link #NO_DIRECTIVES}) and so drops nothing beyond what a de-facto source can stand on.</p>
+     * "may anything it said be believed".</p>
      *
      * @param present      whether a non-blank {@code Forwarded} header was sent at all
      * @param unresolvable whether that header failed sanitization outright or parsed as malformed
-     * @param parsed       the directives parsed before the parse stopped; empty when the raw value
-     *                     never sanitized
+     * @param parsed       the directives the header names; for an unresolvable header they answer
+     *                     presence only and are never read for a value
      */
     private record ForwardedResult(boolean present, boolean unresolvable, RfcForwardedParser.Parsed parsed) {
 
         private static final RfcForwardedParser.Parsed NO_DIRECTIVES =
-                new RfcForwardedParser.Parsed(Optional.empty(), Optional.empty(), List.of(), false);
+                new RfcForwardedParser.Parsed(Optional.empty(), List.of(), List.of(), false);
 
         private static final ForwardedResult ABSENT = new ForwardedResult(false, false, NO_DIRECTIVES);
-
-        /** A header whose raw value failed sanitization: present, unresolvable, and directive-less. */
-        private static final ForwardedResult SANITIZATION_REJECTED = new ForwardedResult(true, true, NO_DIRECTIVES);
     }
 
     /**

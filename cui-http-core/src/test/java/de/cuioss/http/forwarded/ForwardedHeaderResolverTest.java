@@ -1372,73 +1372,216 @@ class ForwardedHeaderResolverTest {
                     () -> assertEquals("203.0.113.7", result.clientIp().orElseThrow()));
         }
 
+        /**
+         * ADR-0027: a header that cannot be believed still spoke about the fields it carries a
+         * directive for. A sanitization-rejected value is read for exactly that - which directives
+         * it carries - and for nothing else. {@link #REJECTED} carries a {@code host} directive
+         * only, so the host fails closed while the scheme and the client IP, which it never
+         * mentioned, stand on the de-facto family.
+         */
         @Test
-        @DisplayName("a sanitization-rejected Forwarded header suppresses no de-facto field")
-        void rejectedForwardedDropsDeFactoFields() {
+        @DisplayName("a sanitization-rejected Forwarded header drops the field it spoke about and only that field")
+        void rejectedForwardedDropsOnlyTheFieldItCarried() {
             var result = proxyAwareResolver().resolve(headers(Map.of(
                     "X-Forwarded-Proto", "https",
                     "X-Forwarded-Host", "app.example.com",
                     "X-Forwarded-For", "203.0.113.7, 10.0.0.5",
                     "Forwarded", REJECTED)));
 
-            assertAll("a value that never sanitized yields no directive, so it spoke about no field",
-                    () -> assertEquals("https", result.scheme().orElseThrow()),
-                    () -> assertEquals("app.example.com", result.host().orElseThrow()),
-                    () -> assertEquals("203.0.113.7", result.clientIp().orElseThrow()));
+            assertAll("scope follows the directives the rejected value carries",
+                    () -> assertTrue(result.host().isEmpty(),
+                            "it carried a host directive, so the host fails closed"),
+                    () -> assertEquals("https", result.scheme().orElseThrow(),
+                            "it carried no proto directive, so X-Forwarded-Proto stands"),
+                    () -> assertEquals("203.0.113.7", result.clientIp().orElseThrow(),
+                            "it carried no for directive, so X-Forwarded-For stands"));
             LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "failed security sanitization");
-            LogAsserts.assertNoLogMessagePresent(TestLogLevel.WARN, "sources disagree");
+            LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "sources disagree");
         }
 
         /**
-         * A percent-encoded line break is one more reason for the header-value pipeline to reject
-         * a {@code Forwarded} header (ADR-0026), and it takes the path of every other rejection: no
-         * directive is read from a value that never sanitized, so the header contests no field. The
-         * raw-CRLF {@link #REJECTED} value is the reference this is compared against.
+         * The attack the rule closes: taint a {@code Forwarded} header so that the pipeline rejects
+         * it, and the statement the trusted proxy appended to it disappears together with the taint.
+         * Whatever made the pipeline reject the value - a raw line break, a percent-encoded one
+         * (ADR-0026), a non-ASCII byte under the default {@code allowExtendedAscii=false} - the
+         * header keeps contesting the host it named, so a conflicting {@code X-Forwarded-Host} is
+         * withheld exactly as it is when the two sources disagree openly.
          */
-        @Test
-        @DisplayName("a Forwarded header rejected for an encoded line break is treated like any other rejected one")
-        void forwardedRejectedForEncodedLineBreakSuppressesNoDeFactoField() {
-            var withRawLineBreak = proxyAwareResolver().resolve(headers(Map.of(
-                    "X-Forwarded-Host", "app.example.com",
-                    "Forwarded", REJECTED)));
-            var withEncodedLineBreak = proxyAwareResolver().resolve(headers(Map.of(
-                    "X-Forwarded-Host", "app.example.com",
-                    "Forwarded", "host=attacker.example;ext=a%0d%0ab")));
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "host=trusted.example;ext=a\r\nb",
+                "host=trusted.example;ext=a%0d%0ab",
+                "ext=a%0D%0Ab, host=trusted.example",
+                "host=trusted.example;ext=caf\u00e9"})
+        @DisplayName("a rejected Forwarded header cannot hand its host to a conflicting de-facto header")
+        void rejectedForwardedStillContestsTheHostItNamed(String rejectedForwarded) {
+            var openDisagreement = proxyAwareResolver().resolve(headers(Map.of(
+                    "X-Forwarded-Host", "other.example",
+                    "Forwarded", "host=trusted.example")));
+            var behindRejectedHeader = proxyAwareResolver().resolve(headers(Map.of(
+                    "X-Forwarded-Host", "other.example",
+                    "Forwarded", rejectedForwarded)));
 
             assertAll(
-                    () -> assertEquals("app.example.com", withEncodedLineBreak.host().orElseThrow()),
-                    () -> assertEquals(withRawLineBreak, withEncodedLineBreak,
-                            "the encoded spelling must not open a path the raw one does not take"));
+                    () -> assertTrue(openDisagreement.host().isEmpty(),
+                            "control: an open disagreement withholds the host"),
+                    () -> assertTrue(behindRejectedHeader.host().isEmpty(),
+                            "a rejected header must not erase its own host statement"),
+                    () -> assertEquals(openDisagreement, behindRejectedHeader));
             LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "failed security sanitization");
         }
 
+        /**
+         * An unbelievable header is not a fallback to its sibling: even when the host it names is
+         * the one the de-facto header names, nothing it says may be believed, so the field is
+         * contested and fails closed - the same answer a malformed header gets.
+         */
         @Test
-        @DisplayName("a sanitization-rejected Forwarded header is still reported, though it suppresses nothing")
-        void rejectedForwardedIsNotAbsent() {
+        @DisplayName("a rejected Forwarded header contests its host even when the de-facto header names the same one")
+        void rejectedForwardedDoesNotCorroborate() {
+            var result = proxyAwareResolver().resolve(headers(Map.of(
+                    "X-Forwarded-Host", "app.example.com",
+                    "Forwarded", "host=app.example.com;ext=a%0d%0ab")));
+
+            assertTrue(result.host().isEmpty());
+        }
+
+        /**
+         * The other half of the per-field rule, and the reason the suppression is not total
+         * (ADR-0021): a rejected value that carries no directive for a field says nothing about it.
+         * Without this, one tainted extension would erase everything a legitimate proxy attested.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {"ext=a%0d%0ab", "by=proxy\r\nInjected: 1", "proto=https;ext=caf\u00e9"})
+        @DisplayName("a rejected Forwarded header that names no host leaves the de-facto host standing")
+        void rejectedForwardedWithoutHostDirectiveSuppressesNoHost(String rejectedForwarded) {
             var deFactoOnly = proxyAwareResolver()
                     .resolve(headers(Map.of("X-Forwarded-Host", "app.example.com")));
             var withRejected = proxyAwareResolver().resolve(headers(Map.of(
                     "X-Forwarded-Host", "app.example.com",
-                    "Forwarded", REJECTED)));
+                    "Forwarded", rejectedForwarded)));
 
-            assertAll("the header is not silently swallowed merely because it changes no value",
+            assertAll("the rejected header carried no host directive, so it drops nothing",
                     () -> assertEquals("app.example.com", deFactoOnly.host().orElseThrow()),
-                    () -> assertEquals("app.example.com", withRejected.host().orElseThrow(),
-                            "the rejected header carried no host directive, so it drops nothing"),
+                    () -> assertEquals("app.example.com", withRejected.host().orElseThrow()),
                     () -> assertEquals(deFactoOnly, withRejected,
-                            "suppressing nothing means the two now resolve alike"));
+                            "suppressing nothing means the two resolve alike"));
             LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "failed security sanitization");
         }
 
+        /**
+         * The port follows the host directive here as it does for a malformed header: a rejected
+         * value whose {@code host} token bore a port contests the port, one whose token bore none
+         * leaves {@code X-Forwarded-Port} standing.
+         */
+        /**
+         * An unresolvable header may name the host more than once, and each naming is a statement.
+         * The port is contested when <em>any</em> of them bore one - a later bare or empty host pair
+         * does not take an earlier port statement back. A header that can be believed keeps the
+         * last-host-wins reading, and one whose host pairs bear no port contests no port.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "host=\"a.example:9000\";bad;host=b.example",
+                "host=a.example:9000;host=",
+                "host=b.example;bad;host=a.example:9000",
+                "host=a.example:9000;ext=a%0d%0ab;host=b.example"})
+        @DisplayName("an unresolvable Forwarded header contests the port when any of its host pairs bore one")
+        void unresolvableForwardedContestsThePortAnyHostPairBore(String unresolvableForwarded) {
+            var result = proxyAwareResolver().resolve(headers(Map.of(
+                    "X-Forwarded-Port", "8080",
+                    "Forwarded", unresolvableForwarded)));
+
+            assertTrue(result.port().isEmpty(), unresolvableForwarded);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"host=a.example;bad;host=b.example", "host=a.example:9000, host=b.example"})
+        @DisplayName("controls: bare host pairs contest no port, and a believable header reads its last host")
+        void portStandsWhenNoStatementContestsIt(String forwarded) {
+            var result = proxyAwareResolver().resolve(headers(Map.of(
+                    "X-Forwarded-Port", "8080",
+                    "Forwarded", forwarded)));
+
+            assertEquals(8080, result.port().orElseThrow(), forwarded);
+        }
+
         @Test
+        @DisplayName("a rejected Forwarded header drops the port only when its host directive bore one")
+        void rejectedForwardedDropsDeFactoPortOnlyWhenItStatedOne() {
+            var hostWithoutPort = proxyAwareResolver().resolve(headers(Map.of(
+                    "X-Forwarded-Port", "8080",
+                    "Forwarded", "host=trusted.example;ext=a%0d%0ab")));
+            var hostBearingPort = proxyAwareResolver().resolve(headers(Map.of(
+                    "X-Forwarded-Port", "8080",
+                    "Forwarded", "host=trusted.example:9443;ext=a%0d%0ab")));
+
+            assertAll(
+                    () -> assertEquals(8080, hostWithoutPort.port().orElseThrow(),
+                            "the rejected header's host directive carried no port, so X-Forwarded-Port stands"),
+                    () -> assertTrue(hostBearingPort.port().isEmpty(),
+                            "here the host directive bore a port, so the port is contested"));
+        }
+
+        /**
+         * The attack on the grammar path: a client writes one broken element, the trusted proxy
+         * appends its own statement behind it. Wherever the header is broken - before the proxy's
+         * element, after it, by a pair without {@code =}, an empty name, or a quoted-string that
+         * never closes and swallows the proxy's element - the header still names the host, so the
+         * host is contested and a conflicting {@code X-Forwarded-Host} is withheld (ADR-0027).
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "broken, host=trusted.example",
+                "host=trusted.example, broken",
+                "=x;host=trusted.example",
+                "ext=;host=trusted.example",
+                "ext=\"a, host=trusted.example",
+                "ext=\"a\\\", host=\"trusted.example\"",
+                "ext=\"a, host=trusted.example;ext=\"foo\\\"bar\"",
+                "for=a\"b;host=trusted.example;ext=c\"d"})
+        @DisplayName("a malformed Forwarded header contests the host it names, wherever it is broken")
+        void malformedForwardedContestsTheHostWhereverItIsBroken(String malformedForwarded) {
+            var result = proxyAwareResolver().resolve(headers(Map.of(
+                    "X-Forwarded-Host", "other.example",
+                    "Forwarded", malformedForwarded)));
+
+            assertTrue(result.host().isEmpty(),
+                    () -> "the header names a host and cannot be believed, so the host fails closed: "
+                            + malformedForwarded);
+            LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "sources disagree");
+        }
+
+        @Test
+        @DisplayName("a malformed Forwarded header contests the client chain it names behind the broken pair")
+        void malformedForwardedContestsTheClientChainBehindTheBrokenPair() {
+            var deFactoOnly = proxyAwareResolver()
+                    .resolve(headers(Map.of("X-Forwarded-For", "203.0.113.7, 10.0.0.5")));
+            var withMalformed = proxyAwareResolver().resolve(headers(Map.of(
+                    "X-Forwarded-For", "203.0.113.7, 10.0.0.5",
+                    "Forwarded", "broken, for=198.51.100.9")));
+
+            assertAll(
+                    () -> assertEquals("203.0.113.7", deFactoOnly.clientIp().orElseThrow(),
+                            "control: the chain resolves on its own"),
+                    () -> assertTrue(withMalformed.clientIp().isEmpty(),
+                            "the malformed header names a client chain, so the client IP fails closed"));
+        }
+
+        /**
+         * Per-field scope is what keeps the rule from being a denial of service on the trust model
+         * (ADR-0021): a malformed header contests the field it names and no other, in either order.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {"proto=http;broken", "broken;proto=http", "broken, proto=http"})
         @DisplayName("a malformed Forwarded header drops the field it spoke about and only that field")
-        void malformedForwardedDropsOnlyTheFieldItCarried() {
+        void malformedForwardedDropsOnlyTheFieldItCarried(String malformedForwarded) {
             var result = proxyAwareResolver().resolve(headers(Map.of(
                     "X-Forwarded-Proto", "https",
                     "X-Forwarded-Host", "app.example.com",
-                    "Forwarded", "proto=http;broken")));
+                    "Forwarded", malformedForwarded)));
 
-            assertAll("the parser retained proto, so scope is per field rather than total",
+            assertAll("the header names the scheme and nothing else, so scope is per field rather than total",
                     () -> assertTrue(result.scheme().isEmpty(),
                             "the header did carry a proto directive, so the scheme fails closed"),
                     () -> assertEquals("app.example.com", result.host().orElseThrow(),
