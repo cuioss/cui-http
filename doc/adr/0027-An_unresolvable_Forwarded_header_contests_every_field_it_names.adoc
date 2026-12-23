@@ -1,0 +1,168 @@
+= ADR-0027: An unresolvable Forwarded header contests every field it names
+:toc: left
+:toclevels: 2
+:sectnums:
+
+// adr-metadata
+// summary: An RFC 7239 Forwarded header that cannot be believed - rejected by sanitization or malformed - contests every field it names anywhere in its value, not only the fields named before the point where it broke. The parser reads the whole header, treats an unterminated quoted-string as malformed and then reads the header without its quotes, and a sanitization-rejected value is read for the fields it names. No value of such a header is ever used. This closes the erasure of a statement a trusted proxy appended behind content a client wrote.
+// tags: security, trust-boundary, forwarded-headers, fail-closed
+// affects: cui-http-core
+// supersedes: 0021
+// end-adr-metadata
+
+== Status
+
+Accepted
+
+Supersedes in part xref:0021-Unresolvable_Forwarded_header_suppresses_only_the_fields_it_carried.adoc[ADR-0021: Unresolvable Forwarded header suppresses only the fields it carried].
+ADR-0021 settles three choice points. This record reverses one detail of the first - *which*
+fields an unresolvable header is taken to have carried - and leaves the rest standing: the scope
+of the suppression is still per field, the two de-facto families are still reconciled first, and
+host and port are still reconciled independently.
+
+== Context
+
+`ForwardedHeaderResolver` compares the RFC 7239 `Forwarded` header with the de-facto
+`X-Forwarded-*` / `X-Proxy*` headers field by field. When both state a field and disagree, the
+field is withheld: a single proxy that writes both does not contradict itself, so one side is
+forged. ADR-0021 added what happens when the `Forwarded` header cannot be believed at all, because
+its value failed sanitization or its grammar is broken: it supplies no value, and it still
+contests *the fields it carried a directive for*.
+
+"Carried" was decided by how far the parser got:
+
+* A malformed `forwarded-pair` stopped the parse. Directives before it counted, directives after
+  it were never read.
+* A value that failed sanitization was not parsed at all, so it counted as carrying no directive.
+
+Both cut-offs ignore how the header is built. `Forwarded` is an append-only list: every proxy adds
+its element at the end, and repeated header instances are joined in wire order. What a client
+sends therefore always comes *before* what the trusted proxy states. A client can use that:
+
+[source,text]
+----
+client sends:   Forwarded: broken            X-Forwarded-Host: attacker.example
+proxy appends:  Forwarded: broken, host=app.example.com
+resolver reads: the parse stops at "broken" -> the header names no host
+                -> nothing contests X-Forwarded-Host -> host = attacker.example
+----
+
+The same result follows from a quoted-string that never closes (`ext="a`), which swallows the
+proxy's element into a quoted value without violating anything the parser checked, and from any
+content the header-value pipeline rejects - a non-ASCII byte under the default
+`allowExtendedAscii=false`, or since
+xref:0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026]
+a percent-encoded line break, which is plain ASCII and passes any intermediary. In each case one
+client-written fragment erases the proxy's statement, and the disagreement check that exists to
+catch a forged de-facto header never runs.
+
+The precondition is an ingress that appends to `Forwarded` and forwards a client-supplied
+de-facto header without stripping it. That is a misconfiguration, and it is exactly the one the
+disagreement rule is there to contain.
+
+ADR-0021 listed the position dependence as a negative consequence - "moving a broken pair earlier
+or later in the header changes which directives the parser reached". It did not record that the
+position is chosen by the client and that the proxy's own statement is always on the far side of
+it. The sanitization half was found in the review of the change that implemented ADR-0026.
+
+== Decision
+
+**A `Forwarded` header that cannot be believed contests every field it names, wherever in its
+value the name occurs. It supplies no value.**
+
+A field is *named* by a `forwarded-pair` whose directive name is `proto`, `host` or `for`. Three
+changes make the set of named fields independent of where the header is broken:
+
+* **The parse does not stop at a malformed pair.** `RfcForwardedParser` marks the header malformed
+  and reads every remaining pair. A pair with an empty value is malformed and still names its
+  field; a bare token without `=` is not a pair and names nothing.
+* **An unterminated quoted-string is malformed, and the header is then read without its quotes.**
+  When the value ends inside a quoted-string, the quotes cannot say where a pair ends, so the
+  header is split on every `,` and `;`. A proxy writes balanced quotes, so the value ends inside a
+  quote exactly when the client's part did - no arrangement of quotes hides the proxy's element
+  without being detected.
+* **A sanitization-rejected value is read for the fields it names.** `ForwardedHeaderResolver`
+  passes the rejected raw value to the same parser and keeps the result as unresolvable.
+
+No value of an unresolvable header is used. `rfcResolution` returns nothing for every field of
+such a header, so a named field meets an empty RFC 7239 resolution and is withheld through the
+ordinary disagreement path, and a field the header does not name is untouched. The one thing read
+from a named `host` directive is structural: whether its token carries a port, which decides
+whether the port is contested with the host (ADR-0021).
+
+== Consequences
+
+=== Positive
+
+* A client can no longer erase the statement a trusted proxy appended to `Forwarded`. Whatever it
+  writes in front - a broken pair, an open quote, a byte the pipeline rejects - the proxy's
+  directive is still seen, and a conflicting de-facto value is withheld.
+* The two ways a header can be unbelievable now follow one rule. Before, a malformed header
+  contested some fields and a sanitization-rejected one none.
+* Which fields a header contests can be read off the header without knowing where the parser
+  stopped: the fields whose names occur in it.
+* The property ADR-0021 was written for is kept. Suppression is per field; a header that names no
+  field - `Forwarded: garbage` - still contests nothing, so it cannot erase what an ingress
+  attested through the de-facto headers.
+* Contesting more fields gives a client no new capability. Whoever can write into `Forwarded` can
+  already have any field withheld by stating a different value for it openly.
+
+=== Negative
+
+* A behaviour change in the fail-closed direction. A request that carries both header families
+  and an unbelievable `Forwarded` header now loses every field that header names, where it kept
+  the de-facto value for a field named behind the broken pair, or for every field when the value
+  failed sanitization. A deployment whose own proxy emits a `Forwarded` value the pipeline
+  rejects - for example a non-ASCII extension - loses the fields that header names until the
+  proxy or the configuration is corrected. The `HTTP-122` and `HTTP-125` warnings name the header.
+* The parser now runs over a value the header-value pipeline rejected, including one that is over
+  the configured length. The parse is a single pass with no backtracking, and its result is never
+  read for a value or written to a log.
+* When a quote is left open, a field can be contested because its name occurs inside what was
+  meant as a quoted value. The header is not believed in that case anyway, and the error is on the
+  fail-closed side.
+
+=== Risks
+
+* The quote argument assumes the trusted proxy writes balanced quotes. A proxy that itself emits
+  an unterminated quoted-string makes the header malformed on its own, which fails closed.
+* A field is named by `proto`, `host` and `for` only. If the resolver ever honors another
+  directive, the parser must report it as well, or that field regains the hole closed here.
+
+== Alternatives Considered
+
+**Keep the stop at the first malformed pair and fix only the sanitization case.** This was the
+first proposal, and it would have made the sanitization-rejected header behave like the malformed
+one. It is rejected because the malformed header has the same hole: the stop is in front of the
+proxy's element whenever the client chooses.
+
+**Treat an unresolvable header as contesting every field it could have named.** This closes the
+hole without a parser change. It is the blanket rule ADR-0021 rejected, for a reason that still
+holds: one garbage header would erase the scheme, host, port and client IP an ingress attested
+through the de-facto headers, although nothing contradicted them.
+
+**Sanitize and parse each `forwarded-element` on its own, and believe the last one when only an
+earlier one is broken.** This would let the proxy's element win instead of merely contesting. It
+is rejected because where one element ends is exactly what a broken or unbalanced header leaves
+undecidable, and because believing part of a header whose other part is known to be hostile
+trades a withheld field for a trusted one on the strength of a tokenizer.
+
+**Always read a malformed header without its quotes.** One code path instead of two. It is not
+taken because balanced quotes are still reliable pair boundaries; ignoring them would contest
+fields named only inside a properly quoted value without closing anything further.
+
+== References
+
+* xref:0021-Unresolvable_Forwarded_header_suppresses_only_the_fields_it_carried.adoc[ADR-0021] - the per-field rule this record refines, and
+  xref:0002-Fail_closed_when_X-Forwarded-For_and_RFC_7239_Forwarded_disagree.adoc[ADR-0002] - the
+  disagreement rule both build on.
+* xref:0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026] -
+  the change whose review surfaced the sanitization half.
+* https://www.rfc-editor.org/rfc/rfc7239#section-4[RFC 7239, section 4] - the `Forwarded` grammar
+  and its append-only construction.
+* `de.cuioss.http.forwarded.RfcForwardedParser` and
+  `de.cuioss.http.forwarded.ForwardedHeaderResolver` - the parser and its caller.
+* `RfcForwardedParserTest.MalformedPairs`, `RfcForwardedParserTest.UnterminatedQuote` and the
+  `ForwardedHeaderResolverTest` methods `malformedForwardedContestsTheHostWhereverItIsBroken`,
+  `rejectedForwardedStillContestsTheHostItNamed` and
+  `rejectedForwardedWithoutHostDirectiveSuppressesNoHost` - the tests that pin the decision.

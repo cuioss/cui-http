@@ -42,21 +42,35 @@ import java.util.Optional;
  * {@code Forwarded} header of its own. The {@code for} list is unaffected — it stays in appearance
  * order, because the chain walk consumes it right-to-left itself.</p>
  *
- * <p><strong>A malformed pair stops the parse and is reported, not swallowed.</strong> A
+ * <p><strong>A malformed pair is reported, not swallowed, and the parse runs on.</strong> A
  * {@code forwarded-pair} that is non-blank yet carries no {@code =}, an empty directive name, or an
- * empty (post-unquoting) value violates the grammar. Such a pair is not discarded: it marks the
- * result {@linkplain Parsed#malformed() malformed} and parsing stops immediately. The directives
- * accumulated <em>before</em> the offending pair are <strong>retained</strong>, so the caller can
- * still tell which fields the header actually spoke about — {@code proto=https;broken} reports
- * {@code proto} as {@code https} with {@code malformed=true}, while {@code broken;proto=https}
- * reports no {@code proto} at all, because the parse never reached it.</p>
+ * empty (post-unquoting) value violates the grammar. Such a pair marks the result
+ * {@linkplain Parsed#malformed() malformed}, and every other pair of the header is still read, so
+ * the caller can tell which fields the header names <em>anywhere</em> — {@code proto=https;broken}
+ * and {@code broken;proto=https} both report {@code proto} with {@code malformed=true}. The parse
+ * must not stop at the offending pair: a proxy appends its element at the end of the header, so a
+ * parse that stopped early never reached the proxy's statement, and one broken pair written by the
+ * client erased it (ADR-0027). A pair with an empty value still names its field and is reported;
+ * a bare token without {@code =} is not a pair and names nothing.</p>
  *
- * <p>Retaining them is a <em>presence</em> signal, not a licence to honor them: a malformed header
- * is unresolvable, and the caller supplies nothing from it to the reconciliation. What the retained
- * directives buy is per-field scope — a header that carried a {@code proto} and then broke drops
- * only the scheme, instead of erasing every field a legitimate proxy attested. The grammar's
- * optional {@code forwarded-pair} is honored: a pair that is blank after stripping (e.g. a trailing
- * {@code ;}) is legal and is skipped.</p>
+ * <p><strong>An unterminated quoted-string is malformed, and the header is then read without its
+ * quotes.</strong> A quote that never closes swallows every separator behind it — the proxy's
+ * appended element included — so the quotes can no longer say where a pair ends. The header is
+ * split on every {@code ,} and {@code ;} instead. That may report a field whose name only occurs
+ * inside what was meant as a quoted value; for a header that is not believed anyway, reporting one
+ * field too many fails closed, and reporting one too few is the hole.</p>
+ *
+ * <p>What a malformed result reports is a <em>presence</em> signal, not a licence to honor anything:
+ * a malformed header is unresolvable, and the caller supplies nothing from it to the
+ * reconciliation. What the reported directives buy is per-field scope — a header that names a
+ * {@code proto} and is broken drops only the scheme, instead of erasing every field a legitimate
+ * proxy attested. The grammar's optional {@code forwarded-pair} is honored: a pair that is blank
+ * after stripping (e.g. a trailing {@code ;}) is legal and is skipped.</p>
+ *
+ * <p><strong>The input need not be sanitized.</strong> The resolver also passes a raw value that
+ * the header-value pipeline rejected, to learn which fields it names. The parse is a single pass
+ * over the characters, makes no assumption about them, and its result is then never read for a
+ * value.</p>
  */
 final class RfcForwardedParser {
 
@@ -66,30 +80,32 @@ final class RfcForwardedParser {
     /**
      * The relevant directives pulled from a {@code Forwarded} header value.
      *
-     * <p>When {@code malformed} is {@code true} the header violated the grammar and the parse
-     * stopped at the offending pair — the directives reported are the ones accumulated
-     * <em>before</em> it. Read them as "which fields did this header speak about", never as values
-     * to honor: the header is unresolvable, so the caller takes no value from it, yet it still
-     * contests the fields it did speak about, which fail closed through the ordinary disagreement
-     * path.</p>
+     * <p>When {@code malformed} is {@code true} the header violated the grammar. The directives
+     * reported are then every one the header names, on either side of the violation. Read them as
+     * "which fields did this header speak about", never as values to honor - a reported value may
+     * be empty or carry a stray quote: the header is unresolvable, so the caller takes no value
+     * from it, yet it still contests the fields it did speak about, which fail closed through the
+     * ordinary disagreement path.</p>
      *
-     * @param proto     the last {@code proto} directive parsed before the stop, if any
-     * @param host      the last {@code host} directive parsed before the stop, if any
-     * @param forValues the ordered {@code for} node identifiers (unquoted) parsed before the stop,
-     *                  possibly empty
-     * @param malformed whether a non-blank {@code forwarded-pair} violated the grammar
+     * @param proto     the last {@code proto} directive of the header, if it names one
+     * @param host      the last {@code host} directive of the header, if it names one
+     * @param forValues the ordered {@code for} node identifiers (unquoted) of the header, possibly
+     *                  empty
+     * @param malformed whether a non-blank {@code forwarded-pair} violated the grammar or a
+     *                  quoted-string was left unterminated
      */
     record Parsed(Optional<String> proto, Optional<String> host, List<String> forValues, boolean malformed) {
     }
 
     static Parsed parse(String headerValue) {
         Accumulator acc = new Accumulator();
-        for (String element : splitTopLevel(headerValue, ',')) {
-            for (String pair : splitTopLevel(element, ';')) {
+        // An unterminated quote makes the header malformed and its quotes meaningless as pair
+        // boundaries, so the header is split on every separator instead.
+        boolean honorQuotes = !hasUnterminatedQuote(headerValue);
+        acc.malformed = !honorQuotes;
+        for (String element : split(headerValue, ',', honorQuotes)) {
+            for (String pair : split(element, ';', honorQuotes)) {
                 acc.apply(pair);
-                if (acc.malformed) {
-                    return acc.toParsed();
-                }
             }
         }
         return acc.toParsed();
@@ -98,7 +114,8 @@ final class RfcForwardedParser {
     /**
      * Mutable accumulator that applies one {@code token=value} pair, keeping the last
      * {@code proto}/{@code host} and appending every {@code for} in appearance order. A pair that
-     * violates the grammar raises {@link #malformed} instead of being discarded.
+     * violates the grammar raises {@link #malformed} instead of being discarded, and does not end
+     * the accumulation.
      */
     private static final class Accumulator {
 
@@ -108,9 +125,7 @@ final class RfcForwardedParser {
         private final List<String> forValues = new ArrayList<>();
 
         /**
-         * Snapshots what has been accumulated so far. Called both on a clean finish and at the stop
-         * a malformed pair forces, so the retained-directives rule has a single implementation and
-         * the two exits cannot drift apart.
+         * Snapshots what has been accumulated over the whole header, malformed or not.
          */
         private Parsed toParsed() {
             return new Parsed(Optional.ofNullable(proto), Optional.ofNullable(host),
@@ -132,8 +147,8 @@ final class RfcForwardedParser {
             String name = stripped.substring(0, eq).strip().toLowerCase(Locale.ROOT);
             String value = unquote(stripped.substring(eq + 1).strip());
             if (value.isEmpty()) {
+                // Malformed, and the pair still names its field: it is recorded below.
                 malformed = true;
-                return;
             }
             switch (name) {
                 case "proto" -> proto = value;
@@ -170,10 +185,31 @@ final class RfcForwardedParser {
     }
 
     /**
-     * Splits on {@code separator} at the top level only — separators inside a double-quoted string
-     * are not split points (backslash escapes are honored inside quotes).
+     * Whether the value ends inside a double-quoted string, by the same quote and escape rules
+     * {@link #split(String, char, boolean)} applies.
      */
-    private static List<String> splitTopLevel(String input, char separator) {
+    private static boolean hasUnterminatedQuote(String input) {
+        boolean inQuotes = false;
+        boolean escaped = false;
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            if (escaped) {
+                escaped = false;
+            } else if (c == '\\' && inQuotes) {
+                escaped = true;
+            } else if (c == '"') {
+                inQuotes = !inQuotes;
+            }
+        }
+        return inQuotes;
+    }
+
+    /**
+     * Splits on {@code separator}. With {@code honorQuotes} a separator inside a double-quoted
+     * string is not a split point (backslash escapes are honored inside quotes); without it every
+     * occurrence of the separator splits, which is how a header with an unterminated quote is read.
+     */
+    private static List<String> split(String input, char separator, boolean honorQuotes) {
         List<String> parts = new ArrayList<>();
         StringBuilder current = new StringBuilder();
         boolean inQuotes = false;
@@ -186,7 +222,7 @@ final class RfcForwardedParser {
             } else if (c == '\\' && inQuotes) {
                 current.append(c);
                 escaped = true;
-            } else if (c == '"') {
+            } else if (c == '"' && honorQuotes) {
                 inQuotes = !inQuotes;
                 current.append(c);
             } else if (c == separator && !inQuotes) {

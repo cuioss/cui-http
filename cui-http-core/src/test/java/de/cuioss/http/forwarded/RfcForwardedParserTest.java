@@ -18,6 +18,8 @@ package de.cuioss.http.forwarded;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 
@@ -87,16 +89,21 @@ class RfcForwardedParserTest {
     @DisplayName("malformed forwarded-pair")
     class MalformedPairs {
 
+        /**
+         * A pair with an empty value violates the grammar, and it still names its field: the
+         * directive is reported as present so that the field is contested. A bare token without
+         * {@code =} is not a pair and names nothing.
+         */
         @Test
-        @DisplayName("rejects the whole header when a pair carries an empty value")
+        @DisplayName("marks the header malformed when a pair carries an empty value, and still reports the field it names")
         void rejectsEmptyValue() {
             RfcForwardedParser.Parsed parsed = RfcForwardedParser.parse("proto=;host");
 
             assertAll("rejected header",
                     () -> assertTrue(parsed.malformed(), "proto= carries no value, so the header is malformed"),
-                    () -> assertTrue(parsed.proto().isEmpty(), "a malformed header reports no proto"),
-                    () -> assertTrue(parsed.host().isEmpty(), "a malformed header reports no host"),
-                    () -> assertTrue(parsed.forValues().isEmpty(), "a malformed header reports no for chain"));
+                    () -> assertTrue(parsed.proto().isPresent(), "proto= names the scheme"),
+                    () -> assertTrue(parsed.host().isEmpty(), "a bare 'host' token is not a pair and names nothing"),
+                    () -> assertTrue(parsed.forValues().isEmpty(), "the header carries no for pair"));
         }
 
         @Test
@@ -126,43 +133,84 @@ class RfcForwardedParserTest {
                     () -> assertEquals(List.of("203.0.113.7"), parsed.forValues()));
         }
 
+        /**
+         * A proxy appends its own element at the end of the header, so whatever a client wrote
+         * comes first. A parse that stopped at the first malformed pair never reached the proxy's
+         * statement, and a single broken pair erased it. The parse therefore runs to the end: the
+         * header is malformed and unbelievable, and every field it names is reported.
+         */
         @Test
-        @DisplayName("stops parsing at the first malformed pair")
-        void stopsAtFirstMalformedPair() {
+        @DisplayName("keeps reading after a malformed pair")
+        void continuesPastAMalformedPair() {
             RfcForwardedParser.Parsed parsed = RfcForwardedParser.parse("host, proto=https");
 
-            assertAll("abort before the later element",
+            assertAll("the later element is still read",
                     () -> assertTrue(parsed.malformed()),
-                    () -> assertTrue(parsed.proto().isEmpty(),
-                            "the trailing proto is not accumulated once the header is rejected"));
+                    () -> assertTrue(parsed.proto().isPresent(),
+                            "the trailing proto names the scheme, whatever came before it"));
         }
 
         /**
-         * The retained directives are what let the resolver scope the drop to the fields a broken
-         * header actually spoke about. Position decides what survives, so the two orders below are
-         * asserted as a matched pair rather than one case in isolation.
+         * Position does not decide which fields a malformed header names. The two orders below are
+         * asserted as a matched pair because the earlier rule gave them different answers.
          */
-        @Test
-        @DisplayName("retains the directives read before the offending pair")
-        void retainsDirectivesBeforeTheStop() {
-            RfcForwardedParser.Parsed parsed = RfcForwardedParser.parse("proto=https;broken");
+        @ParameterizedTest
+        @ValueSource(strings = {"proto=https;broken", "broken;proto=https", "broken, proto=https", "=x;proto=https"})
+        @DisplayName("reports a directive wherever the malformed pair sits")
+        void reportsDirectivesOnBothSidesOfAMalformedPair(String header) {
+            RfcForwardedParser.Parsed parsed = RfcForwardedParser.parse(header);
 
-            assertAll("the parse stops at 'broken', but what it already read is kept",
-                    () -> assertTrue(parsed.malformed(),
-                            "'broken' carries no '=', so the header is malformed"),
-                    () -> assertEquals("https", parsed.proto().orElseThrow(),
-                            "proto was read before the stop and records that this header spoke about the scheme"));
+            assertAll(header,
+                    () -> assertTrue(parsed.malformed()),
+                    () -> assertTrue(parsed.proto().isPresent(), "the header names the scheme"),
+                    () -> assertTrue(parsed.host().isEmpty(), "it names no host"),
+                    () -> assertTrue(parsed.forValues().isEmpty(), "it names no for chain"));
         }
 
         @Test
-        @DisplayName("retains nothing when the offending pair comes first")
-        void retainsNothingWhenTheStopComesFirst() {
-            RfcForwardedParser.Parsed parsed = RfcForwardedParser.parse("broken;proto=https");
+        @DisplayName("reports a for pair that follows a malformed pair")
+        void reportsForChainAfterAMalformedPair() {
+            RfcForwardedParser.Parsed parsed = RfcForwardedParser.parse("broken, for=203.0.113.7");
 
-            assertAll("the parse never reached proto",
+            assertAll(
                     () -> assertTrue(parsed.malformed()),
-                    () -> assertTrue(parsed.proto().isEmpty(),
-                            "order decides: a directive after the stop was never read, so the header never spoke about it"));
+                    () -> assertFalse(parsed.forValues().isEmpty(), "the header names the client chain"));
+        }
+    }
+
+    @Nested
+    @DisplayName("unterminated quoted-string")
+    class UnterminatedQuote {
+
+        /**
+         * A quoted-string that never closes swallows every separator after it, the proxy's appended
+         * element included. The grammar is violated, so the header is malformed; and because the
+         * quotes can no longer say where a pair ends, the header is read without them.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "ext=\"a, host=trusted.example",
+                "ext=\"a\\\", host=trusted.example",
+                "ext=\"a, host=\"trusted.example:8443\""})
+        @DisplayName("is malformed, and the directives behind the open quote are still reported")
+        void reportsDirectivesBehindAnOpenQuote(String header) {
+            RfcForwardedParser.Parsed parsed = RfcForwardedParser.parse(header);
+
+            assertAll(header,
+                    () -> assertTrue(parsed.malformed(), "an unterminated quoted-string violates the grammar"),
+                    () -> assertTrue(parsed.host().isPresent(), "the host pair behind the open quote names the host"));
+        }
+
+        /** The control: a closed quote is honored, and what it contains is a value, not a pair. */
+        @Test
+        @DisplayName("a closed quote still hides the separators inside it")
+        void closedQuoteKeepsItsContent() {
+            RfcForwardedParser.Parsed parsed = RfcForwardedParser.parse("ext=\"a, host=trusted.example\";proto=https");
+
+            assertAll(
+                    () -> assertFalse(parsed.malformed()),
+                    () -> assertTrue(parsed.host().isEmpty(), "host= sits inside a quoted value"),
+                    () -> assertEquals("https", parsed.proto().orElseThrow()));
         }
     }
 }

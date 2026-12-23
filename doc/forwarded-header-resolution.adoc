@@ -184,9 +184,10 @@ Immutable trust-model configuration built through a validating builder. See xref
 * `HTTP-124` (`FORWARDED_SOURCES_DISAGREE`) — a field dropped because the reconciled de-facto value
   and the RFC 7239 `Forwarded` header disagree;
 * `HTTP-125` (`FORWARDED_DIRECTIVE_MALFORMED`) — a `Forwarded` header that carries a malformed
-  `forwarded-pair` and so supplies no accepted value; the directives the parser reached before the
-  malformed pair still suppress their own fields, and only those
-  (xref:adr/0021-Unresolvable_Forwarded_header_suppresses_only_the_fields_it_carried.adoc[ADR-0021]);
+  `forwarded-pair` or an unterminated quoted-string and so supplies no accepted value; every field
+  the header names still has its own value suppressed, and only those fields
+  (xref:adr/0021-Unresolvable_Forwarded_header_suppresses_only_the_fields_it_carried.adoc[ADR-0021],
+  xref:adr/0027-An_unresolvable_Forwarded_header_contests_every_field_it_names.adoc[ADR-0027]);
 * `HTTP-126` (`TRUSTED_PROXY_ENTRY_BLANK`) — a blank `trustedProxies` entry ignored at
   configuration time;
 * `HTTP-127` (`DE_FACTO_FAMILIES_DISAGREE`) — the `X-Forwarded-*` and `X-Proxy*` families disagreed
@@ -302,17 +303,29 @@ unbracketed IPv6 literal is malformed and attacker-steerable. Content after the 
 rejected unless it is `:` plus the port, so `[::1]garbage` yields no host.
 
 [#unresolvable-forwarded]
-*An unresolvable `Forwarded` header suppresses only the fields it carried.* When the RFC 7239
-`Forwarded` header's raw value fails sanitization, *or* when it carries a malformed
-`forwarded-pair`, the header supplies *no accepted value*: nothing it carries reaches the
-reconciliation as a value. Each field it *did* carry a directive for — as far as the parser got before it
-stopped — therefore meets an empty RFC 7239 resolution and is dropped through the ordinary
-disagreement path. Each field it carried *no* directive for is untouched, and the de-facto family
-stands alone for it. A raw value that never sanitized yields no directives at all, so it suppresses
-no field. A pair is malformed when it is non-blank and carries no `=`, an empty directive name, or an
-empty value. Rejection is logged once as an `HTTP-125` warning with a log-sanitized value. The rule
-and its trade-offs are recorded in
-xref:adr/0021-Unresolvable_Forwarded_header_suppresses_only_the_fields_it_carried.adoc[ADR-0021].
+*An unresolvable `Forwarded` header suppresses only the fields it names, and all of those.* When
+the RFC 7239 `Forwarded` header's raw value fails sanitization, *or* when it is malformed, the
+header supplies *no accepted value*: nothing it carries reaches the reconciliation as a value.
+Each field it *names* — through a `proto`, `host` or `for` pair anywhere in its value — therefore
+meets an empty RFC 7239 resolution and is dropped through the ordinary disagreement path. Each
+field it does not name is untouched, and the de-facto family stands alone for it.
+
+Where the header is broken does not matter. A proxy appends its element at the end, so a client's
+content always sits in front of the proxy's statement; a rule that read the header only up to the
+broken place let one client-written fragment erase that statement and hand the field to a forged
+de-facto header. The header is therefore read to its end in every case:
+
+* A pair is malformed when it is non-blank and carries no `=`, an empty directive name, or an
+  empty value. The pairs after it are still read. A pair with an empty value still names its
+  field; a bare token without `=` names nothing.
+* A quoted-string that never closes is malformed, and the header is then split on every `,` and
+  `;` as if it had no quotes, because an open quote would otherwise swallow the proxy's element.
+* A raw value that fails sanitization is read for the fields it names and for nothing else.
+
+A malformed header is logged once as an `HTTP-125` warning and a sanitization-rejected one as
+`HTTP-122`, each with a log-sanitized value. The rule and its trade-offs are recorded in
+xref:adr/0021-Unresolvable_Forwarded_header_suppresses_only_the_fields_it_carried.adoc[ADR-0021] and
+xref:adr/0027-An_unresolvable_Forwarded_header_contests_every_field_it_names.adoc[ADR-0027].
 
 RFC 7239 §4 defines `forwarded-element = [ forwarded-pair ] *( ";" [ forwarded-pair ] )`, so a pair
 that is *blank* is grammatically legal: a trailing `;` is still accepted and parses normally.
@@ -321,14 +334,21 @@ that is *blank* is grammatically legal: a trailing `;` is still accepted and par
 ----
 X-Forwarded-Proto: https + X-Forwarded-Host: app.internal + Forwarded: proto=http;broken
                                                   -> scheme = empty, host = app.internal
-                                                     (the parser reached proto, so only the scheme is suppressed)
+                                                     (the header names proto, so only the scheme is suppressed)
 X-Forwarded-Proto: https + Forwarded: broken;proto=http
-                                                  -> scheme = https                (the parse stopped before proto)
+                                                  -> scheme = empty                (proto is named behind the broken pair, and still counts)
+X-Forwarded-Host: evil.example + Forwarded: broken, host=app.internal
+                                                  -> host = empty                  (the proxy's appended host is still seen)
+X-Forwarded-Host: evil.example + Forwarded: ext="a, host=app.internal
+                                                  -> host = empty                  (an open quote does not hide the host pair)
+X-Forwarded-Host: evil.example + Forwarded: host=app.internal;ext=a%0d%0ab
+                                                  -> host = empty                  (rejected by sanitization, and still names the host)
 X-Forwarded-Proto: https + Forwarded: proto=;host=app.internal
-                                                  -> scheme = https                (the malformed first pair stops the parse; nothing was reached)
+                                                  -> scheme = empty                (the empty proto= pair is malformed and still names the scheme)
+X-Forwarded-Proto: https + Forwarded: garbage     -> scheme = https                (the header names no field, so it contests none)
 Forwarded: for=203.0.113.7;                       -> parses normally               (trailing ";" is a legal blank pair)
 X-Forwarded-Port: 8080 + Forwarded: host="t.ex:9000";bad
-                                                  -> port = empty                  (the host directive reached carried a port, so the port fails closed)
+                                                  -> port = empty                  (the host directive carried a port, so the port fails closed)
 X-Forwarded-Port: 8080 + Forwarded: host=t.ex;bad -> port = 8080                   (that host directive stated no port)
 ----
 
@@ -382,11 +402,12 @@ well-formed address is the client. This prevents a spoofed prepended entry from 
   `[::1]:notaport`), and an IPv4 octet with a leading zero (`010.0.0.5`), which some resolvers read
   as octal and which is a classic allow-list bypass. A bare `0` octet remains valid.
 * A malformed RFC 7239 `forwarded-pair` makes the `Forwarded` header unresolvable, so its `for`
-  chain supplies no accepted client IP. A `for` directive the parser reached before it stopped
-  still suppresses the field: the client IP is dropped only in that case; otherwise the
+  chain supplies no accepted client IP. A `for` directive anywhere in the header still suppresses
+  the field: the client IP is dropped only when the header names one; otherwise the
   `X-Forwarded-For` chain stands alone — see
-  xref:#unresolvable-forwarded[An unresolvable `Forwarded` header suppresses only the fields it carried]
-  (xref:adr/0021-Unresolvable_Forwarded_header_suppresses_only_the_fields_it_carried.adoc[ADR-0021]).
+  xref:#unresolvable-forwarded[An unresolvable `Forwarded` header suppresses only the fields it names]
+  (xref:adr/0021-Unresolvable_Forwarded_header_suppresses_only_the_fields_it_carried.adoc[ADR-0021],
+  xref:adr/0027-An_unresolvable_Forwarded_header_contests_every_field_it_names.adoc[ADR-0027]).
 * An empty `trustedProxies` set or an all-trusted chain likewise yields an empty `clientIp`
   (fail-safe).
 
@@ -490,9 +511,9 @@ xref:security-readme.adoc[`SecurityConfiguration`] knobs the pipeline actually c
      default as well.
 
 A `Forwarded` header that the pipeline rejects for a percent-encoded line break is treated like one
-rejected for any other reason: it yields no directive and so contests no field
+rejected for any other reason: it supplies no value and still contests every field it names
 (xref:#unresolvable-forwarded[An unresolvable `Forwarded` header],
-xref:adr/0021-Unresolvable_Forwarded_header_suppresses_only_the_fields_it_carried.adoc[ADR-0021]).
+xref:adr/0027-An_unresolvable_Forwarded_header_contests_every_field_it_names.adoc[ADR-0027]).
 
 Every other knob has *no effect* on forwarded sanitization. `PipelineFactory.createHeaderValuePipeline`
 builds a `HEADER_VALUE` pipeline of `LengthValidationStage` + `CharacterValidationStage` only — no

@@ -22,6 +22,8 @@ import de.cuioss.test.juli.junit5.EnableTestLogger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.HashMap;
 import java.util.List;
@@ -358,36 +360,29 @@ class ForwardedTrustBoundaryTest {
     @DisplayName("Parser strictness cluster")
     class ParserStrictness {
 
-        @Test
-        @DisplayName("a malformed Forwarded directive drops only the fields it reached before breaking")
-        void malformedForwardedDropsDeFactoFields() {
+        /**
+         * A malformed header contests every field it names, on either side of the broken pair
+         * (ADR-0027). The two orders are asserted as a matched pair because the earlier rule - the
+         * directives the parser reached before it stopped - gave them different answers, and that
+         * difference let a client erase a statement the proxy appended behind a broken pair. The
+         * empty {@code proto=} pair is malformed and still names the scheme.
+         * {@link #garbageForwardedLeavesLegitimateSchemeStanding()} is the control: a header that
+         * names no field contests none.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {"proto=;host=" + PROXY_HOST, "host=" + PROXY_HOST + ";proto="})
+        @DisplayName("a malformed Forwarded header drops every field it names, whatever the order")
+        void malformedForwardedDropsEveryFieldItNames(String malformedForwarded) {
             var result = trustAllResolver().resolve(headers(Map.of(
                     "X-Forwarded-Proto", "https",
                     "X-Forwarded-Host", PROXY_HOST,
-                    "Forwarded", "proto=;host=" + PROXY_HOST)));
+                    "Forwarded", malformedForwarded)));
 
-            assertAll("the parse broke on the very first pair, so this header spoke about no field at all",
-                    () -> assertEquals("https", result.scheme().orElseThrow(),
-                            "proto= carries no value, so no proto directive was ever accumulated"),
-                    () -> assertEquals(PROXY_HOST, result.host().orElseThrow(),
-                            "the host directive sits after the stop and was never read"));
-            LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "malformed forwarded-pair");
-            LogAsserts.assertNoLogMessagePresent(TestLogLevel.WARN, SOURCES_DISAGREE);
-        }
-
-        @Test
-        @DisplayName("the same malformed header drops the field it did reach, when order puts that field first")
-        void malformedForwardedDropsTheFieldItReached() {
-            var result = trustAllResolver().resolve(headers(Map.of(
-                    "X-Forwarded-Proto", "https",
-                    "X-Forwarded-Host", PROXY_HOST,
-                    "Forwarded", "host=" + PROXY_HOST + ";proto=")));
-
-            assertAll("swapping the order moves the boundary, and nothing else",
-                    () -> assertEquals("https", result.scheme().orElseThrow(),
-                            "the broken proto= pair IS the stop, so no proto directive is accumulated from it"),
+            assertAll("order moves nothing: both fields are named, so both fail closed",
+                    () -> assertTrue(result.scheme().isEmpty(),
+                            "proto= carries no value and still names the scheme"),
                     () -> assertTrue(result.host().isEmpty(),
-                            "host was read before the stop, so the field fails closed even though the values match"));
+                            "the host is named, so it fails closed even though the values match"));
             LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "malformed forwarded-pair");
             LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, SOURCES_DISAGREE);
         }
@@ -510,7 +505,7 @@ class ForwardedTrustBoundaryTest {
                     "Forwarded", "garbage")));
 
             assertEquals("https", result.scheme().orElseThrow(),
-                    "the garbage header reached no proto directive, so it spoke about no field and "
+                    "the garbage header names no proto directive, so it spoke about no field and "
                             + "must not suppress one the ingress did attest");
             LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "malformed forwarded-pair");
         }
@@ -523,7 +518,7 @@ class ForwardedTrustBoundaryTest {
                     "Forwarded", "proto=http;garbage")));
 
             assertTrue(result.scheme().isEmpty(),
-                    "the parser reached the proto directive before it stopped, so this header DID "
+                    "the header names a proto directive, so this header DID "
                             + "speak about the scheme and the field fails closed");
             LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, SOURCES_DISAGREE);
         }
