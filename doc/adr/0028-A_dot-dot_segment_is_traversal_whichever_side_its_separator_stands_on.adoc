@@ -107,11 +107,11 @@ to consume (ADR-0016); inside the URL-path pipeline no `..` segment reaches it a
 
 === Risks
 
-* The rule is one more regular expression next to the literal set and two older expressions in
+* The rule is two more regular expressions next to the literal set and two older expressions in
   `PatternMatchingStage`. A spelling that none of them describes stays possible. The
   `DotDotSegmentGenerator` composes every combination of shape, dot spelling and separator
   spelling so that a new spelling is one enum constant, not a new test.
-* The expression ends with `$`, which also matches in front of a final line terminator. A
+* The expression for the terminal segment ends with `$`, which also matches in front of a final line terminator. A
   parameter value that ends in `/..` followed by a line break is therefore rejected too. That is
   intended: a URL parser removes the line break and reads the same segment.
 
@@ -142,7 +142,7 @@ as open in the analysis instead of being folded into this spelling fix.
 
 == References
 
-* `PatternMatchingStage` - `UNFOLLOWED_DOT_DOT_SEGMENT_PATTERN` and
+* `PatternMatchingStage` - `TERMINAL_DOT_DOT_SEGMENT_PATTERN`, `DOT_DOT_PATH_PARAMETER_PATTERN` and
   `checkPathTraversalPatterns`.
 * `DotDotSegmentGenerator`, `DotDotSegmentGeneratorTest` and
   `DotDotSegmentTraversalAttackTest` - the generator and the tests that pin the decision,
