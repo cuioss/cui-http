@@ -28,6 +28,7 @@ import de.cuioss.http.security.pipeline.PipelineFactory;
 import de.cuioss.test.generator.junit.EnableGeneratorController;
 import de.cuioss.test.generator.junit.GeneratorSeed;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -139,8 +140,9 @@ class EncodedPathSeparatorAttackTest {
     }
 
     private static void assertRejectedAsEncodedSeparator(SecurityConfiguration configuration, String path) {
+        HttpSecurityValidator pipeline = pathPipeline(configuration);
         UrlSecurityException exception = assertThrows(UrlSecurityException.class,
-                () -> pathPipeline(configuration).validate(path),
+                () -> pipeline.validate(path),
                 () -> "Expected a rejection for %s, but nothing was thrown".formatted(path));
         assertAll(path,
                 () -> assertEquals(UrlSecurityFailureType.ENCODED_PATH_SEPARATOR, exception.getFailureType()),
@@ -156,8 +158,9 @@ class EncodedPathSeparatorAttackTest {
             return EncodedPathSeparatorAttackTest.coordinates(false);
         }
 
-        static Stream<Arguments> publishedExamples() {
-            return EncodedPathSeparatorAttackTest.publishedExamples(false);
+        static Stream<Arguments> publishedPaths() {
+            return EncodedPathSeparatorAttackTest.publishedExamples(false)
+                    .map(row -> Arguments.of(row.get()[0], row.get()[1]));
         }
 
         @ParameterizedTest(name = "{0} {1} {2}")
@@ -171,9 +174,9 @@ class EncodedPathSeparatorAttackTest {
         }
 
         @ParameterizedTest(name = "{0} {1}")
-        @MethodSource("publishedExamples")
+        @MethodSource("publishedPaths")
         @DisplayName("a published example is rejected")
-        void rejectsPublishedExample(Preset preset, String path, String decoded) {
+        void rejectsPublishedExample(Preset preset, String path) {
             assertRejectedAsEncodedSeparator(preset.configuration(), path);
         }
 
@@ -267,11 +270,11 @@ class EncodedPathSeparatorAttackTest {
         static Stream<Arguments> configurations() {
             List<Arguments> configurations = new ArrayList<>();
             for (Preset preset : Preset.values()) {
-                configurations.add(Arguments.of(preset + " as is", preset.configuration()));
-                configurations.add(Arguments.of(preset + " admitting",
-                        preset.configuration().withEncodedPathSeparators(true)));
-                configurations.add(Arguments.of(preset + " rejecting",
-                        preset.configuration().withEncodedPathSeparators(false)));
+                configurations.add(Arguments.of(Named.of(preset + " as is", preset.configuration())));
+                configurations.add(Arguments.of(Named.of(preset + " admitting",
+                        preset.configuration().withEncodedPathSeparators(true))));
+                configurations.add(Arguments.of(Named.of(preset + " rejecting",
+                        preset.configuration().withEncodedPathSeparators(false))));
             }
             return configurations.stream();
         }
@@ -279,11 +282,12 @@ class EncodedPathSeparatorAttackTest {
         @ParameterizedTest(name = "{0}")
         @MethodSource("configurations")
         @DisplayName("a traversal spelled with an encoded separator is reported as a traversal")
-        void reportsTraversalAsTraversal(String label, SecurityConfiguration configuration) {
+        void reportsTraversalAsTraversal(SecurityConfiguration configuration) {
+            HttpSecurityValidator pipeline = pathPipeline(configuration);
             for (String path : List.of("/users/..%2Fadmin", "/files/..%2f..%2fadmin", "/users/..%5Cadmin",
                     "/files/docs%2F..", "/api/content/docs/..%2F..%2Finternal%2Fcredentials")) {
                 UrlSecurityException exception = assertThrows(UrlSecurityException.class,
-                        () -> pathPipeline(configuration).validate(path), path);
+                        () -> pipeline.validate(path), path);
                 assertEquals(UrlSecurityFailureType.PATH_TRAVERSAL_DETECTED, exception.getFailureType(), path);
             }
         }
@@ -291,10 +295,14 @@ class EncodedPathSeparatorAttackTest {
         @ParameterizedTest(name = "{0}")
         @MethodSource("configurations")
         @DisplayName("a double-encoded separator is reported as double encoding")
-        void reportsDoubleEncodingAsDoubleEncoding(String label, SecurityConfiguration configuration) {
-            for (String path : List.of("/encoding-test/hello%252Fworld", "/files/a%255Cb")) {
+        void reportsDoubleEncodingAsDoubleEncoding(SecurityConfiguration configuration) {
+            HttpSecurityValidator pipeline = pathPipeline(configuration);
+            // The last two carry a single-encoded separator next to a second layer that only the
+            // checks on the decoded and on the normalized output can see.
+            for (String path : List.of("/encoding-test/hello%252Fworld", "/files/a%255Cb",
+                    "/files/a%2Fb%25%32%66", "/files/a%2Fb%25%EF%BC%92%EF%BC%A6")) {
                 UrlSecurityException exception = assertThrows(UrlSecurityException.class,
-                        () -> pathPipeline(configuration).validate(path), path);
+                        () -> pipeline.validate(path), path);
                 assertEquals(UrlSecurityFailureType.DOUBLE_ENCODING, exception.getFailureType(), path);
             }
         }
@@ -302,13 +310,13 @@ class EncodedPathSeparatorAttackTest {
         @ParameterizedTest(name = "{0}")
         @MethodSource("configurations")
         @DisplayName("a path without an encoded separator is not affected")
-        void leavesOtherPathsAlone(String label, SecurityConfiguration configuration) {
+        void leavesOtherPathsAlone(SecurityConfiguration configuration) {
+            HttpSecurityValidator pipeline = pathPipeline(configuration);
+
             assertAll(
-                    () -> assertEquals(Optional.of("/product/ABC/123"),
-                            pathPipeline(configuration).validate("/product/ABC/123")),
-                    () -> assertEquals(Optional.of("/files/a b"), pathPipeline(configuration).validate("/files/a%20b")),
-                    () -> assertEquals(Optional.of("/files/report-2F"),
-                            pathPipeline(configuration).validate("/files/report-2F")));
+                    () -> assertEquals(Optional.of("/product/ABC/123"), pipeline.validate("/product/ABC/123")),
+                    () -> assertEquals(Optional.of("/files/a b"), pipeline.validate("/files/a%20b")),
+                    () -> assertEquals(Optional.of("/files/report-2F"), pipeline.validate("/files/report-2F")));
         }
     }
 

@@ -79,7 +79,9 @@ a path with one segment more than the request named.
 
 * `defaults()`, `strict()` and `paranoid()` reject the sequence with the failure type
   `ENCODED_PATH_SEPARATOR`, as the Jakarta Servlet 6.0 specification, Tomcat and Apache httpd do by
-  default. The returned path then has exactly the segments the request named.
+  default. Percent-decoding then adds no separator: every separator in the returned path was a
+  separator in the request. Dot-segment resolution still removes empty and single-dot segments,
+  so the returned path is the normalized path, not a copy of the wire form.
 * `lenient()` accepts it. A caller must not split the returned path into segments and treat them
   as the segments of the request, and nothing in front of the application may have routed or
   authorized on the encoded form.

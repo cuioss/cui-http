@@ -18,8 +18,10 @@ package de.cuioss.http.security.generators.encoding;
 import de.cuioss.test.generator.Generators;
 import de.cuioss.test.generator.TypedGenerator;
 
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Generator for URL paths that carry a percent-encoded path separator - {@code %2F} or
@@ -122,7 +124,10 @@ public class EncodedPathSeparatorGenerator implements TypedGenerator<String> {
     private static final String[] NAMES = {"ABC", "123", "XL", "report", "a", "b", "invoice", "2024"};
     private static final String[] SUFFIXES = {"", "", "/details", "/view"};
 
-    private static final Pattern ANY_ENCODED_SEPARATOR = Pattern.compile("%2[fF]|%5[cC]");
+    /** Every spelling of {@link Separator}, so a constant added there is recognized here. */
+    private static final Pattern ANY_ENCODED_SEPARATOR = Pattern.compile(Arrays.stream(Separator.values())
+            .map(separator -> Pattern.quote(separator.spelling()))
+            .collect(Collectors.joining("|")));
 
     @Override
     public String next() {

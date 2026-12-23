@@ -122,7 +122,7 @@ The stages live in `de.cuioss.http.security.validation`
   (`allowLineBreaksInParameterValues` defaults to `true`; `strict()` and `paranoid()` disable it)
 * Encoded path separators: `%2F` and `%5C` in a URL path are rejected with
   `ENCODED_PATH_SEPARATOR` (`allowEncodedPathSeparators` defaults to `false`; only `lenient()`
-  enables it), so the returned path never holds more segments than the request named; in a
+  enables it), so percent-decoding never adds a separator to the returned path; in a
   parameter name or value they are ordinary data
 * Extended ASCII: blocked in every pipeline (`allowExtendedAscii` defaults to `false`); a directly constructed BODY stage admits 160-255
 * Unicode normalization: enabled

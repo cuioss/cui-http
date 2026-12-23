@@ -1677,6 +1677,23 @@ class DecodingStageTest {
                     () -> assertEquals("a\\b", decoder.validate("a%5Cb").orElseThrow()));
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = {
+                // the nested spelling %25%32%66 decodes to a literal "%2f" next to the decoded slash
+                "/files/a%2Fb%25%32%66",
+                // '%' plus two fullwidth digits, which the NFKC fold assembles into "%2F"
+                "/files/a%2Fb%25%EF%BC%92%EF%BC%A6"})
+        @DisplayName("a second encoding layer next to the separator is reported as double encoding")
+        void shouldReportSurvivingEncodingLayerAsDoubleEncoding(String path) {
+            // Neither spelling carries the wire-form %25XX, so both pass the first gate and are
+            // caught only by the checks on the decoded and on the normalized output. Those
+            // verdicts must not be overtaken by the separator policy.
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                    () -> pathDecoder.validate(path));
+
+            assertEquals(UrlSecurityFailureType.DOUBLE_ENCODING, exception.getFailureType());
+        }
+
         @Test
         @DisplayName("a more specific verdict next to the separator stays authoritative")
         void shouldKeepMoreSpecificVerdicts() {

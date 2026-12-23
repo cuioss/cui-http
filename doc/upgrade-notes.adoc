@@ -21,14 +21,23 @@ release notes and not here.
 
 == 3.3
 
-Released version before it: 3.2. All entries are security hardening: each makes the library reject
-something it accepted before. No entry needs a code change unless the application relied on the
-earlier acceptance.
+Released version before it: 3.2. Three kinds of entries:
+
+* *Platform:* the library now needs Java 25.
+* *Security hardening:* the library rejects something it accepted before. Such an entry needs a
+  change only where the application relied on the earlier acceptance.
+* *API and test artifact:* code that calls the `SecurityConfiguration` record constructor, switches
+  exhaustively over `UrlSecurityFailureType`, or uses one of two removed database constants must
+  be adapted, whatever traffic the application sees.
 
 .Overview
 [cols="4,2,3",options="header"]
 |===
 |Change |Presets affected |Restore the earlier behaviour
+
+|xref:#u33-java-25[Java 25 is the minimum Java version]
+|every user
+|not possible
 
 |xref:#u33-encoded-path-separator[`%2F` and `%5C` in a URL path are rejected]
 |`defaults()`, `strict()`, `paranoid()`, builder
@@ -66,6 +75,20 @@ earlier acceptance.
 |tests using the constants
 |see entry
 |===
+
+[#u33-java-25]
+=== Java 25 is the minimum Java version
+
+*Change.* The library is compiled for Java 25 (class file version 69). 3.2 was compiled for
+Java 21. The parent POM moved from `cui-java-parent` 1.7.5 to the 2.x line with it.
+
+*Who is affected.* Every application that runs on a Java version before 25. It fails at class
+loading with `UnsupportedClassVersionError`, or at compile time with "class file has wrong
+version".
+
+*What to do.* Move the application to Java 25 or later before the upgrade, or stay on 3.2.
+
+*Reference.* https://github.com/cuioss/cui-http/pull/305[#305].
 
 [#u33-encoded-path-separator]
 === `%2F` and `%5C` in a URL path are rejected

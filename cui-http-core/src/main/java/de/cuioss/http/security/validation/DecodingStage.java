@@ -49,13 +49,14 @@ import java.util.regex.Pattern;
  *       character and is preserved literally; every other type uses form
  *       ({@code application/x-www-form-urlencoded}) semantics, in which {@code +} decodes
  *       to a space</li>
- *   <li><strong>Encoded Path Separator Policy</strong> - For {@code URL_PATH}, rejects a
- *       percent-encoded {@code /} or {@code \} ({@code %2F}, {@code %5C}) with
- *       {@code ENCODED_PATH_SEPARATOR} unless
- *       {@link SecurityConfiguration#allowEncodedPathSeparators()} admits it (ADR-0029)</li>
  *   <li><strong>Unicode Normalization</strong> - Always inspects the canonical form and rejects a
  *       fold that introduces a structural separator; {@code normalizeUnicode} decides only
  *       whether the canonical form or the input form is the value returned</li>
+ *   <li><strong>Encoded Path Separator Policy</strong> - For {@code URL_PATH}, rejects a
+ *       percent-encoded {@code /} or {@code \} ({@code %2F}, {@code %5C}) with
+ *       {@code ENCODED_PATH_SEPARATOR} unless
+ *       {@link SecurityConfiguration#allowEncodedPathSeparators()} admits it (ADR-0029). It is
+ *       the last check, so that every detection above keeps its own, more specific verdict</li>
  * </ol>
  *
  * <h3>Raw and encoded spellings receive the same verdict</h3>
@@ -278,11 +279,6 @@ ValidationType validationType) implements HttpSecurityValidator {
         // again or encoding becomes a bypass for the character rules.
         validateDecodedCharacters(value, decoded);
 
-        // Step 2.6: Apply the encoded-path-separator policy (ADR-0029). It runs behind the
-        // decoded-character validation, so a null byte or a line break next to the separator
-        // keeps its own verdict.
-        rejectEncodedPathSeparator(value, decoded);
-
         // Step 2.75: Reject a percent-encoding layer that survived the decode. The wire-form
         // gate in step 1 only recognises the literal spelling %25XX, so a nested spelling such
         // as %25%32%66 walks past it and decodes to the literal "%2f" -- a still-encoded path
@@ -363,6 +359,13 @@ ValidationType validationType) implements HttpSecurityValidator {
                     .detail("Percent-encoding layer survived decoding in normalized output")
                     .build();
         }
+
+        // Step 5: Apply the encoded-path-separator policy (ADR-0029). It is the last check of
+        // this stage on purpose: every detection above is unconditional and more specific, so a
+        // null byte, a line break, a homoglyph separator or a second encoding layer next to the
+        // encoded separator keeps its own verdict under every configuration, and only a path
+        // whose sole oddity is the separator is reported as ENCODED_PATH_SEPARATOR.
+        rejectEncodedPathSeparator(value, decoded);
 
         return Optional.of(result);
     }

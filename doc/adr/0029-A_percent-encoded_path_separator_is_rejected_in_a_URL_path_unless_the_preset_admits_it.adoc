@@ -98,10 +98,10 @@ library calls a policy (ADR-0017, ADR-0026).
   Apache httpd treat the two together.
 * The scope is `URL_PATH`. In a parameter name or value a separator is ordinary data - a
   callback URL in a query parameter is the common case - and nothing changes there.
-* `DecodingStage` enforces the rule, after it has decoded and validated the decoded
-  characters. It compares the number of separators in the decoded path with the number in the
-  wire form instead of searching for a spelling: decoding copies every literal character, so
-  the decoded path holds more separators exactly when an escape decoded into one.
+* `DecodingStage` enforces the rule as its last check, behind every detection of that stage.
+  It compares the number of separators in the decoded path with the number in the wire form
+  instead of searching for a spelling: decoding copies every literal character, so the decoded
+  path holds more separators exactly when an escape decoded into one.
 * The failure type is new: `UrlSecurityFailureType.ENCODED_PATH_SEPARATOR`, reported by
   `isEncodingIssue()`. It is appended to the enum, so no existing ordinal moves. An operator who
   sees legitimate traffic rejected after an upgrade can tell this cause from an attack verdict.
@@ -113,7 +113,10 @@ library calls a policy (ADR-0017, ADR-0026).
   pattern stage of the path pipeline runs before the decoding stage and keeps the verdict
   (ADR-0028).
 * A double-encoded separator (`%252F`) is rejected with `DOUBLE_ENCODING` under every
-  configuration (ADR-0017).
+  configuration (ADR-0017). So is a path that carries a single-encoded separator next to a
+  second encoding layer which only the decoded or the normalized output shows
+  (`/a%2Fb%25%32%66`): the policy is the last check of the stage, so it never overtakes a
+  detection.
 * A null byte, a line break or a malformed escape next to an encoded separator keeps its own,
   more specific failure type.
 
@@ -121,8 +124,11 @@ library calls a policy (ADR-0017, ADR-0026).
 
 === Positive
 
-* Under three of four presets the path the pipeline returns has exactly the segments the
-  request named. A caller may split it, route on it and authorize on it.
+* Under three of four presets percent-decoding adds no separator: every separator in the path
+  the pipeline returns was a separator in the request. This is a statement about decoding only.
+  `NormalizationStage` still removes empty and single-dot segments (`/api//v1` is returned as
+  `/api/v1`), so the returned path is the normalized path and not a copy of the wire form, and
+  a component that routes on the wire form must normalize the same way to agree with it.
 * The library's default agrees with the platforms it runs on. A request with `%2F` in its path
   that Tomcat, a Servlet 6 container or Apache httpd would refuse is no longer accepted by a
   validator placed behind or in place of them.
