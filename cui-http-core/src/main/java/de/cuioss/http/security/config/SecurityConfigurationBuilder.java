@@ -112,6 +112,7 @@ public class SecurityConfigurationBuilder {
     private boolean allowControlCharacters = false;
     private boolean allowLineBreaksInParameterValues = true;
     private boolean allowEncodedLineBreaksInHeadersAndCookies = false;
+    private boolean allowEncodedPathSeparators = false;
     private boolean allowExtendedAscii = false;
     private boolean normalizeUnicode = true;
 
@@ -375,6 +376,41 @@ public class SecurityConfigurationBuilder {
      */
     public SecurityConfigurationBuilder allowEncodedLineBreaksInHeadersAndCookies(boolean allow) {
         this.allowEncodedLineBreaksInHeadersAndCookies = allow;
+        return this;
+    }
+
+    /**
+     * Sets whether a percent-encoded path separator ({@code %2F} for {@code /}, {@code %5C} for
+     * {@code \}, either hex-digit case) is tolerated in a URL path.
+     *
+     * <p>Under RFC 3986 the encoded form is data inside one path segment; it is not equivalent to
+     * the separator. The path pipeline returns the decoded path, so an accepted
+     * {@code /files/a%2Fb} comes back as {@code /files/a/b} - a path with one segment more than
+     * the request named and more than a proxy in front of the application saw. Consulted by
+     * {@code DecodingStage} for {@code URL_PATH} only; an encoded separator in a parameter name or
+     * value is ordinary data and is not affected. A traversal spelled with an encoded separator
+     * ({@code ..%2F}) is rejected with {@code PATH_TRAVERSAL_DETECTED} whatever this flag is set
+     * to.</p>
+     *
+     * <p>Default: {@code false}, as in {@code defaults()}, {@code strict()} and {@code paranoid()}
+     * (ADR-0029); the sequence is then rejected with {@code ENCODED_PATH_SEPARATOR}, as the Jakarta
+     * Servlet 6.0 specification, Tomcat and Apache httpd do by default. Set it to {@code true}, as
+     * {@code lenient()} does, only for an API whose path identifiers legitimately contain an
+     * encoded separator, and then treat the returned path as one that must not be split into
+     * segments again.</p>
+     *
+     * <pre>
+     * SecurityConfiguration config = SecurityConfiguration.builder()
+     *         .allowEncodedPathSeparators(true)
+     *         .build();
+     * </pre>
+     *
+     * @param allow true to tolerate {@code %2F} and {@code %5C} in a URL path and return them
+     *        decoded, false to reject them
+     * @return This builder for method chaining
+     */
+    public SecurityConfigurationBuilder allowEncodedPathSeparators(boolean allow) {
+        this.allowEncodedPathSeparators = allow;
         return this;
     }
 
@@ -672,7 +708,7 @@ public class SecurityConfigurationBuilder {
                 maxCookieNameLength, maxCookieValueLength,
                 maxBodySize,
                 allowNullBytes, allowControlCharacters, allowLineBreaksInParameterValues,
-                allowEncodedLineBreaksInHeadersAndCookies,
+                allowEncodedLineBreaksInHeadersAndCookies, allowEncodedPathSeparators,
                 allowExtendedAscii, normalizeUnicode,
                 caseSensitiveComparison, failOnSuspiciousPatterns,
                 requireSecureCookies, requireHttpOnlyCookies,

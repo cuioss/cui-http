@@ -301,6 +301,14 @@ public final class SecurityDefaults {
      * {@link SecurityConfiguration#withEncodedLineBreaksInHeadersAndCookies(boolean)} derives the
      * other policy.</p>
      *
+     * <p><strong>Percent-encoded path separators are rejected.</strong>
+     * {@code allowEncodedPathSeparators} is {@code false} here, as in
+     * {@link #DEFAULT_CONFIGURATION} and {@link #PARANOID_CONFIGURATION}: a {@code %2F} or
+     * {@code %5C} in a URL path is rejected with {@code ENCODED_PATH_SEPARATOR}, because decoding
+     * it would return a path with more segments than the request named (ADR-0029).
+     * {@link SecurityConfiguration#withEncodedPathSeparators(boolean)} derives the other
+     * policy.</p>
+     *
      * <p><strong>Why {@code caseSensitiveComparison} is {@code false} here.</strong>
      * Case-insensitive comparison lowercases both the input and the pattern set, so it matches a
      * superset of what case-sensitive comparison matches - enabling case sensitivity can only
@@ -321,6 +329,7 @@ public final class SecurityDefaults {
             MAX_BODY_SIZE_STRICT,
             false, false, false, // no null bytes, no control chars, no line breaks in parameter values
             false, // no percent-encoded line breaks in headers and cookies
+            false, // no percent-encoded path separators in a URL path
             false, true, // no extended ASCII, normalize Unicode
             false, true, // case-insensitive comparison (detects a superset), fail on suspicious patterns
             false, false, // requireSecureCookies, requireHttpOnlyCookies (opt-in)
@@ -343,6 +352,14 @@ public final class SecurityDefaults {
      * {@code %0a} in a header or cookie name or value is rejected like the raw character, because
      * a consumer behind the library may decode it. A line terminator in a URL path and a raw one in
      * a header or cookie are rejected under this preset as under every other.</p>
+     *
+     * <p><strong>Encoded path separators.</strong> {@code allowEncodedPathSeparators} is
+     * {@code false}: a {@code %2F} or {@code %5C} in a URL path is rejected with
+     * {@code ENCODED_PATH_SEPARATOR}, as the Jakarta Servlet 6.0 specification, Tomcat and Apache
+     * httpd do by default (ADR-0029). An API whose path identifiers legitimately contain an
+     * encoded slash derives its configuration with
+     * {@link SecurityConfiguration#withEncodedPathSeparators(boolean)
+     * withEncodedPathSeparators(true)}.</p>
      */
     public static final SecurityConfiguration DEFAULT_CONFIGURATION = SecurityConfiguration.builder().build();
 
@@ -395,6 +412,17 @@ public final class SecurityDefaults {
      * parameter value ({@code allowLineBreaksInParameterValues}), as
      * {@link #DEFAULT_CONFIGURATION} does.</p>
      *
+     * <p><strong>Security callout - this is the only preset that accepts a percent-encoded path
+     * separator.</strong> {@code allowEncodedPathSeparators} is {@code true} here and
+     * {@code false} in every other preset (ADR-0029). A {@code %2F} or {@code %5C} in a URL path
+     * is decoded with every other escape, so {@code /files/a%2Fb} is returned as
+     * {@code /files/a/b}: the returned path has more segments than the request named, and more
+     * than a proxy that routed or authorized on the wire form saw. A caller must not split the
+     * returned path into segments and treat them as the segments of the request. A traversal
+     * spelled with an encoded separator ({@code ..%2F}) is still rejected. Derive the other
+     * policy with {@link SecurityConfiguration#withEncodedPathSeparators(boolean)
+     * withEncodedPathSeparators(false)}.</p>
+     *
      * <p>Choose this preset only where that added compatibility is genuinely required; prefer
      * {@link #DEFAULT_CONFIGURATION} when it is not.</p>
      */
@@ -406,6 +434,7 @@ public final class SecurityDefaults {
             MAX_BODY_SIZE_LENIENT,
             false, true, true, // no null bytes (never allowed), control chars, line breaks allowed in parameter values
             true, // percent-encoded line breaks allowed in headers and cookies
+            true, // percent-encoded path separators allowed in a URL path, returned decoded
             true, false, // extended ASCII, no normalization
             false, false, // case-insensitive comparison, no suspicious-pattern failures
             false, false, // requireSecureCookies, requireHttpOnlyCookies (opt-in)

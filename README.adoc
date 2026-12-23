@@ -165,6 +165,7 @@ clone does not contain it — and run the `./mvnw` equivalents above instead.
 * xref:doc/security-readme.adoc[Security Validation Framework]
 * xref:doc/test-generators-readme.adoc[Security Testing Framework]
 * xref:doc/LogMessages.adoc[Log Messages] — the `HTTP-nnn` message catalogue for the client and forwarded-header components
+* xref:doc/upgrade-notes.adoc[Upgrade Notes] — per release, the changes that can make an application behave differently, and what to do about each
 
 === Specifications
 

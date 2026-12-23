@@ -46,6 +46,12 @@ class DecodingStageTest {
     private SecurityConfiguration defaultConfig;
     private SecurityConfiguration strictConfig;
     private DecodingStage pathDecoder;
+    /**
+     * A path decoder whose configuration admits a percent-encoded path separator (ADR-0029). The
+     * tests that are about decoding mechanics and happen to use {@code %2F} as their escape run
+     * against it; the policy itself is the subject of {@link EncodedPathSeparatorPolicy}.
+     */
+    private DecodingStage separatorAdmittingPathDecoder;
     private DecodingStage parameterDecoder;
 
     @BeforeEach
@@ -54,6 +60,8 @@ class DecodingStageTest {
         strictConfig = SecurityConfiguration.strict();
 
         pathDecoder = new DecodingStage(defaultConfig, ValidationType.URL_PATH);
+        separatorAdmittingPathDecoder = new DecodingStage(defaultConfig.withEncodedPathSeparators(true),
+                ValidationType.URL_PATH);
         parameterDecoder = new DecodingStage(defaultConfig, ValidationType.PARAMETER_VALUE);
     }
 
@@ -82,7 +90,7 @@ class DecodingStageTest {
         Optional<String> result1 = pathDecoder.validate("/api/users");
         assertTrue(result1.isPresent());
         assertEquals("/api/users", result1.get());
-        Optional<String> result2 = pathDecoder.validate("/api/users%2F123");
+        Optional<String> result2 = separatorAdmittingPathDecoder.validate("/api/users%2F123");
         assertTrue(result2.isPresent());
         assertEquals("/api/users/123", result2.get());
         Optional<String> result3 = parameterDecoder.validate("hello%20world");
@@ -558,11 +566,11 @@ class DecodingStageTest {
             final int threadIndex = i;
             threads[i] = new Thread(() -> {
                 try {
-                    String input = "/api/path%2F" + threadIndex;
+                    String input = "/api/path%20" + threadIndex;
                     Optional<String> optionalResult = decoder.validate(input);
                     assertTrue(optionalResult.isPresent());
                     String result = optionalResult.get();
-                    results[threadIndex] = result.equals("/api/path/" + threadIndex);
+                    results[threadIndex] = result.equals("/api/path " + threadIndex);
                 } catch (UrlSecurityException e) {
                     results[threadIndex] = false;
                 }
@@ -614,9 +622,9 @@ class DecodingStageTest {
         assertEquals("", result1.get());
 
         // Should validate non-empty input
-        Optional<String> result2 = conditionalDecoder.validate("/api%2Fpath");
+        Optional<String> result2 = conditionalDecoder.validate("/api%20path");
         assertTrue(result2.isPresent());
-        assertEquals("/api/path", result2.get());
+        assertEquals("/api path", result2.get());
 
         // Should still throw on double encoding for non-empty input
         assertThrows(UrlSecurityException.class,
@@ -643,7 +651,7 @@ class DecodingStageTest {
     @DisplayName("Should handle complex decoding scenarios")
     @MethodSource("complexDecodingScenarios")
     void shouldHandleComplexDecodingScenarios(String input, String expected, String description) {
-        Optional<String> result = pathDecoder.validate(input);
+        Optional<String> result = separatorAdmittingPathDecoder.validate(input);
         assertTrue(result.isPresent(), description);
         assertEquals(expected, result.get(), description);
     }
@@ -659,9 +667,9 @@ class DecodingStageTest {
 
         DecodingStage minimalDecoder = new DecodingStage(minimalConfig, ValidationType.URL_PATH);
 
-        Optional<String> result = minimalDecoder.validate("/api%2Fpath");
+        Optional<String> result = minimalDecoder.validate("/api%20path");
         assertTrue(result.isPresent());
-        assertEquals("/api/path", result.get());
+        assertEquals("/api path", result.get());
 
         // Should still detect double encoding
         assertThrows(UrlSecurityException.class,
@@ -723,11 +731,13 @@ class DecodingStageTest {
     @DisplayName("Should handle HTTP protocol encoding only - no cross-layer mixing")
     void shouldHandleHttpProtocolEncodingOnly() {
         // URL encoding should be decoded (HTTP protocol layer)
-        assertEquals("&lt;/script&gt;", pathDecoder.validate("&lt;%2Fscript&gt;").orElse(null));
-        assertEquals("path&sol;../admin", pathDecoder.validate("path&sol;..%2Fadmin").orElse(null));
+        assertEquals("&lt;/script&gt;", separatorAdmittingPathDecoder.validate("&lt;%2Fscript&gt;").orElse(null));
+        assertEquals("path&sol;../admin",
+                separatorAdmittingPathDecoder.validate("path&sol;..%2Fadmin").orElse(null));
 
         // JavaScript escapes should pass through, URL encoding should be decoded
-        assertEquals("\\x3c/script\\x3e", pathDecoder.validate("\\x3c%2Fscript\\x3e").orElse(null));
+        assertEquals("\\x3c/script\\x3e",
+                separatorAdmittingPathDecoder.validate("\\x3c%2Fscript\\x3e").orElse(null));
         assertEquals("\\x2Fadmin", pathDecoder.validate("\\x2F%61dmin").orElse(null)); // %61 = 'a'
 
         // HTML entities and JavaScript escapes should both pass through unchanged
@@ -779,7 +789,7 @@ class DecodingStageTest {
     @DisplayName("Should maintain HTTP protocol-layer functionality")
     void shouldMaintainHttpProtocolLayerFunctionality() {
         // URL decoding should continue to work (HTTP protocol layer)
-        Optional<String> result1 = pathDecoder.validate("/api/users%2F123");
+        Optional<String> result1 = separatorAdmittingPathDecoder.validate("/api/users%2F123");
         assertTrue(result1.isPresent());
         assertEquals("/api/users/123", result1.get());
         Optional<String> result2 = parameterDecoder.validate("hello%20world");
@@ -839,7 +849,7 @@ class DecodingStageTest {
     void shouldHandleHttpProtocolEncodingScenarios(String input, String expected, String description) {
         // Specifically test that only HTTP protocol-layer encoding is processed
         // while application-layer encodings (HTML entities, JS escapes) pass through unchanged
-        Optional<String> result = pathDecoder.validate(input);
+        Optional<String> result = separatorAdmittingPathDecoder.validate(input);
         assertTrue(result.isPresent());
         String resultString = result.get();
         assertEquals(expected, resultString, description);
@@ -914,16 +924,25 @@ class DecodingStageTest {
         private final SecurityConfiguration lenient = SecurityConfiguration.lenient();
 
         @Test
-        @DisplayName("(a) one encoding layer decodes to exactly the raw spelling, under defaults and lenient")
+        @DisplayName("(a) one encoding layer decodes to exactly the raw spelling wherever the encoded separator is admitted")
         void singleEncodingLayerYieldsTheRawValue() {
             DecodingStage byDefault = new DecodingStage(defaultConfig, ValidationType.URL_PATH);
+            DecodingStage byAdmittingDefault = new DecodingStage(defaultConfig.withEncodedPathSeparators(true),
+                    ValidationType.URL_PATH);
             DecodingStage byLenient = new DecodingStage(lenient, ValidationType.URL_PATH);
 
             assertAll("the raw '/' and its %2F spelling converge on one value",
                     () -> assertEquals("/admin/users", byDefault.validate("/admin/users").orElseThrow()),
-                    () -> assertEquals("/admin/users", byDefault.validate("/admin%2Fusers").orElseThrow()),
+                    () -> assertEquals("/admin/users", byAdmittingDefault.validate("/admin/users").orElseThrow()),
+                    () -> assertEquals("/admin/users", byAdmittingDefault.validate("/admin%2Fusers").orElseThrow()),
                     () -> assertEquals("/admin/users", byLenient.validate("/admin/users").orElseThrow()),
                     () -> assertEquals("/admin/users", byLenient.validate("/admin%2Fusers").orElseThrow()));
+
+            // ADR-0029: where the encoded separator is not admitted, its verdict is harsher than
+            // that of the raw slash - never softer, which is the direction ADR-0017 forbids.
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                    () -> byDefault.validate("/admin%2Fusers"));
+            assertEquals(UrlSecurityFailureType.ENCODED_PATH_SEPARATOR, exception.getFailureType());
         }
 
         @Test
@@ -1226,16 +1245,20 @@ class DecodingStageTest {
         }
 
         @Test
-        @DisplayName("negative control: '%5C' in a URL path passes this stage and is PatternMatchingStage's verdict")
+        @DisplayName("negative control: an admitted '%5C' in a URL path passes this stage and is PatternMatchingStage's verdict")
         void shouldLeaveDecodedBackslashToPatternMatchingStage() {
-            DecodingStage decoder = new DecodingStage(defaultConfig, ValidationType.URL_PATH);
+            // The decoded-character rules of this stage do not forbid a backslash. What rejects
+            // '%5C' under defaults() is the encoded-path-separator policy (ADR-0029), so the
+            // control is run on configurations that admit the separator.
+            DecodingStage decoder = new DecodingStage(defaultConfig.withEncodedPathSeparators(true),
+                    ValidationType.URL_PATH);
 
             assertEquals("/api/\\windows\\system32\\config",
                     decoder.validate("/api/%5cwindows%5csystem32%5cconfig").orElseThrow(),
                     "the decoded backslash passes this stage untouched");
 
-            URLPathValidationPipeline paranoidPipeline =
-                    new URLPathValidationPipeline(SecurityConfiguration.paranoid(), new SecurityEventCounter());
+            URLPathValidationPipeline paranoidPipeline = new URLPathValidationPipeline(
+                    SecurityConfiguration.paranoid().withEncodedPathSeparators(true), new SecurityEventCounter());
 
             UrlSecurityException exception = assertThrows(UrlSecurityException.class,
                     () -> paranoidPipeline.validate("/api/%5cwindows%5csystem32%5cconfig"));
@@ -1587,6 +1610,104 @@ class DecodingStageTest {
 
             assertEquals(UrlSecurityFailureType.CONTROL_CHARACTERS, thrown.getFailureType(),
                     "the control-character rule must not be bypassed by a normalizing value");
+        }
+    }
+
+    /**
+     * The encoded-path-separator policy (ADR-0029) as this stage enforces it. The pipeline-level
+     * behaviour under each preset is the subject of {@code EncodedPathSeparatorAttackTest}; these
+     * tests pin what is visible only at the stage: the scope by validation type and the order of
+     * the verdicts.
+     */
+    @Nested
+    @DisplayName("Encoded path separator policy")
+    class EncodedPathSeparatorPolicy {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/files/a%2Fb", "/files/a%2fb", "/files/a%5Cb", "/files/a%5cb", "/files/a%2F",
+                "/%2Ffiles", "/files/a%2Fb%5Cc"})
+        @DisplayName("a URL path with an encoded separator is rejected when the configuration does not admit it")
+        void shouldRejectEncodedSeparatorInPath(String path) {
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                    () -> pathDecoder.validate(path));
+
+            assertAll(
+                    () -> assertEquals(UrlSecurityFailureType.ENCODED_PATH_SEPARATOR, exception.getFailureType()),
+                    () -> assertEquals(ValidationType.URL_PATH, exception.getValidationType()),
+                    () -> assertEquals(path, exception.getOriginalInput()),
+                    () -> assertTrue(exception.getDetail().orElse("").contains("Percent-encoded path separator"),
+                            "the detail names the cause: " + exception.getDetail()));
+        }
+
+        @Test
+        @DisplayName("the detail reports how many separators decoding would add")
+        void shouldReportTheNumberOfHiddenSeparators() {
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                    () -> pathDecoder.validate("/product/ABC%2F123%2FXL"));
+
+            assertEquals(Optional.of("Percent-encoded path separator (%2F or %5C) in URL path: "
+                    + "decoding would add 2 separator(s) to the path"), exception.getDetail());
+        }
+
+        @Test
+        @DisplayName("an admitting configuration decodes the separator")
+        void shouldDecodeEncodedSeparatorWhenAdmitted() {
+            assertAll(
+                    () -> assertEquals("/files/a/b",
+                            separatorAdmittingPathDecoder.validate("/files/a%2Fb").orElseThrow()),
+                    () -> assertEquals("/files/a\\b",
+                            separatorAdmittingPathDecoder.validate("/files/a%5Cb").orElseThrow()));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/files/a/b", "/files/a%20b", "/files/a%2Eb", "/files/a%3Bb", "/files/2F5C"})
+        @DisplayName("a path whose escapes decode to no separator is not affected")
+        void shouldLeavePathsWithoutEncodedSeparatorAlone(String path) {
+            assertTrue(pathDecoder.validate(path).isPresent());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"PARAMETER_NAME", "PARAMETER_VALUE", "BODY"})
+        @DisplayName("the policy is scoped to URL_PATH: every other decoded component keeps the separator as data")
+        void shouldNotApplyOutsideUrlPath(String validationType) {
+            DecodingStage decoder = new DecodingStage(defaultConfig, ValidationType.valueOf(validationType));
+
+            assertAll(
+                    () -> assertEquals("a/b", decoder.validate("a%2Fb").orElseThrow()),
+                    () -> assertEquals("a\\b", decoder.validate("a%5Cb").orElseThrow()));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {
+                // the nested spelling %25%32%66 decodes to a literal "%2f" next to the decoded slash
+                "/files/a%2Fb%25%32%66",
+                // '%' plus two fullwidth digits, which the NFKC fold assembles into "%2F"
+                "/files/a%2Fb%25%EF%BC%92%EF%BC%A6"})
+        @DisplayName("a second encoding layer next to the separator is reported as double encoding")
+        void shouldReportSurvivingEncodingLayerAsDoubleEncoding(String path) {
+            // Neither spelling carries the wire-form %25XX, so both pass the first gate and are
+            // caught only by the checks on the decoded and on the normalized output. Those
+            // verdicts must not be overtaken by the separator policy.
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                    () -> pathDecoder.validate(path));
+
+            assertEquals(UrlSecurityFailureType.DOUBLE_ENCODING, exception.getFailureType());
+        }
+
+        @Test
+        @DisplayName("a more specific verdict next to the separator stays authoritative")
+        void shouldKeepMoreSpecificVerdicts() {
+            UrlSecurityException nullByte = assertThrows(UrlSecurityException.class,
+                    () -> pathDecoder.validate("/files/a%2Fb%00"));
+            UrlSecurityException doubleEncoding = assertThrows(UrlSecurityException.class,
+                    () -> pathDecoder.validate("/files/a%2Fb%252Fc"));
+            UrlSecurityException invalidEncoding = assertThrows(UrlSecurityException.class,
+                    () -> pathDecoder.validate("/files/a%2Fb%zz"));
+
+            assertAll(
+                    () -> assertEquals(UrlSecurityFailureType.NULL_BYTE_INJECTION, nullByte.getFailureType()),
+                    () -> assertEquals(UrlSecurityFailureType.DOUBLE_ENCODING, doubleEncoding.getFailureType()),
+                    () -> assertEquals(UrlSecurityFailureType.INVALID_ENCODING, invalidEncoding.getFailureType()));
         }
     }
 }

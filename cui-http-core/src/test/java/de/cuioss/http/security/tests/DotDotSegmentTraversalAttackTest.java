@@ -64,6 +64,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  *   <li>{@link OpenByDecision} - behaviour that is kept on purpose and asserted as it is today.</li>
  * </ul>
  *
+ * <p>An encoded separator <em>without</em> a {@code ..} segment ({@code /files/a%2Fb}) is not a
+ * traversal. Whether it is accepted is the policy of ADR-0029, which
+ * {@code EncodedPathSeparatorAttackTest} covers.</p>
+ *
  * <p>The applicability analysis is
  * {@code doc/http-security/analysis/client-side-path-traversal-analysis.adoc}.</p>
  *
@@ -348,14 +352,6 @@ class DotDotSegmentTraversalAttackTest {
                     .toArray(Object[][]::new));
         }
 
-        static Stream<Arguments> encodedSeparators() {
-            return underEveryPreset(
-                    row("/encoding-test/hello%2Fworld", "/encoding-test/hello/world"),
-                    row("/files/thepath%2fbooya", "/files/thepath/booya"),
-                    row("/files/a%2Fb", "/files/a/b"),
-                    row("/files/a%5Cb", "/files/a\\b"));
-        }
-
         /**
          * A parameter whose whole value is {@code ..} is accepted (ADR-0028). No separator stands
          * next to it, so the component alone does not say that it is a path segment; the OWASP
@@ -370,19 +366,6 @@ class DotDotSegmentTraversalAttackTest {
         void acceptsBareDotDotAsParameter(Preset preset, String value) {
             assertEquals(Optional.of(".."), preset.parameterValuePipeline().validate(value));
             assertEquals(Optional.of(".."), preset.parameterNamePipeline().validate(value));
-        }
-
-        /**
-         * The path pipeline decodes an encoded separator and returns it as a real one, so the
-         * returned path can hold more segments than the request named. An encoded slash is
-         * legitimate path data and is accepted; a caller that routes or authorizes on the returned
-         * value must know that it is the decoded form.
-         */
-        @ParameterizedTest(name = "{0}: {1}")
-        @MethodSource("encodedSeparators")
-        @DisplayName("an encoded separator without a dot-dot segment is accepted and returned decoded")
-        void returnsEncodedSeparatorDecoded(Preset preset, String path, String returned) {
-            assertEquals(Optional.of(returned), preset.pathPipeline().validate(path));
         }
     }
 }

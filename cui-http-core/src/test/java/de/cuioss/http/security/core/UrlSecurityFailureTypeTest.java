@@ -57,12 +57,14 @@ class UrlSecurityFailureTypeTest {
     }
 
     @Test
-    void shouldHave25FailureTypes() {
+    void shouldHave26FailureTypes() {
         // Verify we have the expected number of failure types
         // Original 22 (after removing SQL, Command, XSS) + 2 cookie security types
         // + TOO_MANY_ELEMENTS (F-12 collection count enforcement)
+        // + ENCODED_PATH_SEPARATOR (ADR-0029)
         UrlSecurityFailureType[] values = UrlSecurityFailureType.values();
-        assertEquals(25, values.length, "Should have 25 failure types (22 + 2 cookie security + TOO_MANY_ELEMENTS)");
+        assertEquals(26, values.length,
+                "Should have 26 failure types (22 + 2 cookie security + TOO_MANY_ELEMENTS + ENCODED_PATH_SEPARATOR)");
     }
 
     @ParameterizedTest
@@ -86,6 +88,9 @@ class UrlSecurityFailureTypeTest {
     void shouldCorrectlyIdentifyEncodingIssues() {
         assertTrue(UrlSecurityFailureType.INVALID_ENCODING.isEncodingIssue(), "INVALID_ENCODING should be classified as encoding issue");
         assertTrue(UrlSecurityFailureType.DOUBLE_ENCODING.isEncodingIssue(), "DOUBLE_ENCODING should be classified as encoding issue");
+        assertTrue(UrlSecurityFailureType.ENCODED_PATH_SEPARATOR.isEncodingIssue(), "ENCODED_PATH_SEPARATOR should be classified as encoding issue");
+        assertFalse(UrlSecurityFailureType.ENCODED_PATH_SEPARATOR.isPathTraversalAttack(),
+                "ENCODED_PATH_SEPARATOR is not a traversal: no dot-dot segment is involved");
         assertTrue(UrlSecurityFailureType.UNICODE_NORMALIZATION_CHANGED.isEncodingIssue(), "UNICODE_NORMALIZATION_CHANGED should be classified as encoding issue");
 
         // Non-encoding issues should return false
@@ -237,6 +242,9 @@ class UrlSecurityFailureTypeTest {
         assertEquals(1, UrlSecurityFailureType.DOUBLE_ENCODING.ordinal());
         assertEquals(2, UrlSecurityFailureType.UNICODE_NORMALIZATION_CHANGED.ordinal());
         // ... and so on for critical enum values
+        // A constant added later is appended, so that no existing ordinal moves
+        assertEquals(24, UrlSecurityFailureType.INVALID_INPUT.ordinal());
+        assertEquals(25, UrlSecurityFailureType.ENCODED_PATH_SEPARATOR.ordinal());
     }
 
     @Test

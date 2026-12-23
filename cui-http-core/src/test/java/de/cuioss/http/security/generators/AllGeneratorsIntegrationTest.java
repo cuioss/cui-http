@@ -193,6 +193,26 @@ class AllGeneratorsIntegrationTest {
         return Map.copyOf(arms);
     }
 
+    /**
+     * One arm per {@link EncodedPathSeparatorGenerator.Placement} and
+     * {@link EncodedPathSeparatorGenerator.Separator} of {@link EncodedPathSeparatorGenerator},
+     * derived from the enums.
+     */
+    private static final Map<String, Predicate<String>> ENCODED_PATH_SEPARATOR_ARMS = encodedPathSeparatorArms();
+
+    private static Map<String, Predicate<String>> encodedPathSeparatorArms() {
+        Map<String, Predicate<String>> arms = new HashMap<>();
+        for (EncodedPathSeparatorGenerator.Placement placement : EncodedPathSeparatorGenerator.Placement.values()) {
+            arms.put("placement " + placement,
+                    value -> EncodedPathSeparatorGenerator.placementOf(value) == placement);
+        }
+        for (EncodedPathSeparatorGenerator.Separator separator : EncodedPathSeparatorGenerator.Separator.values()) {
+            arms.put("separator " + separator,
+                    value -> EncodedPathSeparatorGenerator.separatorOf(value) == separator);
+        }
+        return Map.copyOf(arms);
+    }
+
     private static Map<String, Predicate<String>> crlfDesyncArms() {
         Map<String, Predicate<String>> arms = new HashMap<>();
         for (LineBreak lineBreak : LineBreak.values()) {
@@ -313,6 +333,9 @@ class AllGeneratorsIntegrationTest {
                         DotDotSegmentGenerator.ForParameterValue::new, DRAWS,
                         DOT_DOT_SEGMENT_ARMS, always(Verdict.REJECTED),
                         through(AllGeneratorsIntegrationTest::parameterPipeline)),
+                strings(EncodedPathSeparatorGenerator.class, EncodedPathSeparatorGenerator::new, DRAWS,
+                        ENCODED_PATH_SEPARATOR_ARMS, always(Verdict.REJECTED),
+                        through(AllGeneratorsIntegrationTest::pathPipeline)),
                 strings(UnicodeAttackGenerator.class, UnicodeAttackGenerator::new, DRAWS,
                         Map.of("right-to-left-override", value -> value.indexOf(RIGHT_TO_LEFT_OVERRIDE) >= 0,
                                 "zero-width-space", value -> value.indexOf(ZERO_WIDTH_SPACE) >= 0,

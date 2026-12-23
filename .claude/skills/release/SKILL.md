@@ -184,6 +184,15 @@ gh release edit <version> --repo cuioss/cui-http --notes-file .plan/temp/release
 
 #### House format rules (apply exactly)
 
+0. **Breaking Changes first, when there are any.** Open `doc/upgrade-notes.adoc` and read the
+   section for the version being released. If it has entries, the notes start with a
+   `## Breaking Changes` group in front of the two groups below: one `###` subheading per theme
+   (e.g. `### Security validation`, `### API`, ``### Published test artifact (classifier
+   `generators`)``), one bullet per entry that states the change, who is affected and how to
+   restore the earlier behaviour, with the PR URL. Take the wording from that page - it is the
+   maintained source - and end the group with a link to the page for the details. If the section
+   for the version is missing or empty, check the merged PR bodies for a "Breaking change"
+   heading before concluding that there are none.
 1. **Two top-level groups:** `## Features & Enhancements` and `## Dependency Updates`.
 2. **Features & Enhancements** — group functional PRs by theme with `###` subheadings,
    adapted to cui-http's domain, e.g.:

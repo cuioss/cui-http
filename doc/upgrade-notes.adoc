@@ -1,0 +1,260 @@
+= Upgrade Notes
+:toc: left
+:toclevels: 2
+:toc-title: Table of Contents
+:sectnums:
+:icons: font
+:source-highlighter: highlight.js
+
+xref:../README.adoc[← Back to README]
+
+== Purpose
+
+This page lists, release by release, the changes that can make an application behave differently
+after an upgrade: a request that was accepted and is now rejected, a result that is now different,
+and an API that no longer compiles unchanged. Each entry says who is affected and what to do.
+
+It is the source for the "Breaking Changes" section of the GitHub release notes. A pull request
+that changes observable behaviour adds its entry here, under the release that is being prepared.
+Dependency updates, build changes and additions that break nothing are listed in the generated
+release notes and not here.
+
+== 3.3
+
+Released version before it: 3.2. Three kinds of entries:
+
+* *Platform:* the library now needs Java 25.
+* *Security hardening:* the library rejects something it accepted before. Such an entry needs a
+  change only where the application relied on the earlier acceptance.
+* *API and test artifact:* code that calls the `SecurityConfiguration` record constructor, switches
+  exhaustively over `UrlSecurityFailureType`, or uses one of two removed database constants must
+  be adapted, whatever traffic the application sees.
+
+.Overview
+[cols="4,2,3",options="header"]
+|===
+|Change |Presets affected |Restore the earlier behaviour
+
+|xref:#u33-java-25[Java 25 is the minimum Java version]
+|every user
+|not possible
+
+|xref:#u33-encoded-path-separator[`%2F` and `%5C` in a URL path are rejected]
+|`defaults()`, `strict()`, `paranoid()`, builder
+|`withEncodedPathSeparators(true)`
+
+|xref:#u33-dot-dot[A `..` segment at the end of a value, or with a `;` parameter, is rejected]
+|all
+|not possible
+
+|xref:#u33-encoded-line-break[`%0d` and `%0a` in a header or cookie are rejected]
+|`defaults()`, `strict()`, `paranoid()`, builder
+|`withEncodedLineBreaksInHeadersAndCookies(true)`
+
+|xref:#u33-parameter-line-break[A line break in a parameter value is rejected]
+|`strict()`, `paranoid()`
+|`withLineBreaksInParameterValues(true)`
+
+|xref:#u33-path-line-break[A line break in a URL path is rejected]
+|`lenient()` and configurations with `allowControlCharacters(true)`
+|not possible
+
+|xref:#u33-unicode-line-terminator[U+2028 and U+2029 are rejected]
+|all
+|not possible
+
+|xref:#u33-forwarded[A malformed `Forwarded` header contests every field it names]
+|forwarded-header resolution
+|not possible
+
+|xref:#u33-api[`SecurityConfiguration` and `UrlSecurityFailureType` gained members]
+|code calling the record constructor; exhaustive `switch`
+|see entry
+
+|xref:#u33-test-artifact[Two database entries removed from the `generators` test artifact]
+|tests using the constants
+|see entry
+|===
+
+[#u33-java-25]
+=== Java 25 is the minimum Java version
+
+*Change.* The library is compiled for Java 25 (class file version 69). 3.2 was compiled for
+Java 21. The parent POM moved from `cui-java-parent` 1.7.5 to the 2.x line with it.
+
+*Who is affected.* Every application that runs on a Java version before 25. It fails at class
+loading with `UnsupportedClassVersionError`, or at compile time with "class file has wrong
+version".
+
+*What to do.* Move the application to Java 25 or later before the upgrade, or stay on 3.2.
+
+*Reference.* https://github.com/cuioss/cui-http/pull/305[#305].
+
+[#u33-encoded-path-separator]
+=== `%2F` and `%5C` in a URL path are rejected
+
+*Change.* The URL-path pipeline rejects a percent-encoded path separator - `%2F` for `/`, `%5C`
+for `\`, either hex-digit case - with the new failure type `ENCODED_PATH_SEPARATOR`. Before, every
+preset accepted the sequence and returned it decoded, so `/files/a%2Fb` came back as `/files/a/b`.
+
+*Why.* The decoded path has more segments than the request named, so a proxy that routed or
+authorized on the wire form and an application that works on the returned path can disagree. The
+Jakarta Servlet 6.0 specification, Tomcat and Apache httpd reject the sequence by default.
+
+*Who is affected.* An application on `defaults()`, `strict()`, `paranoid()` or a builder-made
+configuration that receives paths with an encoded slash or backslash - typically an API that
+carries an identifier containing a slash in one path segment, such as `/product/ABC%2F123`, an npm
+scoped package (`/@scope%2Fname`) or a GitLab project path (`/projects/group%2Fproject`).
+`lenient()` is not affected. Parameter names and values are not affected under any preset.
+
+*What to do.* If such paths are legitimate for the application, admit them on the preset in use:
+
+[source,java]
+----
+SecurityConfiguration config = SecurityConfiguration.strict().withEncodedPathSeparators(true);
+// or
+SecurityConfiguration config = SecurityConfiguration.builder().allowEncodedPathSeparators(true).build();
+----
+
+The path the pipeline then returns is decoded: it must not be split into segments again, and
+nothing in front of the application may have routed or authorized on the encoded form. To find
+affected traffic, look for the failure type `ENCODED_PATH_SEPARATOR`: it is carried by the
+`UrlSecurityException` and counted by the pipeline's `SecurityEventCounter`.
+
+*Also changed.* `paranoid()` reports a Windows file-system path spelled with `%5C`
+(`/api/%5cwindows%5csystem32`) as `ENCODED_PATH_SEPARATOR` and no longer as
+`SUSPICIOUS_PATTERN_DETECTED`. The request is rejected either way.
+
+*Reference.* https://github.com/cuioss/cui-http/pull/321[#321],
+xref:adr/0029-A_percent-encoded_path_separator_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0029],
+xref:http-security/configuration.adoc#encoded-path-separators-per-preset[Encoded path separators per preset].
+
+[#u33-dot-dot]
+=== A `..` segment at the end of a value, or with a `;` parameter, is rejected
+
+*Change.* A URL path, parameter value or parameter name that *ends* in a `..` segment
+(`/api/users/42/..`, `docs/..`, also with the dots or the separator percent-encoded) is rejected
+with `PATH_TRAVERSAL_DETECTED`. Before, the path pipeline resolved the segment and returned the
+parent path (`/api/users`), and the parameter pipelines accepted the value. A parameter value that
+holds a `..` segment with a `;` path parameter (`..;/..;/admin`) is rejected as well; a URL path
+already was.
+
+*Who is affected.* Every preset. A client that sends an unresolved relative reference as a path,
+and an application whose parameters carry such values on purpose.
+
+*What to do.* Resolve the reference on the sending side. No setting restores the acceptance. A
+parameter whose whole value is `..` is still accepted.
+
+*Reference.* https://github.com/cuioss/cui-http/pull/319[#319],
+xref:adr/0028-A_dot-dot_segment_is_traversal_whichever_side_its_separator_stands_on.adoc[ADR-0028].
+
+[#u33-encoded-line-break]
+=== `%0d` and `%0a` in a header or cookie are rejected
+
+*Change.* A header or cookie name or value - a content type included - that contains a
+percent-encoded CR or LF is rejected with the failure type of the raw character
+(`INVALID_CHARACTER` for a header, `CONTROL_CHARACTERS` for a cookie).
+
+*Who is affected.* `defaults()`, `strict()`, `paranoid()` and builder-made configurations. The
+typical false positive is a `Referer` whose URL carries a multi-line form field.
+
+*What to do.* `withEncodedLineBreaksInHeadersAndCookies(true)` restores the acceptance. Use it only
+if nothing behind the library decodes a header or cookie value without validating the result.
+
+*Reference.* https://github.com/cuioss/cui-http/pull/316[#316],
+xref:adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026],
+xref:http-security/configuration.adoc#line-terminators-per-preset[Line terminators per preset].
+
+[#u33-parameter-line-break]
+=== A line break in a parameter value is rejected by `strict()` and `paranoid()`
+
+*Change.* A query parameter value that decodes to a CR or LF is rejected with
+`CONTROL_CHARACTERS` under `strict()` and `paranoid()`. `defaults()` and `lenient()` still accept
+it as form data.
+
+*Who is affected.* An application on `strict()` or `paranoid()` whose query parameters carry
+multi-line text.
+
+*What to do.* `withLineBreaksInParameterValues(true)` restores the acceptance. The application
+must then never write a parameter value unescaped into a response header.
+
+*Reference.* https://github.com/cuioss/cui-http/pull/316[#316],
+xref:adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026].
+
+[#u33-path-line-break]
+=== A line break in a URL path is rejected under every configuration
+
+*Change.* A URL path with a raw or percent-encoded CR or LF is rejected also under `lenient()` and
+under every configuration with `allowControlCharacters(true)`. The other presets already rejected
+it.
+
+*What to do.* Nothing; a path has no legitimate use for a line break. No setting restores the
+acceptance.
+
+*Reference.* https://github.com/cuioss/cui-http/pull/316[#316],
+xref:adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026].
+
+[#u33-unicode-line-terminator]
+=== U+2028 and U+2029 are rejected
+
+*Change.* Under every preset, a decoded U+2028 (line separator) or U+2029 (paragraph separator) is
+rejected in a URL path, a parameter name and a parameter value, and a raw one in a header or cookie
+name or value.
+
+*What to do.* Nothing in the usual case. No setting restores the acceptance.
+
+*Reference.* https://github.com/cuioss/cui-http/pull/316[#316],
+xref:adr/0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc[ADR-0026].
+
+[#u33-forwarded]
+=== A malformed `Forwarded` header contests every field it names
+
+*Change.* A request that carries both header families - `Forwarded` and `X-Forwarded-*` - and
+whose `Forwarded` header is malformed or rejected by sanitization now loses every field that
+header names. Before, the resolver kept the `X-Forwarded-*` value for a field named behind the
+broken pair, and for every field when sanitization rejected the header.
+
+*Who is affected.* Deployments whose proxy chain emits both families and a `Forwarded` header that
+does not parse.
+
+*What to do.* Have the trusted proxy send a well-formed `Forwarded` header, or strip the header
+it does not own. No setting restores the earlier resolution.
+
+*Reference.* https://github.com/cuioss/cui-http/pull/317[#317],
+xref:adr/0027-An_unresolvable_Forwarded_header_contests_every_field_it_names.adoc[ADR-0027],
+xref:forwarded-header-resolution.adoc[Forwarded header resolution].
+
+[#u33-api]
+=== `SecurityConfiguration` and `UrlSecurityFailureType` gained members
+
+*Change.*
+
+* The record `SecurityConfiguration` has two more components than in 3.2, in this order after
+  `allowLineBreaksInParameterValues`: `allowEncodedLineBreaksInHeadersAndCookies` and
+  `allowEncodedPathSeparators`.
+* The enum `UrlSecurityFailureType` has one more constant, `ENCODED_PATH_SEPARATOR`. It is
+  appended, so no existing ordinal changed.
+
+*Who is affected.* Code that calls the record's canonical constructor directly, and a `switch`
+over the enum that has no `default` branch.
+
+*What to do.* Prefer a preset, the builder or the `with` methods over the constructor; they are
+source-compatible. Add the two arguments where the constructor must be used. Add a branch for the
+new constant, or a `default`.
+
+*Reference.* https://github.com/cuioss/cui-http/pull/316[#316], https://github.com/cuioss/cui-http/pull/321[#321],
+xref:adr/0029-A_percent-encoded_path_separator_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0029].
+
+[#u33-test-artifact]
+=== Published test artifact (classifier `generators`)
+
+*Change.* `EdgeCaseValidURLsDatabase.PERCENT_ENCODED_SLASH` and
+`LegitimateSpecialCharactersDatabase.SKU_WITH_SLASH` are removed with no replacement constant. Both
+databases list paths that every default configuration accepts, which a path with `%2F` no longer
+is.
+
+*What to do.* A test that needs such paths uses `EncodedPathSeparatorGenerator`, which is new in
+this release, or a literal.
+
+*Reference.* https://github.com/cuioss/cui-http/pull/321[#321],
+xref:adr/0029-A_percent-encoded_path_separator_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0029].

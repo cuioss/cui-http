@@ -60,6 +60,36 @@ Either policy can be changed on any preset without rebuilding it:
 `SecurityConfiguration.strict().withLineBreaksInParameterValues(true)` and
 `SecurityConfiguration.strict().withEncodedLineBreaksInHeadersAndCookies(true)`.
 
+[#encoded-path-separators-per-preset]
+=== Encoded path separators per preset
+
+A percent-encoded `/` or `\` in a URL path is a policy
+(xref:../adr/0029-A_percent-encoded_path_separator_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0029]).
+The path pipeline returns the decoded path, so accepting `/files/a%2Fb` hands back `/files/a/b`,
+a path with one segment more than the request named.
+
+[cols="5,2,2,2,2", options="header"]
+|===
+| Input | default | strict | paranoid | lenient
+| `%2F` or `%5C` in a URL path (`allowEncodedPathSeparators`) | rejected | rejected | rejected | accepted, returned decoded
+| `%2F` or `%5C` in a parameter name or value | accepted | accepted | accepted | accepted
+| A traversal spelled with an encoded separator (`..%2F`, `docs%2F..`) | rejected | rejected | rejected | rejected
+| A double-encoded separator (`%252F`) | rejected | rejected | rejected | rejected
+|===
+
+* `defaults()`, `strict()` and `paranoid()` reject the sequence with the failure type
+  `ENCODED_PATH_SEPARATOR`, as the Jakarta Servlet 6.0 specification, Tomcat and Apache httpd do by
+  default. Percent-decoding then adds no separator: every separator in the returned path was a
+  separator in the request. Dot-segment resolution still removes empty and single-dot segments,
+  so the returned path is the normalized path, not a copy of the wire form.
+* `lenient()` accepts it. A caller must not split the returned path into segments and treat them
+  as the segments of the request, and nothing in front of the application may have routed or
+  authorized on the encoded form.
+* An API whose path identifiers legitimately contain a slash - `/product/ABC%2F123`, an npm scoped
+  package, a GitLab project path - derives the policy on the preset it uses:
+  `SecurityConfiguration.strict().withEncodedPathSeparators(true)`, or
+  `SecurityConfiguration.builder().allowEncodedPathSeparators(true)`.
+
 `paranoid()` differs from `strict()` in exactly two settings: it seeds `blockedPathPatterns` from
 `SecurityDefaults.SENSITIVE_PATH_PATTERNS` and `blockedParameterNames` from
 `SecurityDefaults.SUSPICIOUS_PARAMETER_NAMES`. Those literals are filesystem paths, configuration
@@ -105,6 +135,7 @@ so it takes effect only through a directly constructed `LengthValidationStage` f
 | `allowControlCharacters`  | false | false | false | true  | `CharacterValidationStage`, `DecodingStage`
 | `allowLineBreaksInParameterValues` | true | false | false | true | `DecodingStage`
 | `allowEncodedLineBreaksInHeadersAndCookies` | false | false | false | true | `CharacterValidationStage`
+| `allowEncodedPathSeparators` | false | false | false | true | `DecodingStage` (`URL_PATH` only)
 | `allowExtendedAscii`      | false | false | false | true  | `CharacterValidationStage`
 | `normalizeUnicode`        | true  | true  | true  | false | `DecodingStage`
 |===
@@ -145,6 +176,20 @@ cost - a `Referer` whose URL carries a multi-line form field is rejected - and
 `SecurityConfiguration.withEncodedLineBreaksInHeadersAndCookies(boolean)` changes the policy on any
 preset. The raw CR or LF is not governed by this setting; it is rejected in these components under
 every configuration.
+
+`allowEncodedPathSeparators` decides whether a percent-encoded path separator (`%2F` for `/`,
+`%5C` for `\`, either hex-digit case) is accepted in a URL path. Under RFC 3986 the encoded form
+is data inside one segment and is not equivalent to the separator, but the path pipeline returns
+the decoded path, in which the two can no longer be told apart. `defaults()`, `strict()` and
+`paranoid()` therefore reject it with `ENCODED_PATH_SEPARATOR`; `lenient()` accepts it and returns
+it decoded
+(xref:../adr/0029-A_percent-encoded_path_separator_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0029]).
+`SecurityConfiguration.withEncodedPathSeparators(boolean)` changes the policy on any preset. The
+setting is read for `URL_PATH` only: in a parameter name or value an encoded separator is ordinary
+data under every configuration. It does not soften any other rule - a traversal spelled with an
+encoded separator is rejected with `PATH_TRAVERSAL_DETECTED` and a double-encoded separator with
+`DOUBLE_ENCODING`, whatever the setting says. See
+xref:#encoded-path-separators-per-preset[Encoded path separators per preset].
 
 For `HEADER_VALUE`, `allowExtendedAscii` also gates all Unicode above 255, so at the `false`
 default a header value is ASCII-only.
