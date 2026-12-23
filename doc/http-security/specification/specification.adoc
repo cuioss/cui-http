@@ -328,7 +328,7 @@ For usage examples, see the JavaDoc of link:../../../cui-http-core/src/main/java
 
 === Attack Coverage
 
-- Path traversal: ../, ..\, encoded variants
+- Path traversal: ../, ..\, a `..` segment that ends the value, `..;` with a path parameter, encoded variants
 - HTTP protocol encoding attacks: Double/triple URL encoding, UTF-8 overlong encoding, mixed case hex encoding
 - Unicode attacks: Normalization, control characters (NFKC folds compatibility homoglyphs of separators; note NFKC is not confusable/homograph defense)
 - Protocol attacks: Header injection (CRLF), request smuggling patterns

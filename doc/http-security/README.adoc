@@ -47,6 +47,9 @@ Comprehensive analysis of HTTP/1.x protocol vulnerabilities including request sm
 xref:analysis/crlf-powered-desync-analysis.adoc[CRLF-Powered Desync Attacks]::
 Analysis of request header injection, request splitting and response header injection through percent-encoded line breaks, with the measured verdict of every pipeline and preset, the open gaps, and the generator and test-suite plan. Based on PortSwigger research "CRLF-Powered Desync Attacks: Beheading HTTP Streams".
 
+xref:analysis/client-side-path-traversal-analysis.adoc[Client-Side Path Traversal]::
+Summary of the research "The Dot-Dot-Slash That Frameworks Hand You", which maps how eight front-end routers decode path, query and fragment values into traversal strings, with the measured verdict of the path and parameter pipelines, the two gaps it led to and closed, and the behaviour that stays open by decision.
+
 xref:analysis/cookie-chaos-analysis.adoc[Cookie Security Analysis]::
 In-depth analysis of RFC 6265bis Cookie Chaos vulnerabilities, prefix validation issues, domain security, and cookie injection attacks. Includes defense strategies and validation requirements.
 

@@ -196,8 +196,12 @@ block-lists below and are enforced only where a caller has seeded them. See
 link:../adr/0015-A_pattern_literal_enforced_by_a_named_preset_must_be_decidable_from_the_HTTP_component_alone.adoc[ADR-0015]
 for the admission rule this split follows.
 
-Path-traversal detection (`../` and its encoded variants) is unconditional in every preset and is
-governed by no flag at all.
+Path-traversal detection is unconditional in every preset and is governed by no flag at all. It
+rejects a complete `..` segment that has a separator on either side - `../admin`, `docs/..` at the
+end of a value, and `..;/admin` with a path parameter - in the literal and the percent-encoded
+spelling, for URL paths, parameter values and parameter names. A parameter whose whole value is
+`..` carries no separator and is accepted
+(link:../adr/0028-A_dot-dot_segment_is_traversal_whichever_side_its_separator_stands_on.adoc[ADR-0028]).
 
 == Attack-pattern block lists
 

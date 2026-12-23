@@ -186,6 +186,7 @@ clone does not contain it — and run the `./mvnw` equivalents above instead.
 * xref:doc/http-security/analysis/cve-analysis.adoc[CVE Analysis]
 * xref:doc/http-security/analysis/http1-vulnerabilities-analysis.adoc[HTTP/1.x Protocol Vulnerabilities]
 * xref:doc/http-security/analysis/crlf-powered-desync-analysis.adoc[CRLF-Powered Desync Attacks]
+* xref:doc/http-security/analysis/client-side-path-traversal-analysis.adoc[Client-Side Path Traversal]
 * xref:doc/http-security/analysis/cookie-chaos-analysis.adoc[Cookie Security Analysis]
 
 == Dependencies

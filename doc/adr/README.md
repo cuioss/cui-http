@@ -43,8 +43,9 @@ filter this repository cannot guarantee.
 | 25 | [Redirect credentials are stripped across origins by default and never sent to a cleartext target](0025-Redirect_credentials_are_stripped_across_origins_by_default_and_never_sent_to_a_cleartext_target.adoc) | Proposed |
 | 26 | [Line terminators are judged by component role, not by preset permissiveness](0026-Line_terminators_are_judged_by_component_role_not_by_preset_permissiveness.adoc) | Accepted |
 | 27 | [An unresolvable Forwarded header contests every field it names](0027-An_unresolvable_Forwarded_header_contests_every_field_it_names.adoc) | Accepted |
+| 28 | [A dot-dot segment is traversal whichever side its separator stands on](0028-A_dot-dot_segment_is_traversal_whichever_side_its_separator_stands_on.adoc) | Accepted |
 
-The highest allocated number is **27**. This table is written by hand and is not generated from
+The highest allocated number is **28**. This table is written by hand and is not generated from
 `doc/adr/`, so a rename, addition, or status change needs the matching edit here; treat the `.adoc`
 files as authoritative and update this table in the same change. The unit test
 `AdrIndexConsistencyTest` in `cui-http-core` checks the table against the records and fails the

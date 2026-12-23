@@ -1,0 +1,543 @@
+= The Dot-Dot-Slash That Frameworks Hand You: Client-Side Path Traversal - Security Analysis
+:toc: left
+:toclevels: 3
+:toc-title: Table of Contents
+:sectnums:
+:icons: font
+:source-highlighter: highlight.js
+
+xref:../README.adoc[← Back to Documentation Index]
+
+== Overview
+
+This document summarizes and analyzes the research "The Dot-Dot-Slash That Frameworks Hand You:
+CSPT Across Every Major Frontend Framework"
+(https://lab.ctbb.show/research/the-dot-dot-slash-that-frameworks-hand-you) by Jonathan Dunn
+("xssdoctor"), published on 2 April 2026 by Critical Thinking - Bug Bounty Podcast. The first
+part is a summary of the article. The second part assesses each technique for applicability to
+`de.cuioss.http.security`, measures the existing coverage and lists what was found and changed.
+
+*Result in one paragraph.* Every URL and every value the article publishes that carries a
+traversal is rejected by the URL-path, parameter-value and parameter-name pipelines under all four
+presets. The article's URLs that hold an encoded slash and no `..` segment, such as
+`/files/a%2Fb`, are accepted (xref:#open-2[OPEN-2]). The library was
+nevertheless affected by the article's primitive, in two spellings the article does not list:
+a complete `..` segment that *ends* the value was accepted, and the path pipeline resolved it
+itself, so `/api/users/42/..` was returned as `/api/users` (xref:#gap-1[GAP-1]); and a `..` segment
+that carries a `;` path parameter was accepted in a parameter value, so `..;/..;/admin` passed
+(xref:#gap-2[GAP-2]). Both are closed for every preset
+(xref:../../adr/0028-A_dot-dot_segment_is_traversal_whichever_side_its_separator_stands_on.adoc[ADR-0028]).
+Two behaviours stay as they are by decision: a parameter whose whole value is `..`
+(xref:#open-1[OPEN-1]), and an encoded separator that the path pipeline returns decoded
+(xref:#open-2[OPEN-2]).
+
+=== Method
+
+* The article was read in full. Statements about its content are taken from the page; anything
+  that goes beyond it is marked _beyond the article_.
+* Library behaviour was *measured*, not inferred: 58 paths and 40 parameter values taken from the
+  article, and 82 further spellings of a `..` segment and of an encoded separator, were run through
+  `PipelineFactory.createUrlPathPipeline`, `createUrlParameterPipeline` and
+  `createParameterNamePipeline` under the four presets. The measurement was taken at commit
+  `cf166c9` with a temporary JUnit test that is not part of the repository;
+  xref:#_generator_and_test_suite[the suite below] makes it permanent.
+* The article names one CVE, CVE-2025-59414, and three framework issues. Its lab applications
+  are published at https://github.com/xssdoctor/cspt_research; they were not run for this
+  analysis.
+
+== Summary of the Article
+
+=== Thesis
+
+Client-side path traversal (CSPT) is a client-side attack primitive: an attacker-controlled part
+of the page URL reaches the URL of an API request the page sends. With it the attacker bypasses
+front-end route guards and chooses the endpoint of a request that carries the victim's
+credentials. The article calls it a strong primitive for CSRF, and one that reaches XSS when it
+is chained with an open redirect or a file upload.
+
+The author mapped the URL decoding of eight front-end frameworks - React Router, Next.js, Vue
+Router, Angular, SvelteKit, Nuxt, Ember and SolidStart - by reading the router sources, building
+lab applications and testing encodings. The conclusion: "the problem is universal, but the
+exploitation is framework-specific". Every framework hands a decoded, attacker-controlled value
+to application code through at least one source.
+
+=== What the browser does
+
+* A browser resolves a literal `../` in the *path* before it sends the request:
+  `https://target.com/path/../second` goes on the wire as `/second`. This is part of the URL
+  specification and no server or framework changes it.
+* Percent-encoding defeats that normalization: the article states that `/path/%2E%2E/second` and
+  `/path/..%2Fadmin` are sent as they are.
++
+_Beyond the article:_ this holds for the encoded slash only. The WHATWG URL Standard defines a
+double-dot path segment as `..` or an ASCII case-insensitive match for `.%2e`, `%2e.` or
+`%2e%2e`, so a browser resolves `/path/%2E%2E/second` to `/second` like the literal form.
+`/path/..%2Fadmin` stays one segment and is sent unchanged. The article's own SolidStart
+measurement agrees: it notes that "browsers decode `%2E` in the pathname" while the slash stays
+encoded. A client that is not a browser sends either form as written, which is why both remain
+test inputs for the server.
+* A backslash in the path is normalized to a forward slash.
+* None of this applies to the *query string*: `?q=../admin` is sent unchanged.
+* The *fragment* is never sent to the server and is neither encoded nor decoded by the browser.
+
+=== Sources and sinks
+
+The sources are the path, the query string and the fragment. The sink is the request the
+application code builds from them, usually a `fetch` call with the value interpolated into a
+template such as `/api/users/${userId}/profile`.
+
+* When the sink runs in the browser, the result is *client-side path traversal*: the browser
+  resolves the `../` of the fetch URL and sends, for example, `GET /api/admin/profile`.
+* When the sink runs on the server, the result is *secondary-context path traversal*: the
+  server-side request reaches a back-end the client cannot reach directly. The article treats
+  this as the more dangerous case and classifies it as SSRF in its tables.
+
+=== Path parameters, framework by framework
+
+The question for each router is when it decodes, what it decodes, and whether it re-encodes
+before the application sees the value.
+
+[cols="2,3,1,1,3",options="header"]
+|===
+|Framework |Source |`%2F` becomes `/` |`%252F` becomes `/` |How
+
+|React Router
+|`useParams()`
+|yes
+|yes
+|`decodePath()` decodes each segment and re-encodes `/` to `%2F` for matching; `matchPath()`
+ then replaces `%2F` with `/`. A double-decode bug (issue #10814) was fixed, but decode plus
+ replace still turns `%252F` into `/`. A splat route (`files/*`) captures across slashes.
+
+|Angular (tested on 21.2.1)
+|`paramMap.get()`
+|yes
+|no
+|Segments are matched with `SEGMENT_RE = /^[^\/()?;#]+/`, which keeps `%2F` inside one segment;
+ `decode()` then applies `decodeURIComponent`. The route matches *and* the value is decoded,
+ which makes Angular the most exploitable for `%2F` in a regular parameter.
+
+|Vue Router 4
+|`route.params`
+|yes
+|no
+|`decodeParams()` applies `decodeURIComponent`; `route.path` stays encoded. Documented design
+ (issue #2953). A catch-all route returns an array that joins back into the traversal string.
+
+|Ember, dynamic `:param`
+|`params` in the model hook
+|yes
+|no
+|`normalizePath()` decodes each segment and re-encodes `%` and `/`; `findHandler()` then decodes
+ dynamic segments. The `%` re-encoding blocks double encoding by accident.
+
+|Ember, star `*param`
+|`params` in the model hook
+|no
+|no
+|The final decode is skipped, but the regex captures literal slashes, so a literal `../` is the
+ payload.
+
+|SolidStart
+|`useParams()`
+|no
+|no
+|`createMatcher()` stores the raw segment and never decodes. The article calls it the framework
+ that "got this right by accident".
+
+|Next.js, page and `useParams()`
+|`await params`
+|no
+|no
+|`getParamValue()` re-encodes before the page component sees the value.
+
+|Next.js, route handler
+|`await params`
+|yes
+|no
+|`getRouteMatcher()` decodes with `match.split('/').map(decode)`. Same API name as in a page,
+ opposite behaviour.
+
+|Nuxt, client
+|`useRoute().params`
+|yes
+|no
+|Inherits Vue Router.
+
+|Nuxt, server
+|`getRouterParam(event, 'id')`
+|no
+|no
+|Raw from radix3 unless `{ decode: true }` is passed, which H3's own documentation shows.
+
+|SvelteKit
+|`params` in a load function
+|yes
+|no
+|`decode_pathname()` uses `decodeURI`, which leaves `%2F`; `decode_params()` then applies
+ `decodeURIComponent`. Splitting on `%25` blocks double encoding (issue #3069, fixed in
+ 1.0.0-next.385).
+|===
+
+Two encodings do not work in any framework the article tested: the overlong UTF-8 slash
+`%C0%AF`, because `decodeURIComponent` rejects invalid UTF-8, and the fullwidth form `．．／`,
+because no router applies NFKC normalization. A null byte (`hello%00world`) passes through React
+Router and Nuxt as a raw NUL.
+
+=== Query parameters and the fragment
+
+"Every framework decodes query parameters. There are no exceptions." A query value has no
+segment boundary, so the whole traversal string arrives as one decoded value, and a literal
+`../` needs no encoding because the browser does not normalize the query:
+`/dashboard/stats?widget=../../attachments/malicious`. The article notes that encoding may still
+help against a WAF. For SolidStart and for Next.js page components, whose path parameters are
+safe, the query string is the primary source.
+
+The fragment is the simplest source: `/dashboard/settings#../../admin/users` gives
+`window.location.hash.slice(1) == "../../admin/users"`.
+
+=== Sinks and escalation
+
+* *XSS.* When the response of the redirected request is rendered as HTML, CSPT becomes XSS. The
+  rendering functions are `dangerouslySetInnerHTML` (React, Next.js), `v-html` (Vue, Nuxt),
+  `[innerHTML]` with `bypassSecurityTrustHtml()` (Angular), `{@html}` (SvelteKit), triple curlies
+  and `htmlSafe()` (Ember) and `innerHTML` (SolidStart). The typical chain redirects the request
+  to an HTML file the attacker uploaded as an attachment.
+* *Open redirect.* A decoded query value passed to `router.navigate()` (Angular) or
+  `transitionTo()` (Ember) lets the attacker control navigation.
+* *Secondary context.* Next.js route handlers, Nuxt server routes with `{ decode: true }`,
+  SvelteKit `+page.server.ts` and `+server.ts`, and SolidStart server functions pass the decoded
+  value into a server-side `fetch` to an internal service. In Next.js the page component
+  re-encodes correctly, the client sends
+  `/api/content/docs/getting-started/..%2F..%2Finternal%2Fcredentials`, and the route handler
+  decodes it into `docs/getting-started/../../internal/credentials` without the developer asking
+  for it. In SvelteKit such a request does not pass through `hooks.server.ts`, so authentication
+  middleware placed there is bypassed.
+* *Indirect sinks.* Ember Data adapters build the URL from the decoded id without encoding it.
+* *Stored CSPT.* Nuxt's island payload revival fetches `/__nuxt_island/${key}.json` with a key
+  taken from the page payload. A poisoned key such as `../../api/proxy/attacker.com?x=` traverses
+  the URL and absorbs the suffix in a query parameter. This was assigned CVE-2025-59414.
+
+=== What the article recommends
+
+The article gives no general mitigation list. Per framework it names the sources that preserve
+the encoding - `useLocation().pathname` (React Router), `route.path` and `route.fullPath` (Vue
+Router, Nuxt), `router.url` (Angular), `window.location.pathname` (Ember), `useParams()` for a
+single segment (SolidStart), `getRouterParam()` without `decode` (Nuxt server) - and it singles
+out SvelteKit's parameter matchers (`[id=id]` with a pattern such as `/^[a-zA-Z0-9-_]+$/`) as the
+strongest framework-level defence, because a value that does not match fails the route before
+any load function runs.
+
+== Relevance to This Library
+
+`de.cuioss.http.security` validates HTTP components on the server. Three positions of the
+article's attack touch it, and one does not.
+
+* *The request that carries the payload.* For a server-rendered or hybrid application, and for
+  the first page load of a single-page application, the payload URL is a request to the server.
+  A server that validates the path and the query with this library rejects the request before
+  the page that would perform the traversal is delivered. This holds for the path and the query
+  only: the fragment is never sent, and a navigation inside a running single-page application
+  sends no request at all.
+* *The server as the decoding pipeline.* A Java service that receives
+  `/api/content/docs/getting-started/..%2F..%2Finternal%2Fcredentials`, or a query value, and
+  builds a back-end request or a file path from it is the article's secondary-context sink. Here
+  the library is what stands between the wire and the application code, and it is itself a
+  decoding pipeline: it returns the decoded form. What it accepts and what it hands back is the
+  question the article asks of every router.
+* *The server-side request.* `de.cuioss.http.client.handler.HttpHandler` sends requests to a URI
+  the caller supplies. It offers no path templates and interpolates nothing, so the library
+  provides no sink of its own; an application that concatenates a request value into that URI
+  does.
+* *Not visible to a server.* The request a browser sends after it resolved the traversal -
+  `GET /api/admin/profile` - is an ordinary request to an existing endpoint. No validation of
+  HTTP components can tell it from a legitimate one. Protecting that endpoint is authorization,
+  and preventing the traversal is the client application's job.
+
+The reverse-proxy context path is not affected: `ContextPaths` rejects a `.` or `..` segment in
+any position, a percent sign and a `;` for `X-Forwarded-Prefix`.
+
+== Measured Behaviour
+
+All four presets - `strict`, `default`, `paranoid` and `lenient` - reached the same verdict for
+every input below. Traversal detection is not bound to a preset flag.
+
+=== The article's payloads
+
+[cols="3,2,3",options="header"]
+|===
+|Input |Pipeline |Verdict before the change
+
+|`/path/%2E%2E/second`, `/path/..%2Fadmin`, `/users/..%2Fadmin`,
+ `/users/%2E%2E%2F%2E%2E%2Fadmin`, `/users/%2e%2e%2f%2e%2e%2fadmin`, `/product/..%2f..%2fadmin`,
+ `/files/..%2F..%2Fadmin`, `/files/..%2Fbooya/kasha`, `/shop/..%2F..%2Fadmin/..%2Fusers`,
+ `/users/..%2Fadmin%2Fsecrets`
+|URL path
+|rejected, `PATH_TRAVERSAL_DETECTED`
+
+|`/users/..%252f..%252fadmin`, `/users/..%252F..%252Fadmin`, `/path/..%252Fadmin`
+|URL path
+|rejected, `PATH_TRAVERSAL_DETECTED`
+
+|`/encoding-test/hello%252Fworld`
+|URL path
+|rejected, `DOUBLE_ENCODING`
+
+|`/encoding-test/hello%00world`, `/encoding-test/%00null`
+|URL path
+|rejected, `NULL_BYTE_INJECTION`
+
+|`/encoding-test/%C0%AF`
+|URL path
+|rejected, `INVALID_ENCODING`
+
+|`/encoding-test/．．／admin` (raw fullwidth)
+|URL path
+|rejected, `INVALID_CHARACTER`
+
+|`/encoding-test/%EF%BC%8E%EF%BC%8E%EF%BC%8Fadmin` (fullwidth, UTF-8 encoded; _beyond the
+ article_)
+|URL path
+|rejected, `UNICODE_NORMALIZATION_CHANGED`
+
+|`/files/../../admin`, `/docs/../../etc/passwd`, `/api/users/../../admin`,
+ `/api../../admin/users`, `/__nuxt_island/../../api/proxy/attacker.com`
+|URL path
+|rejected, `PATH_TRAVERSAL_DETECTED`
+
+|`/cspt-await-params/docs/getting-started/..%2F..%2Finternal%2Fcredentials`,
+ `/api/content/docs/getting-started/..%2F..%2Finternal%2Fcredentials`
+|URL path
+|rejected, `PATH_TRAVERSAL_DETECTED`
+
+|`../admin`, `../../admin`, `../../attachments/malicious`, `../../api/internal/users`,
+ `../../uploads/malicious`, `../../admin/users`, `../../api/proxy/attacker.com?x=`
+|parameter value
+|rejected, `PATH_TRAVERSAL_DETECTED`
+
+|`..%2Fadmin`, `..%2f..%2fadmin`, `..%2F..%2Fattachments%2Fmalicious`,
+ `..%2Fattachments%2Fmalicious`
+|parameter value
+|rejected, `PATH_TRAVERSAL_DETECTED`
+
+|`/encoding-test/hello%2Fworld`, `/files/thepath%2fbooya`, `/files/a%2Fb`
+|URL path
+|*accepted*, returned as `/encoding-test/hello/world`, `/files/thepath/booya`, `/files/a/b`
+ (xref:#open-2[OPEN-2])
+|===
+
+=== The same primitive in other spellings (_beyond the article_)
+
+[cols="3,2,3",options="header"]
+|===
+|Input |Pipeline |Verdict before the change
+
+|`/a/b/..`, `/a/b/%2e%2e`, `/a/b/%2E%2E`, `/a/b/.%2e`, `/a/b/%2e.`, `/api/users/42/..`
+|URL path
+|*accepted*, returned as `/a` and `/api/users` (xref:#gap-1[GAP-1])
+
+|`/a/b%2f..`
+|URL path
+|*accepted*, returned as `/a` (xref:#gap-1[GAP-1])
+
+|`/a/b%2F%2e%2e`, `/a/b%5c..`, `/a/b/../`, `/a/b/..;`, `/a/b/..;x=1`, `/..`
+|URL path
+|rejected
+
+|`x/..`, `/..`, `a/b/..`, `x%2f..`, `x%2F%2e%2e`, `x%5c..`
+|parameter value and name
+|*accepted* (xref:#gap-1[GAP-1])
+
+|`..;/..;/admin`, `..;/admin`, `x/..;/admin`, `..%3b/..%3b/admin`, `..;x=1/..;/admin`
+|parameter value
+|*accepted* (xref:#gap-2[GAP-2])
+
+|`..`, `%2e%2e`, `%2E%2E`, `.%2e`, `%2e.`
+|parameter value and name
+|*accepted* (xref:#open-1[OPEN-1])
+
+|`a..`, `..c`, `v1..v2`, `x/..c`, `/files/a..b/c`, `/a/b/..config`
+|all three
+|accepted, unchanged - a name that contains two dots is not a `..` segment
+|===
+
+== Findings
+
+[#gap-1]
+=== GAP-1: a `..` segment that ends the value was accepted (medium) - closed
+
+Every traversal rule of `PatternMatchingStage` required a separator *behind* the two dots:
+`../`, `..\`, `..%2f` and their encodings. A `..` segment with the separator in front of it and
+nothing behind it matched none of them.
+
+* *URL path.* `NormalizationStage` then resolved the segment, so the pipeline returned a
+  different path than the request named: `/api/users/42/..` came back as `/api/users`. The verdict
+  depended on a trailing slash, because `/api/users/42/../` was rejected. An application that
+  routes or authorizes on the returned value while a proxy in front of it decided on the wire
+  form reaches an ancestor of a path the proxy admitted.
+* *Parameter value and name.* `widgets/..` passed. Interpolated into
+  `/api/files/${folder}/list`, it is resolved by whoever sends or receives that URL.
+
+RFC 3986 Section 5.2.4 resolves `/..` at the end of a path exactly like `/../`; the two are the
+same segment. *Closed*: a `..` segment that ends the value, with a separator in front of it, is
+rejected as `PATH_TRAVERSAL_DETECTED` by every pipeline under every preset, in the literal and
+every percent-encoded spelling of the dots and of the separator.
+
+[#gap-2]
+=== GAP-2: a `..` segment with a path parameter was accepted in a parameter value (medium) - closed
+
+`..;/..;/admin` contains neither `../` nor `..\`. A Servlet container strips a `;` path parameter
+before it resolves the path, so to Tomcat or Jetty the value is `../../admin`. The URL-path
+pipeline already rejected this spelling in `NormalizationStage`; that stage does not rewrite or
+inspect a parameter value, so the parameter pipelines accepted it at any depth. For a Java
+service that builds a back-end URL from a query value this is the article's secondary-context
+traversal in full, not limited to one level. *Closed*: a `..` segment followed by `;` or `%3b` is
+rejected as `PATH_TRAVERSAL_DETECTED` in a parameter value under every preset. A parameter name
+never admitted a `;`.
+
+[#open-1]
+=== OPEN-1: a parameter whose whole value is `..` is accepted (low) - open by decision
+
+`?id=..` passes in every spelling of the two dots. Interpolated into
+`/api/users/${id}/profile` it climbs exactly one level, to `/api/profile`. It cannot be chained:
+any separator next to the dots makes the value one of the rejected forms.
+
+It stays accepted because no separator stands next to the dots, so the component alone does not
+say that the value is a path segment, and because the OWASP Core Rule Set removed exactly this
+match from rule 930110 for the false positives it caused (see
+xref:#_what_other_implementations_do[below]). The residual risk belongs to the code that builds
+the URL: admit only what an identifier may hold, with a rule that excludes a `.` or `..` value, or
+check that the resolved target stays under the prefix it was built for. Percent-encoding the value
+does not help: `URLEncoder` leaves a period unchanged, so `..` stays `..`.
+
+[#open-2]
+=== OPEN-2: the path pipeline returns an encoded separator decoded (low) - open by decision
+
+`/files/a%2Fb` is accepted and returned as `/files/a/b`; `/files/a%5Cb` as `/files/a\b`. This is
+the article's "slash injected" row, with the difference that the same value combined with a `..`
+segment is rejected. Accepting it is deliberate: an encoded slash is legitimate path data, and
+`LegitimateSpecialCharactersDatabase` and `EdgeCaseValidURLsDatabase` hold such paths
+(`/product/ABC%2F123%2FXL`). The consequence is that the returned value can hold more segments
+than the request named, so the distinction between a separator and data is lost.
+
+It is left as it is because closing it is a policy decision with a compatibility cost, not a
+missing spelling: Spring Security's `StrictHttpFirewall` rejects `%2F` and `%5C` in a URL by
+default and lets the application allow them. A preset-bound setting of that kind is the natural
+form if the decision is taken. Until then: a caller that routes or authorizes on the returned
+path must know that it is the decoded form.
+
+=== Not a finding
+
+* *Fullwidth dots in a parameter value.* `%EF%BC%8E%EF%BC%8E%EF%BC%8Fadmin` is accepted in a
+  parameter value and returned as `．．／admin`, because parameter values are normalized with NFC,
+  which does not fold fullwidth forms. The article finds the same in every router and counts it
+  as not exploitable; a later consumer would have to apply NFKC. The URL-path pipeline, which does
+  apply NFKC, rejects it.
+* *Double encoding.* `%252F` and `%252e` are rejected under every preset, so the React Router
+  double-decode has no counterpart.
+
+== What Other Implementations Do
+
+* *RFC 3986, Section 5.2.4.* The algorithm handles "`/../` or `/..`, where `..` is a complete
+  path segment" in one step. A terminal `..` segment is not a weaker form.
+* *Spring Security, `StrictHttpFirewall`.* `isNormalized` walks the request URI, context path,
+  servlet path and path info from the end and rejects a `.` or `..` segment in any position,
+  including the last. The Javadoc says there is no way to disable the check. The same firewall
+  rejects `;`, `%2f`, `%5c`, `%2e` and `%25` in the URL by default, each behind its own setter.
+  It does not inspect parameter values.
+* *OWASP Core Rule Set, rule 930110* (paranoia level 1, applied to the request URI, the
+  arguments and the headers after URL decoding). Its history is the reason for
+  xref:#open-1[OPEN-1]:
++
+[cols="1,3,2",options="header"]
+|===
+|Version |Expression |A `..` at the end
+
+|3.3.5
+|`(?:^\|[\\/])\.\.(?:[\\/]\|$)`
+|matched, including a bare `..`
+
+|4.0.0 (unchanged in 4.10.0)
+|`(?:(?:^\|[\x5c/;])\.{2,3}[\x5c/;]\|[\x5c/;]\.{2,3}(?:[\x5c/;]\|$))`
+|matched with a separator in front; a bare `..` no longer ("avoid FP for '..' without slashes")
+
+|`main` in December 2026
+|`(?:^\|[/;\x5c])\.{2,3}[/;\x5c]`
+|not matched ("rule 930110 is not supposed to match bare '..' without (back)slashes"). The
+ end-of-value alternative is present up to 4.12.0 and absent from 4.14.0 on.
+|===
++
+The comment in the rule's source still states the intent that a separator on *either* side
+makes the dots a traversal, and lists `/..` among the forms to detect; the assembled expression
+of the current version requires the separator behind the dots. Every 4.x version treats `;` as a
+separator, which covers the `..;` form of xref:#gap-2[GAP-2].
+
+The library follows the rule set's stated intent: a separator on either side, and no match for
+a bare `..`.
+
+== Generator and Test Suite
+
+`DotDotSegmentGenerator`::
+Composes a value from three coordinates, each readable from the payload itself: the *shape*
+(`INTERIOR` - the article's form, `TERMINAL`, `PATH_PARAMETER`), the *dot spelling* (`..`,
+`%2e%2e`, `%2E%2E`, `%2e.`, `.%2e`) and the *separator* (`/`, `%2f`, `%2F`, `%5c`, `%5C`). One
+instance emits URL paths, `DotDotSegmentGenerator.ForParameterValue` emits parameter values.
+
+`DotDotSegmentGeneratorTest`::
+The contract of the generator: wire form admissible for the surface, decoded form holds a
+complete `..` segment by an oracle that shares no code with the generator, fingerprints checked
+against payloads built from known coordinates.
+
+`DotDotSegmentTraversalAttackTest`::
+* `ArticlePayloads` - the URLs and values the article publishes, under every preset.
+* `GeneratedSegments` - all 75 coordinates, under every preset, for the URL path, the parameter
+  value and the parameter name. Before the change 344 of these 900 cases failed, each because
+  a payload was accepted.
+* `Controls` - names that merely contain two dots pass unchanged.
+* `OpenByDecision` - xref:#open-1[OPEN-1] and xref:#open-2[OPEN-2], asserted as they are today.
+
+`AllGeneratorsIntegrationTest`::
+Registers both generator instances with one arm per coordinate value.
+
+== Guidance for Applications
+
+The library cannot see the request a browser sends after a traversal, and it does not know the
+sink. An application that builds a URL or a file path from a request value should therefore:
+
+. Validate the path and every parameter with the pipelines, and treat a rejection as the end of
+  the request.
+. Restrict a value that becomes a path segment to what an identifier may hold, with a rule that
+  excludes a `.` or `..` value, for example `[A-Za-z0-9_-]+`.
+. Compare the resolved target with the directory or the endpoint prefix it must stay under. This
+  and the restriction above are the defences against a bare `..` (xref:#open-1[OPEN-1]).
+. Encode a value before it is placed in a path segment, so that a separator in it stays data.
+  Encoding alone does not stop a dot segment: `URLEncoder.encode("..", UTF_8)` is `..`.
+. Not route or authorize on the returned path while another component decided on the wire form
+  (xref:#open-2[OPEN-2]).
+. In the front end, read the encoding-preserving sources the article lists, and do not render a
+  fetched response as HTML.
+
+== References
+
+=== Primary research
+
+* link:https://lab.ctbb.show/research/the-dot-dot-slash-that-frameworks-hand-you[The Dot-Dot-Slash That Frameworks Hand You: CSPT Across Every Major Frontend Framework]
+* link:https://github.com/xssdoctor/cspt_research[cspt_research] - the article's lab applications
+* link:https://nvd.nist.gov/vuln/detail/CVE-2025-59414[CVE-2025-59414] - Nuxt island payload revival
+
+=== Standards and other implementations
+
+* link:https://datatracker.ietf.org/doc/html/rfc3986#section-5.2.4[RFC 3986, Section 5.2.4 - Remove Dot Segments]
+* link:https://github.com/spring-projects/spring-security/blob/main/web/src/main/java/org/springframework/security/web/firewall/StrictHttpFirewall.java[Spring Security - StrictHttpFirewall]
+* link:https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-930-APPLICATION-ATTACK-LFI.conf[OWASP Core Rule Set - REQUEST-930-APPLICATION-ATTACK-LFI]
+* link:https://cwe.mitre.org/data/definitions/22.html[CWE-22: Improper Limitation of a Pathname to a Restricted Directory]
+* link:https://cwe.mitre.org/data/definitions/23.html[CWE-23: Relative Path Traversal]
+* link:https://cwe.mitre.org/data/definitions/918.html[CWE-918: Server-Side Request Forgery]
+
+=== Library sources
+
+* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/PatternMatchingStage.java[PatternMatchingStage] - the traversal rules, including the one added here
+* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/NormalizationStage.java[NormalizationStage] - dot-segment resolution for URL paths
+* link:../../../cui-http-core/src/test/java/de/cuioss/http/security/generators/encoding/DotDotSegmentGenerator.java[DotDotSegmentGenerator]
+* link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/DotDotSegmentTraversalAttackTest.java[DotDotSegmentTraversalAttackTest]
+* xref:../../adr/0028-A_dot-dot_segment_is_traversal_whichever_side_its_separator_stands_on.adoc[ADR-0028]

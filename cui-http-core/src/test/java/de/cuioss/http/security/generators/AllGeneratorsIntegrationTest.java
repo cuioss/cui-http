@@ -172,6 +172,27 @@ class AllGeneratorsIntegrationTest {
      */
     private static final Map<String, Predicate<String>> LINE_BREAK_MUTATION_ARMS = lineBreakMutationArms();
 
+    /**
+     * One arm per {@link DotDotSegmentGenerator.Shape}, {@link DotDotSegmentGenerator.DotSpelling}
+     * and {@link DotDotSegmentGenerator.Separator} of {@link DotDotSegmentGenerator}, derived from
+     * the enums.
+     */
+    private static final Map<String, Predicate<String>> DOT_DOT_SEGMENT_ARMS = dotDotSegmentArms();
+
+    private static Map<String, Predicate<String>> dotDotSegmentArms() {
+        Map<String, Predicate<String>> arms = new HashMap<>();
+        for (DotDotSegmentGenerator.Shape shape : DotDotSegmentGenerator.Shape.values()) {
+            arms.put("shape " + shape, value -> DotDotSegmentGenerator.shapeOf(value) == shape);
+        }
+        for (DotDotSegmentGenerator.DotSpelling dotSpelling : DotDotSegmentGenerator.DotSpelling.values()) {
+            arms.put("dots " + dotSpelling, value -> DotDotSegmentGenerator.dotSpellingOf(value) == dotSpelling);
+        }
+        for (DotDotSegmentGenerator.Separator separator : DotDotSegmentGenerator.Separator.values()) {
+            arms.put("separator " + separator, value -> DotDotSegmentGenerator.separatorOf(value) == separator);
+        }
+        return Map.copyOf(arms);
+    }
+
     private static Map<String, Predicate<String>> crlfDesyncArms() {
         Map<String, Predicate<String>> arms = new HashMap<>();
         for (LineBreak lineBreak : LineBreak.values()) {
@@ -285,6 +306,13 @@ class AllGeneratorsIntegrationTest {
                                 "double-encoded", value -> value.contains("%252e%252e"),
                                 "null-byte", value -> value.contains("%00")),
                         always(Verdict.REJECTED), through(AllGeneratorsIntegrationTest::pathPipeline)),
+                strings(DotDotSegmentGenerator.class, DotDotSegmentGenerator::new, DRAWS,
+                        DOT_DOT_SEGMENT_ARMS, always(Verdict.REJECTED),
+                        through(AllGeneratorsIntegrationTest::pathPipeline)),
+                strings(DotDotSegmentGenerator.ForParameterValue.class,
+                        DotDotSegmentGenerator.ForParameterValue::new, DRAWS,
+                        DOT_DOT_SEGMENT_ARMS, always(Verdict.REJECTED),
+                        through(AllGeneratorsIntegrationTest::parameterPipeline)),
                 strings(UnicodeAttackGenerator.class, UnicodeAttackGenerator::new, DRAWS,
                         Map.of("right-to-left-override", value -> value.indexOf(RIGHT_TO_LEFT_OVERRIDE) >= 0,
                                 "zero-width-space", value -> value.indexOf(ZERO_WIDTH_SPACE) >= 0,
