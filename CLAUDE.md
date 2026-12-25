@@ -153,6 +153,8 @@ Validators are:
 
 ## Git Workflow
 
+**Scope**: the manual workflow below applies to ad-hoc (non-plan-marshall) changes only. Work executed through plan-marshall (`/plan-marshall` plans) is governed by the plan-marshall configuration (`.plan/marshal.json` and the per-plan execution manifest), including its merge behaviour. A `/land-spec` run (`.claude/skills/land-spec/SKILL.md`), which the user starts with the spec path to implement one staged orchestrator spec, is plan-marshall work in this sense: it merges through the merge queue without a manual approval prompt once its gates hold, not under the ad-hoc approval of step 7.
+
 All cuioss repositories have branch protection on `main`. Direct pushes to `main` are never allowed. Always use this workflow:
 
 1. Create a feature branch: `git checkout -b <branch-name>`
