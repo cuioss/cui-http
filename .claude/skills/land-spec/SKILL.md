@@ -146,7 +146,9 @@ although every step succeeded, and the command after it is then not run: read th
    is. When that last green run rewrote nothing and you commit the tree it left, it stands for the full verify of
    `CLAUDE.md`, _Build Commands_: the profile adds the license headers, OpenRewrite and a Javadoc check to `verify` and skips no test, so it
    compiled and tested that tree. When the tree you commit is not the one it left, as after a reverted churn, build it
-   with `"verify"`: the run compiled and tested another tree. Both green on what you commit. Commit your change before
+   with `"verify"`: the run compiled and tested another tree. That is also the exit when a green run keeps rewriting
+   only files the branch did not author: do not wait for a run that rewrites nothing, revert that churn once more and
+   pass `"verify"` on the tree you commit. Both green on what you commit. Commit your change before
    each run, so that `git status` shows only what the gate rewrote. Whether a run rewrote a file is read from
    `git status` in the worktree, after every run of this gate and before the push: a green run has reindented a single
    wrapped line of a test, and a head pushed without that rewrite costs one more push and one more run of the checks. A
@@ -232,7 +234,9 @@ although every step succeeded, and the command after it is then not run: read th
    from a release cut until its run completes, because the Release workflow writes its own commits to `main`, and the
    hold opens at the enqueue of the release pull request (`.claude/skills/release/SKILL.md`; nothing enforces it). If a
    Release run is queued or in progress (`gh run list --workflow release`), or a pull request that changes the version
-   in `.github/project.yml` is in the merge queue, do not enqueue: stop and tell the user. Then
+   in `.github/project.yml` is in the merge queue, do not enqueue: stop and tell the user. The check and the enqueue
+   are two steps, so read the queue once more right after the enqueue: if such a pull request now stands ahead of
+   yours, tell the user at once, since yours can merge while its Release run is in progress. Then
    `ci pr merge-queue --pr-number <N>` and `ci pr wait-for-queue-settle --pr-number <N> --timeout 540`, until it settles
    `merged`. A `settle: timeout` with the pull request still in the queue is no failure, another pull request may be
    ahead of it: call it again. Confirm with `ci pr view` that the state reads `merged` with a merge commit. If the queue
