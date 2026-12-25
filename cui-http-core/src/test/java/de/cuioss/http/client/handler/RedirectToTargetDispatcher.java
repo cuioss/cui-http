@@ -26,12 +26,13 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Answers every GET below {@link #BASE} with a {@code 302} to a target the test names.
+ * A dispatcher that answers every GET below {@link #BASE} with a {@code 302} to a target the test
+ * names.
  * <p>
  * {@link #PATH_AT_ONCE} redirects at once. {@link #PATH_HELD} holds the redirect response back
  * until the test releases it, so a test can act while the first hop is still waiting for it.
  */
-public final class RedirectToTargetDispatcher implements ModuleDispatcherElement {
+public final class RedirectToTargetDispatcher {
 
     public static final String BASE = "/redirecting";
 
@@ -45,6 +46,8 @@ public final class RedirectToTargetDispatcher implements ModuleDispatcherElement
     private final CountDownLatch heldRequestArrived = new CountDownLatch(1);
 
     private final CountDownLatch releaseHeld = new CountDownLatch(1);
+
+    private final ModuleDispatcherElement element = new Element();
 
     private volatile String target = "";
 
@@ -63,28 +66,41 @@ public final class RedirectToTargetDispatcher implements ModuleDispatcherElement
         target = targetUrl;
     }
 
-    @Override
-    public Optional<MockResponse> handleGet(RecordedRequest request) {
-        if (request.getUrl().encodedPath().endsWith(PATH_HELD)) {
-            heldRequestArrived.countDown();
-            try {
-                if (!releaseHeld.await(MAX_HOLD_SECONDS, TimeUnit.SECONDS)) {
-                    return Optional.of(new MockResponse.Builder().code(503).build());
+    /** The dispatcher element to hand to the mock server. */
+    public ModuleDispatcherElement element() {
+        return element;
+    }
+
+    /**
+     * Implements the interface of the library in a nested class: on a top-level class of this
+     * null-marked package the analysis reported the {@code @NonNull} that the interface declares
+     * as redundant, on a method that carried no annotation of its own.
+     */
+    private final class Element implements ModuleDispatcherElement {
+
+        @Override
+        public Optional<MockResponse> handleGet(RecordedRequest request) {
+            if (request.getUrl().encodedPath().endsWith(PATH_HELD)) {
+                heldRequestArrived.countDown();
+                try {
+                    if (!releaseHeld.await(MAX_HOLD_SECONDS, TimeUnit.SECONDS)) {
+                        return Optional.of(new MockResponse.Builder().code(503).build());
+                    }
+                } catch (InterruptedException _) {
+                    Thread.currentThread().interrupt();
                 }
-            } catch (InterruptedException _) {
-                Thread.currentThread().interrupt();
             }
+            return Optional.of(new MockResponse.Builder().code(302).addHeader("Location", target).build());
         }
-        return Optional.of(new MockResponse.Builder().code(302).addHeader("Location", target).build());
-    }
 
-    @Override
-    public String getBaseUrl() {
-        return BASE;
-    }
+        @Override
+        public String getBaseUrl() {
+            return BASE;
+        }
 
-    @Override
-    public Set<HttpMethodMapper> supportedMethods() {
-        return Set.of(HttpMethodMapper.GET);
+        @Override
+        public Set<HttpMethodMapper> supportedMethods() {
+            return Set.of(HttpMethodMapper.GET);
+        }
     }
 }

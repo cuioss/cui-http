@@ -80,7 +80,7 @@ class HttpHandlerCancellationTest {
     }
 
     public ModuleDispatcherElement getModuleDispatcher() {
-        return dispatcher;
+        return dispatcher.element();
     }
 
     /** The ways a caller derives a stage from the future of {@code sendAsync}. */

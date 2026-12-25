@@ -124,7 +124,7 @@ class HttpAdapterCancellationTest {
     }
 
     public ModuleDispatcherElement getModuleDispatcher() {
-        return dispatcher;
+        return dispatcher.element();
     }
 
     public ModuleDispatcherElement getUnavailableDispatcher() {
