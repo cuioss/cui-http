@@ -41,6 +41,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiPredicate;
 import java.util.regex.Pattern;
 
@@ -105,12 +106,35 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>URI must be valid and convertible to URL (validated at build time)</li>
  *   <li>SSL context created automatically for HTTPS if not provided</li>
- *   <li>Default timeout: 10 seconds for both connection and read</li>
+ *   <li>Default timeout: 10 seconds for both connection and read. The read timeout is not a bound
+ *       for a whole exchange on every Java version; see <a href="#read-timeout">What the read
+ *       timeout covers</a>.</li>
  *   <li>Schemeless string URLs default to HTTPS</li>
  *   <li>Redirects are followed by {@link #send} / {@link #sendAsync}, each hop revalidated against
  *       the configured {@link RedirectPolicy} first; same-origin only by default. See
  *       <a href="#redirect-policy">Redirect policy</a>.</li>
  * </ul>
+ *
+ * <h3 id="read-timeout">What the read timeout covers</h3>
+ * <p>{@code readTimeoutSeconds} is applied in exactly one place: {@link #requestBuilder()} sets it as
+ * the request timeout of the JDK request ({@link HttpRequest.Builder#timeout(Duration)}). The JDK
+ * client starts that timer anew for every request it sends, so each redirect hop gets the full
+ * time, and which part of a hop the timer covers depends on the Java version:</p>
+ * <ul>
+ *   <li><b>Up to Java 25</b> it bounds the time from sending the request until the response
+ *       <em>headers</em> have arrived. Reading the body is not covered: against a server that sent
+ *       the headers and then nothing, a request with a read timeout of one second was still waiting
+ *       three seconds after it began (measured on Java 25.0.3).</li>
+ *   <li><b>From Java 26</b> it also bounds reading the body: the same request failed after one
+ *       second with a {@link java.net.http.HttpTimeoutException} (measured on Java 26.0.2 and
+ *       27.0.1).</li>
+ * </ul>
+ * <p>So on Java 25 and earlier, {@link #send(HttpRequest, HttpResponse.BodyHandler)} can block
+ * without end and the future of {@link #sendAsync(HttpRequest, HttpResponse.BodyHandler)} can stay
+ * incomplete without end when a body stalls. A caller that needs a bound for the whole exchange on
+ * every Java version uses a deadline: {@code HttpAdapter.withDeadline(...)} or the
+ * {@code *Blocking} methods of {@code HttpAdapter} that take one, or — on this class — cancels the
+ * future of {@code sendAsync}.</p>
  *
  * <h3 id="redirect-policy">Redirect policy</h3>
  * <p>The JDK client this handler owns stays on {@link HttpClient.Redirect#NEVER} and never follows a
@@ -253,6 +277,15 @@ public final class HttpHandler implements AutoCloseable {
      * is embedded in an exception message.
      */
     private static final Pattern CONTROL_CHARACTERS = Pattern.compile("[\\x00-\\x1F\\x7F-\\x9F]");
+
+    /** The query string and the fragment of a target: everything from its first {@code ?} or {@code #}. */
+    private static final Pattern QUERY_OR_FRAGMENT = Pattern.compile("[?#].*", Pattern.DOTALL);
+
+    /**
+     * The user information of a target's authority: what stands between the {@code //} that opens
+     * the authority and the last {@code @} before the path begins. Group 1 is the part to keep.
+     */
+    private static final Pattern USER_INFORMATION = Pattern.compile("^([^/]*//)[^/]*@");
 
     /** Placeholder substituted for each neutralized control character. */
     private static final String CONTROL_CHARACTER_PLACEHOLDER = "?";
@@ -474,7 +507,9 @@ public final class HttpHandler implements AutoCloseable {
 
     /**
      * Creates a pre-configured {@link HttpRequest.Builder} for the URI contained in this handler.
-     * The builder is configured with the read timeout from this handler.
+     * The builder is configured with the read timeout from this handler, as the request timeout of
+     * the JDK request. This is the only place the read timeout is applied; see
+     * <a href="#read-timeout">What the read timeout covers</a> for the part of an exchange it bounds.
      *
      * @return A pre-configured {@link HttpRequest.Builder}
      */
@@ -587,6 +622,17 @@ public final class HttpHandler implements AutoCloseable {
      * by the {@link CompletableFuture} contract, which
      * {@code HttpErrorCategory.fromException} unwraps).
      * </p>
+     * <p>
+     * The returned future is cancellable, and cancelling it reaches the exchange on every hop: the
+     * JDK request of the hop in flight is cancelled, and a redirect whose hop has ended is not
+     * followed any more. A hop that is being submitted at the very moment of the cancellation may
+     * still go out; it is cancelled as soon as it has been submitted. For a cancelled request the JDK client closes the connection (HTTP/1.1) or resets the stream (HTTP/2), without
+     * a guarantee about the moment. This holds while the body handler is still receiving the
+     * response body, so it is what lets a caller give up on a body that stalls after the headers. A
+     * body handler that hands out a stream, such as
+     * {@link HttpResponse.BodyHandlers#ofInputStream()}, completes the future with the headers;
+     * there is nothing left to cancel then, and the caller closes the stream.
+     * </p>
      *
      * @param <R>         the response body type
      * @param request     the request to send; its URI is the first hop's origin
@@ -601,27 +647,71 @@ public final class HttpHandler implements AutoCloseable {
      * @since 2.2
      */
     public <R> CompletableFuture<HttpResponse<R>> sendAsync(HttpRequest request, HttpResponse.BodyHandler<R> bodyHandler) {
-        return sendAsyncHop(request, discardingIntermediateBodies(bodyHandler), 0);
+        CompletableFuture<HttpResponse<R>> exchange = new CompletableFuture<>();
+        // Holds a finished future until the first hop is published, so there is always one to cancel.
+        AtomicReference<CompletableFuture<?>> inFlight = new AtomicReference<>(
+                CompletableFuture.completedFuture(null));
+        // Completing the exchange in any way, a cancellation included, tears down the hop that is
+        // still running. After a normal completion that hop is done and the cancel changes nothing.
+        exchange.whenComplete((_, _) -> inFlight.get().cancel(true));
+        sendAsyncHop(new AsyncExchange<>(exchange, inFlight, discardingIntermediateBodies(bodyHandler)), request, 0);
+        return exchange;
     }
 
     /**
-     * Recursive async hop step: send, then either complete with the terminal response or compose the
-     * next hop. Recursion via {@code thenCompose} rather than iteration keeps the whole chain
-     * non-blocking.
-     * <p>
-     * {@code hopHandler} is the already-wrapped handler produced by
-     * {@link #discardingIntermediateBodies(HttpResponse.BodyHandler)} — wrapping happens once in
-     * {@link #sendAsync(HttpRequest, HttpResponse.BodyHandler)} and the same instance is threaded
-     * through every hop, so no recursion step re-wraps it.
+     * What every hop of one asynchronous exchange shares.
+     *
+     * @param <R>        the response body type
+     * @param result     the caller-facing future, completed with the terminal response or the failure
+     * @param inFlight   the hop a completion of {@code result} must cancel
+     * @param hopHandler the body handler, already wrapped by
+     *                   {@link #discardingIntermediateBodies(HttpResponse.BodyHandler)}
      */
-    private <R> CompletableFuture<HttpResponse<R>> sendAsyncHop(HttpRequest request,
-            HttpResponse.BodyHandler<R> hopHandler, int hopsFollowed) {
-        return httpClient.sendAsync(request, hopHandler).thenCompose(response -> {
-            HttpRequest next = nextHop(request, response, hopsFollowed);
-            return next == null
-                    ? CompletableFuture.completedFuture(response)
-                    : sendAsyncHop(next, hopHandler, hopsFollowed + 1);
-        });
+    private record AsyncExchange<R>(CompletableFuture<HttpResponse<R>> result,
+    AtomicReference<CompletableFuture<?>> inFlight, HttpResponse.BodyHandler<R> hopHandler) {
+    }
+
+    /**
+     * Recursive async hop step: send, then either complete the exchange with the terminal response
+     * or issue the next hop from the completion callback. Recursion from the callback rather than
+     * iteration keeps the whole chain non-blocking.
+     * <p>
+     * Each hop is published in {@link AsyncExchange#inFlight()} before its outcome is awaited, so a
+     * cancellation of the caller-facing future reaches the request that is running at that moment.
+     * Composing the hops with {@code thenCompose} would not do that for every hop: a future derived
+     * from the one the JDK client returns passes a cancellation on to the request it was created
+     * for, which is the first hop, and not to a hop issued later. The exchange may have been
+     * completed before the hop was published, in which case its completion callback has already run
+     * and could not see this hop; the check after the publication closes that window.
+     */
+    private <R> void sendAsyncHop(AsyncExchange<R> exchange, HttpRequest request, int hopsFollowed) {
+        CompletableFuture<HttpResponse<R>> hop = httpClient.sendAsync(request, exchange.hopHandler());
+        exchange.inFlight().set(hop);
+        if (exchange.result().isDone()) {
+            hop.cancel(true);
+        }
+        // The stage thenAccept returns fails both when the hop failed and when continueAfterHop
+        // threw - a refusal raised by nextHop, or a next hop that could not be started - so every
+        // failure reaches the exchange and none is lost in a callback whose result nobody reads.
+        // A dependent stage reports each of them as a CompletionException around the cause, which
+        // is the shape the caller-facing future has always had.
+        hop.thenAccept(response -> continueAfterHop(exchange, request, response, hopsFollowed))
+                .exceptionally(throwable -> {
+                    exchange.result().completeExceptionally(throwable);
+                    return null;
+                });
+    }
+
+    /** Completes the exchange with a terminal response, or issues the next hop. */
+    private <R> void continueAfterHop(AsyncExchange<R> exchange, HttpRequest request, HttpResponse<R> response,
+            int hopsFollowed) {
+        HttpRequest next = nextHop(request, response, hopsFollowed);
+        if (next == null) {
+            exchange.result().complete(response);
+        } else if (!exchange.result().isDone()) {
+            // An exchange that has ended meanwhile, by a cancellation above all, follows no redirect.
+            sendAsyncHop(exchange, next, hopsFollowed + 1);
+        }
     }
 
     /**
@@ -689,14 +779,15 @@ public final class HttpHandler implements AutoCloseable {
         if (!FOLLOWABLE_STATUS_CODES.contains(response.statusCode())) {
             return null;
         }
-        String location = response.headers().firstValue(HEADER_LOCATION).orElse(null);
-        if (MoreStrings.isBlank(location)) {
+        Optional<String> location = response.headers().firstValue(HEADER_LOCATION)
+                .filter(value -> !MoreStrings.isBlank(value));
+        if (location.isEmpty()) {
             // A followable status is not required to carry a usable Location; without one there is
             // no target to validate, so the response surfaces verbatim.
             return null;
         }
         URI currentUri = request.uri();
-        URI target = resolveTarget(currentUri, location);
+        URI target = resolveTarget(currentUri, location.get());
 
         // The policy is consulted before the hop counter: a refused target is reported as the
         // refusal it is, never masked as an exhausted budget.
@@ -722,8 +813,8 @@ public final class HttpHandler implements AutoCloseable {
      * and {@link RedirectPolicy.RedirectRefusal#MALFORMED_LOCATION} as the reason. Behaviour is
      * unchanged in substance — the hop is not taken either way — but the failure is now typed,
      * classifies as the non-retryable {@code CONFIGURATION_ERROR}, and carries the offending value,
-     * bounded in length and with control characters neutralized via {@link #sanitizeForMessage(String)}
-     * before it is embedded in the message.
+     * without its query string, bounded in length and with control characters neutralized via
+     * {@link #targetForMessage(String)} before it is embedded in the message.
      *
      * @param currentUri the URI the redirect response was received from
      * @param location   the non-blank {@code Location} header value
@@ -736,39 +827,67 @@ public final class HttpHandler implements AutoCloseable {
         } catch (IllegalArgumentException e) {
             throw new RedirectNotAllowedException(currentUri, null,
                     RedirectPolicy.RedirectRefusal.MALFORMED_LOCATION,
-                    "Refusing to follow redirect from " + sanitizeForMessage(currentUri.toString())
-                            + ": malformed Location '" + sanitizeForMessage(location) + "': "
+                    "Refusing to follow redirect from " + targetForMessage(currentUri.toString())
+                            + ": malformed Location '" + targetForMessage(location) + "': "
                             + RedirectPolicy.RedirectRefusal.MALFORMED_LOCATION, e);
         }
     }
 
     /**
-     * Neutralizes a remote-controlled value before it is spliced into an exception message that a
-     * caller may log verbatim (e.g. via {@code throwable.getMessage()} in a {@code .exceptionally()}
-     * handler). Bounds the value's length — appending {@value #TRUNCATION_MARKER} when it is cut, so
-     * a reader can tell the value was truncated rather than reading one that quietly ends early — and
-     * replaces every C0/C1 control character (including CR, LF and TAB) with a single visible
-     * placeholder, so unbounded, unescaped external content can never shape a log line's structure or
-     * size.
+     * Neutralizes a remote-controlled value before it is spliced into an exception message, a log
+     * record or the message of a failure result. Bounds the value's length — appending
+     * {@value #TRUNCATION_MARKER} when it is cut, so a reader can tell the value was truncated rather
+     * than reading one that quietly ends early — and replaces every C0/C1 control character
+     * (including ESC, BEL, CR, LF and TAB) with a single visible placeholder, so unbounded, unescaped
+     * external content can never shape a log line's structure or size.
      *
      * <p>
-     * Package-private (rather than {@code private}) for two reasons: {@link RedirectNotAllowedException}
-     * — same package — calls it to bound the {@code from}/{@code to} values it embeds in every refusal
-     * message, not only the {@code MALFORMED_LOCATION} one this class builds directly; and the
-     * neutralization logic is directly unit-testable, which matters because the JDK {@code HttpClient}
-     * collapses an embedded {@code TAB} in a received header value to a single space before this class
-     * ever sees it (RFC 7230 optional-whitespace folding), so a real {@code Location} header cannot
-     * carry a control character through the wire for an end-to-end assertion — see
-     * {@code HttpHandlerRedirectTest}.
+     * Public so that every part of the client that reports the text of a failed exchange uses one
+     * definition: this class and {@link RedirectNotAllowedException} for the redirect refusals, and
+     * {@code ETagAwareHttpAdapter} for the log records HTTP-108, HTTP-114, HTTP-200 and HTTP-201 and
+     * the message of the failure result. The neutralization logic is also directly unit-testable,
+     * which matters because the JDK {@code HttpClient} collapses an embedded {@code TAB} in a received
+     * header value to a single space before this class ever sees it (RFC 7230 optional-whitespace
+     * folding), so a real {@code Location} header cannot carry a control character through the wire
+     * for an end-to-end assertion — see {@code HttpHandlerRedirectTest}.
      *
-     * @param value the untrusted, non-null value to neutralize
+     * <pre>{@code
+     * // "Connection reset?? by peer" - ESC and LF replaced, at most 256 characters kept
+     * String safe = HttpHandler.sanitizeForMessage(exception.getMessage());
+     * }</pre>
+     *
+     * @param value the untrusted value to neutralize; {@code null} — an exception without a message —
+     *              is reported as the text {@code "null"}
      * @return the sanitized value, safe to embed verbatim in a message
+     * @since 3.4
      */
-    static String sanitizeForMessage(String value) {
-        String bounded = value.length() > MAX_SANITIZED_VALUE_LENGTH
-                ? value.substring(0, MAX_SANITIZED_VALUE_LENGTH) + TRUNCATION_MARKER
-                : value;
+    public static String sanitizeForMessage(@Nullable String value) {
+        String text = String.valueOf(value);
+        String bounded = text.length() > MAX_SANITIZED_VALUE_LENGTH
+                ? text.substring(0, MAX_SANITIZED_VALUE_LENGTH) + TRUNCATION_MARKER
+                : text;
         return CONTROL_CHARACTERS.matcher(bounded).replaceAll(CONTROL_CHARACTER_PLACEHOLDER);
+    }
+
+    /**
+     * Prepares a request or redirect target for a message or a log record: the query string, the
+     * fragment and the user information are left out, and the rest passes through
+     * {@link #sanitizeForMessage(String)}.
+     * <p>
+     * A query string is where a target carries what must not reach a log — an access token, a
+     * signature, a session identifier — and a redirect target is chosen by the remote peer. The
+     * fragment goes with the query because an OAuth implicit-flow redirect carries its token there,
+     * and the user information ({@code user:password@}) is a credential by definition. Scheme, host,
+     * port and path are enough to tell which hop a message is about. The exception that reports a
+     * refusal still returns the complete URIs from its accessors.
+     *
+     * @param target the target as text: a URI, or a {@code Location} value that did not parse as one
+     * @return the target up to, and not including, its first {@code ?} or {@code #}, without the
+     *         user information of its authority, sanitized
+     */
+    static String targetForMessage(String target) {
+        String withoutQuery = QUERY_OR_FRAGMENT.matcher(target).replaceFirst("");
+        return sanitizeForMessage(USER_INFORMATION.matcher(withoutQuery).replaceFirst("$1"));
     }
 
     /**
@@ -860,14 +979,18 @@ public final class HttpHandler implements AutoCloseable {
             HttpResponse<Void> response = send(request, HttpResponse.BodyHandlers.discarding());
             return HttpStatusFamily.fromStatusCode(response.statusCode());
         } catch (RedirectNotAllowedException e) {
-            LOGGER.warn(HttpLogMessages.WARN.REDIRECT_REFUSED, e.getFrom(), e.getTo(), e.getReason());
+            URI refusedTarget = e.getTo();
+            LOGGER.warn(HttpLogMessages.WARN.REDIRECT_REFUSED, targetForMessage(e.getFrom().toString()),
+                    refusedTarget == null ? null : targetForMessage(refusedTarget.toString()), e.getReason());
             return HttpStatusFamily.UNKNOWN;
         } catch (IOException e) {
-            LOGGER.warn(e, HttpLogMessages.WARN.HTTP_PING_IO_ERROR, uri, e.getMessage());
+            LOGGER.warn(e, HttpLogMessages.WARN.HTTP_PING_IO_ERROR, targetForMessage(uri.toString()),
+                    sanitizeForMessage(e.getMessage()));
             return HttpStatusFamily.UNKNOWN;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            LOGGER.warn(HttpLogMessages.WARN.HTTP_PING_INTERRUPTED, uri, e.getMessage());
+            LOGGER.warn(HttpLogMessages.WARN.HTTP_PING_INTERRUPTED, targetForMessage(uri.toString()),
+                    sanitizeForMessage(e.getMessage()));
             return HttpStatusFamily.UNKNOWN;
         }
     }
@@ -1131,6 +1254,14 @@ public final class HttpHandler implements AutoCloseable {
          * <p>
          * If not set, a default timeout of 10 seconds will be used.
          * </p>
+         * <p>
+         * The value becomes the request timeout of every JDK request built by
+         * {@link HttpHandler#requestBuilder()}. Up to Java 25 that bounds the wait for the response
+         * headers only, so a call without a deadline can wait without end when the body stalls
+         * after them; from Java 26 it bounds the body as well. It is never a bound for a whole
+         * exchange with redirects, because every hop gets the full time. See
+         * <a href="HttpHandler.html#read-timeout">What the read timeout covers</a>.
+         * </p>
          *
          * @param readTimeoutSeconds The read timeout in seconds.
          *                          Must be positive.
@@ -1369,7 +1500,7 @@ public final class HttpHandler implements AutoCloseable {
                         + resolvedUri + "; an http handler establishes no TLS connection, so the supplied TLS floor "
                         + "would never be used. Either use an https:// URI or drop the tlsVersions(...).");
             }
-            LOGGER.warn(HttpLogMessages.WARN.INSECURE_HTTP_CONNECTION, resolvedUri);
+            LOGGER.warn(HttpLogMessages.WARN.INSECURE_HTTP_CONNECTION, targetForMessage(resolvedUri.toString()));
             // For HTTP, no SSL context needed
             return new HttpHandler(resolvedUri, verifiedUrl, actualConnectionTimeoutSeconds, actualReadTimeoutSeconds,
                     resolvedRedirectPolicy);
@@ -1397,7 +1528,8 @@ public final class HttpHandler implements AutoCloseable {
         private SSLContext resolveHttpsSecureContext(SecureSSLContextProvider provider, URI resolvedUri) {
             if (!verifyHostname) {
                 SSLContext relaxedContext = provider.createHostnameRelaxedSSLContext();
-                LOGGER.warn(HttpLogMessages.WARN.HOSTNAME_VERIFICATION_DISABLED, resolvedUri);
+                LOGGER.warn(HttpLogMessages.WARN.HOSTNAME_VERIFICATION_DISABLED,
+                        targetForMessage(resolvedUri.toString()));
                 return relaxedContext;
             }
             boolean discardStaleRelaxedContext = !sslContextCallerSupplied && derivedSslContextRelaxed;

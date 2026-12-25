@@ -32,17 +32,17 @@ LogMessages Classes:
 |HTTP-106
 |Handler
 |IO error while pinging URI %s: %s
-|Logged when IOException occurs during HTTP ping operation. Parameters: URI being pinged, error message.
+|Logged when IOException occurs during HTTP ping operation. Parameters: URI being pinged, as a target; error message, sanitised (see <<failure-text>>).
 
 |HTTP-107
 |Handler
 |Interrupted while pinging URI %s: %s
-|Logged when thread is interrupted during HTTP ping operation. Parameters: URI being pinged, error message. Note: Not tested due to complexity of reliably triggering InterruptedException.
+|Logged when thread is interrupted during HTTP ping operation. Parameters: URI being pinged, as a target; error message, sanitised (see <<failure-text>>).
 
 |HTTP-108
 |Adapter
 |Failed to serialize request body for %s request: %s
-|Logged when serializing a request body via the configured request converter fails. Parameters: HTTP method, error message.
+|Logged when serializing a request body via the configured request converter fails. Parameters: HTTP method; error message, sanitised (see <<failure-text>>).
 
 |HTTP-110
 |Retry
@@ -67,22 +67,22 @@ LogMessages Classes:
 |HTTP-114
 |Adapter
 |Network error during %s request: %s
-|Logged when a network error occurs during an HTTP request. Parameters: HTTP method, error message.
+|Logged when a network error occurs during an HTTP request. Parameters: HTTP method; error message, sanitised (see <<failure-text>>). The failure result of the request carries the same sanitised text.
 
 |HTTP-115
 |Handler
 |Using cleartext HTTP for %s (allowInsecureHttp=true); data is transmitted unencrypted
-|Logged when a cleartext HTTP handler is built under the allowInsecureHttp opt-in. Parameters: URI.
+|Logged when a cleartext HTTP handler is built under the allowInsecureHttp opt-in. Parameters: URI, as a target (see <<failure-text>>).
 
 |HTTP-116
 |Handler
 |TLS hostname verification disabled for %s (verifyHostname=false); certificate chain validation remains enforced
-|Logged when an HTTPS handler is built under the verifyHostname(false) opt-in. Parameters: URI.
+|Logged when an HTTPS handler is built under the verifyHostname(false) opt-in. Parameters: URI, as a target (see <<failure-text>>).
 
 |HTTP-117
 |Handler
 |Refusing to follow redirect from %s to %s: %s
-|Logged when a redirect hop is refused by the handler's RedirectPolicy and therefore not followed. Parameters: source URI, refused target URI, refusal reason.
+|Logged when a redirect hop is refused by the handler's RedirectPolicy and therefore not followed. Parameters: source URI and refused target URI, each as a target (see <<failure-text>>); refusal reason.
 |===
 
 === ERROR Level (200-299)
@@ -94,13 +94,37 @@ LogMessages Classes:
 |HTTP-200
 |Adapter
 |Configuration error during %s request: %s
-|Logged when a configuration error prevents an HTTP request from being executed. Parameters: HTTP method, error message.
+|Logged when a configuration error prevents an HTTP request from being executed. Parameters: HTTP method; error message, sanitised (see <<failure-text>>). A refused redirect is reported here by an adapter; its message names source and target as targets. The failure result of the request carries the same sanitised text.
 
 |HTTP-201
 |Adapter
 |Failed to build HTTP request for %s: %s
-|Logged when building an HTTP request fails. Parameters: HTTP method, error message.
+|Logged when building an HTTP request fails. Parameters: HTTP method; error message, sanitised (see <<failure-text>>).
 |===
+
+[#failure-text]
+=== Failure Text in HttpLogMessages
+
+The error message of HTTP-106, HTTP-107, HTTP-108, HTTP-114, HTTP-200 and HTTP-201 is the message of
+an exception. A remote peer, or the path to it, can decide that text, so it is written through
+`HttpHandler.sanitizeForMessage(String)`:
+
+* At most 256 characters are kept. A longer text is cut and ends in `...[truncated]`.
+* Every C0 and C1 control character, and DEL, is replaced by `?`. That includes escape (U+001B),
+  bell (U+0007), carriage return, line feed and tab, so the text cannot start a new log line or
+  send a terminal control sequence.
+* An exception without a message is written as `null`.
+
+A request or redirect target (HTTP-106, HTTP-107, HTTP-115, HTTP-116, HTTP-117, and the redirect
+refusal inside HTTP-200) is written without the parts that can carry a credential, and is then
+sanitised in the same way:
+
+* The query string and the fragment are left out: the target ends before its first `?` or `#`.
+* The user information of the authority (`user:password@`) is left out.
+
+Scheme, host, port and path stay.
+
+The stack trace that HTTP-106 attaches is the exception itself and is not sanitised.
 
 == ForwardedLogMessages
 
