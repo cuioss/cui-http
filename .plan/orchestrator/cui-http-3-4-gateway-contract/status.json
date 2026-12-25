@@ -7,6 +7,11 @@
       "id": "WS-01",
       "slug": "gateway-contract",
       "status": "active"
+    },
+    {
+      "id": "WS-02",
+      "slug": "client-hardening",
+      "status": "active"
     }
   ],
   "metadata": {

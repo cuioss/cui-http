@@ -16,12 +16,20 @@ stripping to the caller. cui-http 3.3 fixes none of them. This epic adds the mis
 API Sheriff can delete its hand-written path guard. Done means both plans landed, 3.4 is on Maven Central, and
 the API Sheriff epic `quality-report-2026-12` has been told so.
 
+The Token-Sheriff quality review of 2026-12 (Token-Sheriff `doc/quality-report/`, revision `ea244474`) traced two
+further gaps to this library, both in the HTTP client packages: a blocking call has no deadline for the whole
+exchange (findings VS-1, VS-33, CL-2 there), and the adapter logs the text of a failed exchange as it arrived
+(VS-10). They ride the same 3.4 as WS-02 / PLAN-03. Done therefore means all three plans landed.
+
 ## Queue annotations
 
 - PLAN-01 — carries the route-authorisation escape (API Sheriff QR-003) and the decode/re-encode defects
   (QR-011, QR-012, QR-017, QR-047, QR-052, QR-188). Run first.
 - PLAN-02 — carries QR-035, QR-194, QR-073 and QR-130. Shares five files with PLAN-01; expect the overlap
-  question when both are emitted in one round.
+  question when both are emitted in one round. Held back by the operator on 2026-12-25 until PLAN-01 landed.
+- PLAN-03 — carries the cui-http side of Token-Sheriff VS-1, VS-33, CL-2 (no deadline for an exchange) and VS-10
+  (unsanitised failure text in HTTP-114, HTTP-200 and the failure result). Shares only the two appended
+  documents with PLAN-01 and PLAN-02.
 
 ## Decisions
 
@@ -32,6 +40,13 @@ the API Sheriff epic `quality-report-2026-12` has been told so.
 - 2026-12-25 — The 3.4 release is an operator act through the `release` skill, not a staged plan.
 - 2026-12-25 — The `land-spec` project skill is added to this repository by its own pull request, adapted from
   API Sheriff's; it is repository source and therefore outside this ledger.
+- 2026-12-25 — `next`: PLAN-01 emitted; PLAN-02 held back by the operator over six shared files (weight 5.0).
+- 2026-12-25 — Token-Sheriff's cui-http findings are incorporated on the operator's instruction as a second
+  workstream (WS-02) with one plan (PLAN-03): the client packages are outside WS-01's surface, so no open
+  staged plan fits (consolidating profile). VS-10 is a minor on the Token-Sheriff side; it is planned here
+  because the operator asked for it and because the library already has the sanitising function it does not use.
+  The Token-Sheriff findings themselves stay there; only the statements about this library were removed from
+  its report.
 
 ## Open Defects
 
@@ -41,5 +56,7 @@ the API Sheriff epic `quality-report-2026-12` has been told so.
 
 - After both plans landed: cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
   PLAN-09 is re-grounded and un-parked.
+- After 3.4 is released: tell Token-Sheriff that the deadline and the sanitised failure text exist, so its
+  findings VS-1, VS-33, CL-2 and VS-10 can use them.
 - The executor reported skew at init (executor 0.1.2316, lane 0.1.2317); within the tolerance `land-spec`
   accepts, re-check if it grows.
