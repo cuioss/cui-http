@@ -1,0 +1,11 @@
+{
+  "id": "PLAN-03",
+  "slug": "client-deadline-and-log-sanitising",
+  "workstream": "WS-02",
+  "status": "shipped",
+  "lane": "runbook",
+  "plan_marshall_plan_id": "03-client-deadline-and-log-sanitising",
+  "pr": "327",
+  "landing": "landings/PLAN-03.md",
+  "seq": 3
+}
