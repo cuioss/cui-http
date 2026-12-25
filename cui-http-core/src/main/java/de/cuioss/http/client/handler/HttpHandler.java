@@ -633,6 +633,28 @@ public final class HttpHandler implements AutoCloseable {
      * {@link HttpResponse.BodyHandlers#ofInputStream()}, completes the future with the headers;
      * there is nothing left to cancel then, and the caller closes the stream.
      * </p>
+     * <p>
+     * What ends the exchange depends on the future it is done to:
+     * </p>
+     * <ul>
+     *   <li><b>The returned future.</b> Every completion of it ends the request in flight, not only
+     *       a cancellation: {@code cancel(..)} with either argument, {@code complete(..)},
+     *       {@code completeExceptionally(..)}, and so {@code orTimeout(..)} and
+     *       {@code completeOnTimeout(..)} as well.</li>
+     *   <li><b>A stage derived from it</b>, directly or over further stages, such as the result of
+     *       {@code thenApply}, {@code thenCompose}, {@code handle} or {@code copy}:
+     *       {@code cancel(true)} ends the exchange in the same way, as it does for a stage derived
+     *       from the future of the JDK client. It ends the exchange for every other stage derived
+     *       from the same future too. {@code cancel(false)} and every other completion of a derived
+     *       stage complete that stage only, and the request runs on.</li>
+     * </ul>
+     * <pre>{@code
+     * CompletableFuture<String> body = handler
+     *     .sendAsync(handler.requestBuilder().GET().build(), HttpResponse.BodyHandlers.ofString())
+     *     .thenApply(HttpResponse::body);
+     * // Gives up on the exchange, on whichever hop it is
+     * body.cancel(true);
+     * }</pre>
      *
      * @param <R>         the response body type
      * @param request     the request to send; its URI is the first hop's origin
@@ -647,7 +669,7 @@ public final class HttpHandler implements AutoCloseable {
      * @since 2.2
      */
     public <R> CompletableFuture<HttpResponse<R>> sendAsync(HttpRequest request, HttpResponse.BodyHandler<R> bodyHandler) {
-        CompletableFuture<HttpResponse<R>> exchange = new CompletableFuture<>();
+        CompletableFuture<HttpResponse<R>> exchange = new ExchangeFuture<>(null);
         // Holds a finished future until the first hop is published, so there is always one to cancel.
         AtomicReference<CompletableFuture<?>> inFlight = new AtomicReference<>(
                 CompletableFuture.completedFuture(null));
@@ -656,6 +678,46 @@ public final class HttpHandler implements AutoCloseable {
         exchange.whenComplete((_, _) -> inFlight.get().cancel(true));
         sendAsyncHop(new AsyncExchange<>(exchange, inFlight, discardingIntermediateBodies(bodyHandler)), request, 0);
         return exchange;
+    }
+
+    /**
+     * The future of one asynchronous exchange, and every stage derived from it.
+     * <p>
+     * A stage derived from a plain {@link CompletableFuture} does not pass a cancellation on to the
+     * future it came from. The future the JDK client returns does, for {@code cancel(true)}, and a
+     * caller of {@link #sendAsync(HttpRequest, HttpResponse.BodyHandler)} may hold a derived stage
+     * only. So every stage created from this future is of this class and knows the future of the
+     * exchange: its {@code cancel(true)} cancels that future, whose completion in turn cancels the
+     * hop in flight. {@code cancel(false)} and any other completion of a derived stage stay with
+     * that stage, as they do for the JDK client.
+     *
+     * @param <T> the result type of the stage
+     */
+    private static final class ExchangeFuture<T> extends CompletableFuture<T> {
+
+        /** The future of the exchange; {@code null} on that future itself. */
+        private final @Nullable CompletableFuture<?> exchange;
+
+        private ExchangeFuture(@Nullable CompletableFuture<?> exchange) {
+            this.exchange = exchange;
+        }
+
+        @Override
+        public <U> CompletableFuture<U> newIncompleteFuture() {
+            return new ExchangeFuture<>(exchange == null ? this : exchange);
+        }
+
+        @Override
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            // This stage first: cancelling the exchange completes its dependents, and a stage the
+            // exchange completed before its own cancellation would not report itself as cancelled.
+            boolean cancelled = super.cancel(mayInterruptIfRunning);
+            CompletableFuture<?> root = exchange;
+            if (cancelled && mayInterruptIfRunning && root != null) {
+                root.cancel(true);
+            }
+            return cancelled;
+        }
     }
 
     /**
@@ -677,7 +739,8 @@ public final class HttpHandler implements AutoCloseable {
      * iteration keeps the whole chain non-blocking.
      * <p>
      * Each hop is published in {@link AsyncExchange#inFlight()} before its outcome is awaited, so a
-     * cancellation of the caller-facing future reaches the request that is running at that moment.
+     * cancellation of the caller-facing future, or of a stage derived from it (see
+     * {@link ExchangeFuture}), reaches the request that is running at that moment.
      * Composing the hops with {@code thenCompose} would not do that for every hop: a future derived
      * from the one the JDK client returns passes a cancellation on to the request it was created
      * for, which is the first hop, and not to a hop issued later. The exchange may have been

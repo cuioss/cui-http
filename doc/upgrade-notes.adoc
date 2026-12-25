@@ -34,9 +34,19 @@ HTTP-116, HTTP-117, HTTP-200, HTTP-201 or of `HttpResult.getErrorMessage()`
 |not possible; the complete text is on `getCause()`
 
 |xref:#u34-cancellation[Cancelling the future of an exchange also cancels a redirect hop]
-|code that cancels a future of `HttpHandler.sendAsync` or of an adapter after a redirect was
-followed and expects the request to go on
+|code that cancels a future of `HttpHandler.sendAsync` or of an adapter, or a stage derived from
+it, after a redirect was followed and expects the request to go on
 |not possible
+
+|xref:#u34-completion[Every completion of the future of an exchange ends the request, not only `cancel(true)`]
+|code that ends a future of `HttpHandler.sendAsync` or of an `ETagAwareHttpAdapter` call with
+`cancel(false)`, `complete(..)`, `completeExceptionally(..)`, `orTimeout(..)` or
+`completeOnTimeout(..)` and expects the request to go on
+|complete a copy: `future.copy().orTimeout(..)`
+
+|xref:#u34-derived-stage[`cancel(true)` on a stage derived from the future of a `ResilientHttpAdapter` call stops the retry chain]
+|code that cancels such a stage with `cancel(true)` and expects the call to go on
+|cancel the stage with `cancel(false)`
 
 |xref:#u34-overloads[A `null` literal as the last argument of a `*Blocking` call is ambiguous]
 |code that passes the literal `null` for the headers
@@ -87,11 +97,67 @@ futures were derived from the future the JDK client returned for the first reque
 cancellation reached that request only: once a redirect had been followed, cancelling left the
 request of the later hop running until it ended by itself.
 
-*Who is affected.* Code that cancels such a future after a redirect was followed and relies on the
-request of the later hop reaching the server completely anyway.
+The same holds for `cancel(true)` on a stage derived from such a future, such as
+`handler.sendAsync(..).thenApply(..)` or `adapter.get().thenApply(..)`. In 3.3 it cancelled the
+request of the first hop, as it does for any stage derived from a future of the JDK client; it now
+cancels the request on whichever hop the exchange is. `cancel(false)` on a derived stage completes
+that stage only, in 3.3 and now.
+
+A stage cancelled this way now is a cancelled future: `isCancelled()` answers `true`, and `join()`
+and `get()` throw a `CancellationException`. In 3.3 the JDK client completed it exceptionally
+instead: `isCancelled()` answered `false`, and `join()` threw a `CompletionException` whose cause
+was the `CancellationException`.
+
+*Who is affected.* Code that cancels such a future, or a stage derived from it, after a redirect
+was followed and relies on the request of the later hop reaching the server completely anyway.
+Code that tells a cancelled derived stage from a failed one by `isCancelled()` or by the class of
+the exception `join()` throws.
 
 *What to do.* Do not cancel a future whose request must complete. Drop the reference instead, or
-wait for the result.
+wait for the result. Where the outcome of a cancelled stage is examined, expect a
+`CancellationException` itself as well as one wrapped in a `CompletionException`.
+
+[#u34-completion]
+=== Every completion of the future of an exchange ends the request, not only `cancel(true)`
+
+*Change.* The request in flight now ends with every completion of the future that
+`HttpHandler.sendAsync(...)` or an `ETagAwareHttpAdapter` call returns: `cancel(..)` with either
+argument, `complete(..)`, `completeExceptionally(..)`, and so `orTimeout(..)` and
+`completeOnTimeout(..)`, which complete the future they are called on. In 3.3 only `cancel(true)`
+ended the request. After any other completion the caller had its outcome and the request ran on
+until the server answered, and up to Java 25 a body that stalled held the connection without end.
+The future of a `ResilientHttpAdapter` call already ended the call with every completion in 3.3.
+
+This holds for the future the call returns. A stage derived from it, such as
+`future.thenApply(..)` or `future.copy()`, passes on `cancel(true)` only; every other completion
+of a derived stage completes that stage alone, in 3.3 and now.
+
+*Who is affected.* Code that stops waiting for an exchange by completing its future, for example
+with `future.orTimeout(..)` or `future.cancel(false)`, and relies on the request reaching the
+server completely anyway. A non-idempotent request such as a `POST` can now be cut off where it
+went through before.
+
+*What to do.* Complete a copy instead of the future of the exchange:
+`future.copy().orTimeout(5, TimeUnit.SECONDS)` stops the wait and leaves the request running.
+Where the request is meant to end with the wait, nothing is to do; `HttpAdapter.withDeadline(...)`
+does that and reports the timeout as a failure result.
+
+[#u34-derived-stage]
+=== `cancel(true)` on a stage derived from the future of a `ResilientHttpAdapter` call stops the retry chain
+
+*Change.* The future a `ResilientHttpAdapter` call returns now treats a stage derived from it as
+the futures of `HttpHandler.sendAsync(...)` and of `ETagAwareHttpAdapter` do: `cancel(true)` on
+`resilient.get().thenApply(..)` cancels the call, which ends the attempt in flight, abandons a
+pending pause and schedules no further attempt. In 3.3 that future was a plain
+`CompletableFuture`, so cancelling a derived stage completed that stage only and the retry chain
+ran on. The future of `HttpAdapter.withDeadline(...)`, new in this release, behaves in the same
+way. `cancel(false)` on a derived stage still completes that stage only.
+
+*Who is affected.* Code that cancels a stage derived from the future of a `ResilientHttpAdapter`
+call with `cancel(true)` and relies on the call, or on another stage derived from the same future,
+going on.
+
+*What to do.* Cancel that stage with `cancel(false)`, or do not cancel it.
 
 [#u34-overloads]
 === A `null` literal as the last argument of a `*Blocking` call is ambiguous

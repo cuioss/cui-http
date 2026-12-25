@@ -58,7 +58,10 @@ import static java.util.Objects.requireNonNull;
  * The future returned by every operation is cancellable, and cancellation reaches the whole retry
  * chain: the in-flight delegate call is cancelled, a pending backoff delay is abandoned, and no
  * further attempt is scheduled. Cancelling therefore genuinely stops the work rather than merely
- * detaching the caller from a chain that keeps retrying in the background.
+ * detaching the caller from a chain that keeps retrying in the background. Every other completion
+ * of the returned future ends the chain in the same way, and so does {@code cancel(true)} on a
+ * stage derived from it, such as {@code resilient.get().thenApply(..)}; see the
+ * <a href="HttpAdapter.html#cancellation">cancellation contract of {@code HttpAdapter}</a>.
  *
  * <h2>Usage Examples</h2>
  *
@@ -271,8 +274,10 @@ public class ResilientHttpAdapter<T> implements HttpAdapter<T> {
      * not a derived stage of it. Cancelling it propagates: the stage currently in flight — either the
      * delegate call or the pending backoff delay — is tracked in an {@link AtomicReference} and
      * cancelled as soon as the controller completes, and no further attempt is scheduled afterwards.
-     * Returning a {@code thenCompose} stage instead would leave cancellation inert, because
-     * cancelling a derived stage never reaches the upstream request and never stops the retry chain.
+     * Returning a {@code thenCompose} stage of the delegate's future instead would not do that: its
+     * cancellation reaches at most the attempt it was composed from, and never a pending delay or
+     * the scheduling of the next attempt. A stage a caller derives from the controller passes
+     * {@code cancel(true)} on to it, because the controller is an {@link ExchangeFuture}.
      *
      * @param operation Supplier that returns CompletableFuture of the HTTP operation
      * @param method HTTP method for logging and idempotency checking
@@ -284,7 +289,7 @@ public class ResilientHttpAdapter<T> implements HttpAdapter<T> {
             HttpMethod method,
             int attempt) {
 
-        CompletableFuture<HttpResult<T>> controller = new CompletableFuture<>();
+        CompletableFuture<HttpResult<T>> controller = ExchangeFuture.ofCall();
         AtomicReference<CompletableFuture<?>> inFlight = new AtomicReference<>();
 
         // Cancelling (or otherwise completing) the controller tears down whatever stage is running
