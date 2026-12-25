@@ -72,21 +72,14 @@ landed as well.
   the three landings therefore follow the runbook; the words "the lane's misstatement" in `landings/PLAN-01.md`,
   `landings/PLAN-03.md` and `landings/PLAN-04.md` are withdrawn by this entry. Decided by the orchestrator,
   confidence 95.
+- 2026-12-25 — `handle-open`: the three Open Defects "landing incomplete, `missing_keys: total_tokens`" of
+  PLAN-01, PLAN-03 and PLAN-04 (history.md:65-74) are retired on the operator's answer "accept as unknown and
+  retire all three": the harness measured no token figure, and the landing records state it as unobserved.
+  Decided by the operator.
 
 ## Open Defects
 
-All three entries are live; verbatim from history.md:65-74.
-
-- Inbox message `rb-03-client-deadline-and-log-sanitising-001.md` (PLAN-03): landing incomplete,
-  `missing_keys: total_tokens` (the harness measured none, value `unknown`). Reconciled as far as it goes; a
-  paste from that run may still add the figure.
-  [keep: open_item — the figure was never supplied; handle-open decides whether it is accepted as unknown]
-- Inbox message `rb-01-canonical-path-contract-001.md` (PLAN-01): landing incomplete, `missing_keys: total_tokens`
-  (value `unknown`). Reconciled as far as it goes.
-  [keep: open_item — the figure was never supplied; handle-open decides whether it is accepted as unknown]
-- Inbox message `rb-04-client-cancellation-through-derived-futures-001.md` (PLAN-04): landing incomplete,
-  `missing_keys: total_tokens` (value `unknown`). Reconciled as far as it goes.
-  [keep: open_item — the figure was never supplied; handle-open decides whether it is accepted as unknown]
+- none
 
 ## Watches
 
