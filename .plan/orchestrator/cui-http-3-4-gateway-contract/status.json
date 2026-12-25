@@ -1,0 +1,17 @@
+{
+  "kind": "orchestrator",
+  "title": "cui-http 3.4: the canonical-path and header contract a gateway needs",
+  "phase": "orchestrating",
+  "workstreams": [
+    {
+      "id": "WS-01",
+      "slug": "gateway-contract",
+      "status": "active"
+    }
+  ],
+  "metadata": {
+    "parallelization_scope": "2",
+    "plan_profile": "consolidating"
+  },
+  "created": "2026-12-25T10:46:32Z"
+}
