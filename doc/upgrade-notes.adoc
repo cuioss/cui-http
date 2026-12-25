@@ -19,6 +19,75 @@ that changes observable behaviour adds its entry here, under the release that is
 Dependency updates, build changes and additions that break nothing are listed in the generated
 release notes and not here.
 
+== 3.4
+
+Released version before it: 3.3.
+
+.Overview
+[cols="4,2,3",options="header"]
+|===
+|Change |Who is affected |Restore the earlier behaviour
+
+|xref:#u34-failure-text[The text of a failed exchange is bounded and neutralised, and names a target without its query string]
+|code or log analysis that matches the text of HTTP-106, HTTP-107, HTTP-108, HTTP-114, HTTP-117,
+HTTP-200, HTTP-201 or of `HttpResult.getErrorMessage()`
+|not possible; the complete text is on `getCause()`
+
+|xref:#u34-cancellation[Cancelling the future of an exchange cancels the request]
+|code that cancels a future of `HttpHandler.sendAsync` or of an adapter and expects the request to
+go on
+|not possible
+|===
+
+The release also adds a deadline for a whole exchange: `HttpAdapter.withDeadline(...)` and a variant
+of each `*Blocking` method that takes a `Duration`. Existing calls keep their behaviour, so the
+deadline is no entry of this page; it is described in
+xref:client-handlers-readme.adoc#read-timeout-and-deadline[Read timeout and deadline]. A class that
+implements `HttpAdapter` and declares a method with the name and parameters of one of the new
+default methods, for example `getBlocking(Duration)`, now overrides it.
+
+[#u34-failure-text]
+=== The text of a failed exchange is bounded and neutralised, and names a target without its query string
+
+*Change.* The adapter wrote the message of the exception that ended an exchange into the log
+records HTTP-114 and HTTP-200 and into the message of the failure result as it arrived. It now
+passes through `HttpHandler.sanitizeForMessage(String)` first: at most 256 characters are kept, a
+longer text ends in `...[truncated]`, and every control character (escape, bell, carriage return,
+line feed, tab and the other C0 and C1 characters) is replaced by `?`. The same holds for HTTP-108
+and HTTP-201 and their failure results (`Failed to serialize request body: ...`,
+`Failed to build HTTP request: ...`), and for the error message of HTTP-106 and HTTP-107.
+
+A request or redirect target is written without its query string and fragment: in the message of
+`RedirectNotAllowedException`, and so in HTTP-200 and in the failure result of a refused redirect,
+and in HTTP-106, HTTP-107 and HTTP-117. Before, the message of a refused redirect named the complete
+source and target, bounded to 256 characters each.
+
+*Who is affected.* Code, alert rules and log analysis that match the complete text of one of these
+records or of `HttpResult.getErrorMessage()`: a text of more than 256 characters, a text with a line
+break, or a query string in a named target. A message of up to 256 characters without control
+characters and without a target is unchanged.
+
+*What to do.* Match the stable part of the text: the identifier, the HTTP method, the start of the
+message. Read the complete, unchanged exception from `HttpResult.getCause()`, and the complete URIs
+of a refused redirect from `RedirectNotAllowedException.getFrom()` and `getTo()`.
+
+[#u34-cancellation]
+=== Cancelling the future of an exchange cancels the request
+
+*Change.* The future that `HttpHandler.sendAsync(...)` returns is now completed by the handler
+itself, and cancelling it cancels the JDK request of the hop in flight, which closes its
+connection. No further redirect hop is issued. Cancelling the future of an `ETagAwareHttpAdapter`
+call cancels the exchange behind it in the same way. Before, both futures were stages derived from
+the future of the JDK client: cancelling one marked it cancelled and left the request running until
+it ended by itself. The interruption of a `*Blocking()` call, documented as cancelling the request
+in flight, cancelled only that derived stage.
+
+*Who is affected.* Code that cancels such a future and relies on the request reaching the server
+completely anyway, for example a `POST` whose response nobody waits for.
+
+*What to do.* Do not cancel a future whose request must complete. Drop the reference instead, or
+wait for the result.
+
 == 3.3
 
 Released version before it: 3.2. Three kinds of entries:
