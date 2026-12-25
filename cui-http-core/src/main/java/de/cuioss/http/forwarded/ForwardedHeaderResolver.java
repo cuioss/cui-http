@@ -70,6 +70,21 @@ import static de.cuioss.http.forwarded.ForwardedHeaderNames.*;
  * above remain worth having as defence in depth, but are no longer the only thing standing between
  * a direct connection and a forged chain.</p>
  *
+ * <h3 id="managed-family-precondition">Security precondition — the front proxy manages the
+ * family</h3>
+ * <p><strong>The result is trustworthy only when the front proxy overwrites or strips the header
+ * family it is resolved from.</strong> Being reached through a trusted proxy is not enough: the
+ * resolver reads header values and cannot see who wrote them. A proxy that only appends forwards
+ * the client's own entries in front of its own, and some proxies let a client suppress the
+ * appended header altogether — a header the client names in {@code Connection} is removed as
+ * hop-by-hop by a hop that honors the listing — so that the proxy's entry never arrives. Declare the families
+ * the proxy tier manages with {@link ForwardedResolverConfig.Builder#managedFamilies(Set)}, and
+ * remove the headers {@link ForwardedResolverConfig#unmanagedHeaderNames()} names — compared by
+ * their folded name, so that {@code X_Forwarded_For} goes with {@code X-Forwarded-For} — before
+ * the request is resolved and before it is forwarded. The resolver itself reads all three families
+ * under every configuration; a family left in the request can still contest a field and have it
+ * dropped.</p>
+ *
  * <h3>Precedence</h3>
  * <ul>
  *   <li>scheme: {@code X-Forwarded-Proto} reconciled with {@code X-ProxyScheme}, then reconciled

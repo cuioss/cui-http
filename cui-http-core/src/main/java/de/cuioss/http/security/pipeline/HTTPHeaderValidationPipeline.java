@@ -22,6 +22,7 @@ import de.cuioss.http.security.monitoring.SecurityEventCounter;
 import de.cuioss.http.security.validation.AllowBlockListStage;
 import de.cuioss.http.security.validation.CharacterValidationStage;
 import de.cuioss.http.security.validation.LengthValidationStage;
+import de.cuioss.http.security.validation.PatternMatchingStage;
 import lombok.AccessLevel;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -38,8 +39,15 @@ import java.util.Objects;
  * <ol>
  *   <li><strong>Length Validation</strong> - Enforces maximum header length limits</li>
  *   <li><strong>Character Validation</strong> - Validates RFC 7230 header characters</li>
+ *   <li><strong>Pattern Matching</strong> - (header values only) rejects a value that starts with
+ *       a script scheme, {@code javascript:} or {@code vbscript:}, when
+ *       {@code failOnSuspiciousPatterns} is set, as under {@code strict()} and
+ *       {@code paranoid()}. It is the one pattern decidable from a header value alone
+ *       (ADR-0015)</li>
  *   <li><strong>Allow/Block List</strong> - (header names only) enforces the configured
- *       {@code allowedHeaderNames}/{@code blockedHeaderNames} lists</li>
+ *       {@code allowedHeaderNames}/{@code blockedHeaderNames} lists against the folded name, in
+ *       which {@code _} and {@code -} are one character: a blocked {@code X-User-Id} also blocks
+ *       {@code X_User_Id}</li>
  * </ol>
  *
  * <h3>Design Principles</h3>
@@ -137,16 +145,19 @@ public final class HTTPHeaderValidationPipeline extends AbstractValidationPipeli
 
         // Create validation stages in the correct order for HTTP headers
         // Note: Headers typically don't need URL decoding, so we skip DecodingStage.
-        // Normalization and pattern matching are omitted because both are pass-throughs for the
-        // header validation types: dot-segment resolution applies to path components only, and the
-        // pattern databases cover URL_PATH, PARAMETER_NAME and PARAMETER_VALUE only.
+        // Normalization is omitted because it is a pass-through for the header validation types:
+        // dot-segment resolution applies to path components only.
         List<HttpSecurityValidator> stages = new ArrayList<>(List.of(
                 new LengthValidationStage(config, validationType),
                 new CharacterValidationStage(config, validationType)
         ));
-        // Header-name allow/block list enforcement (empty lists => no-op, allow-all).
         if (validationType == ValidationType.HEADER_NAME) {
+            // Header-name allow/block list enforcement (empty lists => no-op, allow-all).
             stages.add(AllowBlockListStage.forHeaderNames(config));
+        } else {
+            // The script-scheme check, the one pattern decidable from a header value alone. The
+            // pattern stage is a pass-through for a header name, so it is not wired there.
+            stages.add(new PatternMatchingStage(config, validationType));
         }
         return List.copyOf(stages);
     }

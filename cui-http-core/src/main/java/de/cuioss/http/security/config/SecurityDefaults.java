@@ -139,6 +139,26 @@ public final class SecurityDefaults {
     );
 
     /**
+     * URI scheme prefixes whose presence at the start of an HTTP header value is decidable from
+     * the header value alone (ADR-0015): {@code javascript:} and {@code vbscript:} name code for a
+     * browser to run, and no request header carries such a URI as its value. Enforced by
+     * {@code PatternMatchingStage} for {@code HEADER_VALUE} whenever
+     * {@link SecurityConfiguration#failOnSuspiciousPatterns()} is enabled (as it is under
+     * {@link SecurityConfiguration#strict()} and {@link SecurityConfiguration#paranoid()}).
+     *
+     * <p>The set is deliberately smaller than {@link #PROTOCOL_HANDLER_SCHEMES}. {@code data:} and
+     * {@code file:} name a <em>resource</em>, and a header may legitimately carry a resource URI -
+     * an application-defined header with a {@code data:} icon, for instance. Whether such a value
+     * is hostile depends on the sink the application hands it to, so it is a content judgement no
+     * named preset enforces for a header value.</p>
+     *
+     * @since 3.4
+     */
+    public static final Set<String> HEADER_VALUE_SCRIPT_SCHEMES = Set.of(
+            "javascript:", "vbscript:"
+    );
+
+    /**
      * Filesystem paths and configuration filenames whose presence is an <em>application-layer
      * content judgement</em> rather than a structural defect: whether {@code /etc/} in a URL path
      * is an attack depends entirely on whether the application maps paths onto a filesystem.

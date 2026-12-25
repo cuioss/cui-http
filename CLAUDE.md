@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-CUI-HTTP is a security-focused HTTP utilities library providing secure validation pipelines, SSL/TLS context management, and HTTP client handlers. The library emphasizes security validation of HTTP components (paths, parameter names and values, headers, content types and cookies). Attack pattern detection (`PatternMatchingStage`) applies to URL paths and parameter names and values only; header, content-type and cookie validation rely on length, character, allow/block-list and prefix rules. No factory-built body pipeline exists (`PipelineFactory.createPipeline` rejects `ValidationType.BODY`); `DecodingStage`, `CharacterValidationStage` and `LengthValidationStage` can be constructed directly with `ValidationType.BODY` for their decoding, character and body-size checks, and semantic body content validation remains an application-layer responsibility.
+CUI-HTTP is a security-focused HTTP utilities library providing secure validation pipelines, SSL/TLS context management, and HTTP client handlers. The library emphasizes security validation of HTTP components (paths, parameter names and values, headers, content types and cookies). Attack pattern detection (`PatternMatchingStage`) applies to URL paths and parameter names and values, and to header values with one check, a leading script scheme (`javascript:`, `vbscript:`) under `failOnSuspiciousPatterns`; header-name, content-type and cookie validation rely on length, character, allow/block-list and prefix rules, and the header-name lists compare the folded name (`HeaderNameFold`: ASCII lower case, `_` read as `-`). No factory-built body pipeline exists (`PipelineFactory.createPipeline` rejects `ValidationType.BODY`); `DecodingStage`, `CharacterValidationStage` and `LengthValidationStage` can be constructed directly with `ValidationType.BODY` for their decoding, character and body-size checks, and semantic body content validation remains an application-layer responsibility.
 
 ### Multi-Module Structure
 
@@ -60,7 +60,8 @@ The authoritative Git workflow is defined in the "Git Workflow" section below.
    - `LengthValidationStage`: Length limits enforcement
    - `PatternMatchingStage`: Attack pattern detection
    - `PathParameterPolicyStage`: Rejects a path parameter (`;`) in a decoded URL path unless `allowPathParameters` admits it; applied by the URL-path pipeline behind its stages
-   - `AllowBlockListStage`: Case-insensitive header-name / content-type allow and block lists
+   - `AllowBlockListStage`: Case-insensitive header-name / content-type allow and block lists; header names are compared folded (`_` read as `-`)
+   - `HeaderNameFold`: The header-name fold and the collision check for managed header names (a utility, not a stage)
    - `CookiePrefixValidationStage`: RFC 6265bis cookie prefix rules; standalone, invoked via `validateCookie(Cookie)` rather than as part of a factory-built pipeline
    - `RequestCollectionValidator`: Request-level limits that need collection or attribute context
 

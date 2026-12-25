@@ -186,6 +186,8 @@ block-lists (SEC-14).
 * link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/OWASPTop10AttackDatabaseTest.java[OWASPTop10AttackDatabaseTest]: `AUTH_BYPASS_TRAVERSAL` pattern
 * link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/HttpHeaderInjectionAttackTest.java[HttpHeaderInjectionAttackTest]: Header injection patterns (CWE-113, CWE-116)
 * link:../../../cui-http-core/src/test/java/de/cuioss/http/security/pipeline/HTTPHeaderValidationPipelineTest.java[HTTPHeaderValidationPipelineTest]: Header validation
+* link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/HeaderNameSmugglingAttackDatabaseTest.java[HeaderNameSmugglingAttackDatabaseTest]: Drives link:../../../cui-http-core/src/test/java/de/cuioss/http/security/database/HeaderNameSmugglingAttackDatabase.java[HeaderNameSmugglingAttackDatabase], underscore spellings of managed identity headers (CWE-290), with link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/LegitimateHeaderNamesDatabaseTest.java[LegitimateHeaderNamesDatabaseTest] as the false-positive guard
+* link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/HeaderValuePatternAttackDatabaseTest.java[HeaderValuePatternAttackDatabaseTest]: Drives link:../../../cui-http-core/src/test/java/de/cuioss/http/security/database/HeaderValuePatternAttackDatabase.java[HeaderValuePatternAttackDatabase], script-scheme header values (CWE-79), with link:../../../cui-http-core/src/test/java/de/cuioss/http/security/tests/LegitimateHeaderValuesDatabaseTest.java[LegitimateHeaderValuesDatabaseTest] as the false-positive guard
 
 *Status*: ✅ VERIFIED - Authentication bypass patterns detected
 

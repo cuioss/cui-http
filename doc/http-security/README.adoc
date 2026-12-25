@@ -91,8 +91,9 @@ According to RFC 3986, valid URL path components must adhere to:
 === HTTP Header-Name Validation
 
 Header names are validated against the RFC 7230 `token` grammar by `CharacterValidationStage`,
-which rejects CR and LF unconditionally. Header-name matching is case-insensitive, and an
-optional allow/block list (`AllowBlockListStage`) narrows the accepted set further.
+which rejects CR and LF unconditionally. Header-name matching is case-insensitive and reads `_`
+and `-` as one character, and an optional allow/block list (`AllowBlockListStage`) narrows the
+accepted set further.
 
 === Query-Parameter Name Validation
 
@@ -130,12 +131,14 @@ Pattern matching runs xref:specification/specification.adoc#_two_pass_pattern_ma
 `LengthValidationStage` → `CharacterValidationStage` → `DecodingStage` → `NormalizationStage` → `PatternMatchingStage`.
 
 `HTTPHeaderValidationPipeline`::
-`LengthValidationStage` → `CharacterValidationStage`, plus an `AllowBlockListStage` for `HEADER_NAME` only.
-`DecodingStage`, `NormalizationStage`, and `PatternMatchingStage` are deliberately absent: headers are not percent-decoded, dot-segment resolution applies to path components only, and the attack-pattern databases cover `URL_PATH`, `PARAMETER_NAME`, and `PARAMETER_VALUE` only.
+`LengthValidationStage` → `CharacterValidationStage`, then an `AllowBlockListStage` for `HEADER_NAME` and a `PatternMatchingStage` for `HEADER_VALUE`.
+The allow/block lists compare the folded header name, in which `_` and `-` are one character.
+The pattern stage applies one check to a header value, a leading script scheme (`javascript:`, `vbscript:`) under `failOnSuspiciousPatterns`; the path and parameter databases do not apply to it.
+`DecodingStage` and `NormalizationStage` are deliberately absent: headers are not percent-decoded, and dot-segment resolution applies to path components only.
 
 `ContentTypeValidationPipeline`::
 `LengthValidationStage` → `CharacterValidationStage` → `AllowBlockListStage`, all under `HEADER_VALUE`.
-`DecodingStage`, `NormalizationStage`, and `PatternMatchingStage` are deliberately absent, for the same reasons as on `HTTPHeaderValidationPipeline`.
+`DecodingStage` and `NormalizationStage` are deliberately absent, for the same reasons as on `HTTPHeaderValidationPipeline`, and so is `PatternMatchingStage`: a media type is judged by the lists.
 
 Across all pipelines the stages handle HTTP protocol-layer encoding only — URL encoding, UTF-8,
 and Unicode normalization (NFKC for paths, NFC for parameter values).

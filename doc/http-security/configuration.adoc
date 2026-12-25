@@ -257,9 +257,9 @@ above apply to header or content-type validation.
 
 Enforced by `PatternMatchingStage`.
 
-`PatternMatchingStage` runs in the URL path and URL parameter (name and value) pipelines only, so
-`caseSensitiveComparison` and `failOnSuspiciousPatterns` have no effect on header or content-type
-validation.
+`PatternMatchingStage` runs in the URL path and URL parameter (name and value) pipelines and, with
+one check, in the header-value pipeline. `caseSensitiveComparison` and `failOnSuspiciousPatterns`
+have no effect on header-name or content-type validation.
 
 [cols="3,1,1,1,1", options="header"]
 |===
@@ -276,6 +276,13 @@ validation.
 scheme-bearing URI is not a valid path component, independent of what the receiving application
 does with it — which is why it stays enforced in `strict()`. With the flag `false`, a scheme match
 is permitted silently: the stage does not log, count or otherwise report it.
+
+For a header value the flag governs the corresponding check with a smaller set: a value that
+*starts with* one of `SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES` (`javascript:`, `vbscript:`)
+is rejected with `SUSPICIOUS_PATTERN_DETECTED`. A header value may legitimately be a URI, so only
+a scheme that names code for a browser to run is decidable from the value alone; `data:` and
+`file:` name a resource and are not rejected in a header value. No other pattern check applies to
+a header value, and none to a header name.
 
 The application-layer content judgement is *not* governed by this flag. Sensitive filesystem paths,
 sensitive filenames and suspicious parameter names are decidable only with knowledge of the sink
@@ -423,6 +430,12 @@ Meaningful only for attribute-bearing (Set-Cookie) cookies, not request `Cookie`
 
 Case-insensitive allow/block lists (default empty). Block-list takes precedence; an empty
 allow-list means allow-all. Enforced by `AllowBlockListStage`.
+
+The header-name lists compare the folded name (`HeaderNameFold.fold`): the ASCII letters in lower
+case, and `_` read as `-`. Many upstream stacks read `X_User_Id` as `X-User-Id`, so a blocked
+`X-User-Id` also rejects `X_User_Id` and `x_user-id`, and an allowed one admits them. An entry is
+folded the same way. The content-type lists compare the media type without regard to letter case
+and do not fold.
 
 The empty *value* is a separate matter from the empty *list*: an empty value is evaluated against
 the lists like any other value and is not exempt. A non-empty `allowedContentTypes` or

@@ -191,6 +191,8 @@ Attack databases implement the `AttackDatabase` interface providing curated coll
 * `IPv6AttackDatabase` - IPv6-specific patterns
 * `ProtocolHandlerAttackDatabase` - Protocol manipulation attacks
 * `IDNAttackDatabase` - Internationalized Domain Name attacks
+* `HeaderNameSmugglingAttackDatabase` - Underscore spellings of managed header names (`X_Forwarded_For`, `X_User_Id`, `x_http_method_override`), rejected by a header-name block-list that names the hyphen spelling
+* `HeaderValuePatternAttackDatabase` - Header values that start with a script scheme (`javascript:`, `vbscript:`), rejected under `strict()` and `paranoid()`
 
 Each database provides attack test cases as `AttackTestCase` records with attack string, expected `UrlSecurityFailureType`, description, and detection rationale.
 

@@ -63,6 +63,10 @@
  *   <li><strong>ProtocolHandlerAttackDatabase</strong>: Protocol manipulation attacks (planned)</li>
  *   <li><strong>XssAttackDatabase</strong>: Cross-site scripting attack patterns (planned)</li>
  *   <li><strong>IDNAttackDatabase</strong>: Internationalized Domain Name attacks (planned)</li>
+ *   <li><strong>{@link de.cuioss.http.security.database.HeaderNameSmugglingAttackDatabase}</strong>: Underscore
+ *       spellings of managed header names, rejected by a block-list that names the hyphen spelling</li>
+ *   <li><strong>{@link de.cuioss.http.security.database.HeaderValuePatternAttackDatabase}</strong>: Header values
+ *       that start with a script scheme</li>
  * </ul>
  *
  * <h2>Architecture Benefits</h2>

@@ -21,15 +21,20 @@ import de.cuioss.http.security.core.HttpSecurityValidator;
 import de.cuioss.http.security.core.UrlSecurityFailureType;
 import de.cuioss.http.security.core.ValidationType;
 import de.cuioss.http.security.exceptions.UrlSecurityException;
+import de.cuioss.http.security.generators.header.ValidHTTPHeaderValueGenerator;
 import de.cuioss.http.security.monitoring.SecurityEventCounter;
 import de.cuioss.http.security.validation.CharacterValidationStage;
 import de.cuioss.http.security.validation.LengthValidationStage;
 import de.cuioss.http.security.validation.NormalizationStage;
 import de.cuioss.http.security.validation.PatternMatchingStage;
+import de.cuioss.test.generator.junit.EnableGeneratorController;
+import de.cuioss.test.generator.junit.parameterized.TypeGeneratorSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Optional;
@@ -38,24 +43,31 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Cross-cutting, pipeline-level regression tests for the four header and content-type
- * enforcement gaps corrected by this change.
+ * Cross-cutting, pipeline-level regression tests for the header and content-type
+ * enforcement rules.
  *
  * <p>Every assertion here goes through a {@link PipelineFactory}-built pipeline rather than
  * through an individual stage, so each test reproduces the gap from a caller's angle: it fails
- * against the pre-fix code and passes after. The four behaviours pinned are:</p>
+ * against the pre-fix code and passes after. The behaviours pinned are:</p>
  * <ol>
  *   <li>the header-name pipeline enforces the RFC 7230 {@code tchar} set, so a name carrying a
  *       space or a colon is rejected while a valid token name passes;</li>
  *   <li>a non-empty allow-list rejects the empty value like any other value, for both the
  *       content-type and the header-name pipeline;</li>
- *   <li>the header-value pipeline still rejects CR/LF injection after the removal of the two
- *       pass-through stages, and its stage list contains neither of them;</li>
+ *   <li>the header-value pipeline still rejects CR/LF injection after the removal of the
+ *       pass-through normalization stage, and its stage list does not contain it;</li>
  *   <li>the content-type pipeline applies the header-value length and character checks ahead of
  *       its allow/block lists, so an overlong value and a CR/LF-carrying value are both rejected
- *       even though their media type is allow-listed.</li>
+ *       even though their media type is allow-listed;</li>
+ *   <li>the header-name lists match the folded name, so a blocked {@code X-User-Id} also refuses
+ *       {@code X_User_Id};</li>
+ *   <li>the header-value pipeline refuses a value that starts with a script scheme where
+ *       {@code failOnSuspiciousPatterns} is set, and accepts it elsewhere;</li>
+ *   <li>every value of the valid header-value generator passes {@code strict()},
+ *       {@code paranoid()} and {@code lenient()}.</li>
  * </ol>
  */
+@EnableGeneratorController
 @DisplayName("Header and content-type enforcement regressions")
 class HeaderAndContentTypeEnforcementRegressionTest {
 
@@ -167,7 +179,7 @@ class HeaderAndContentTypeEnforcementRegressionTest {
     }
 
     @Nested
-    @DisplayName("(3) header values reject CR/LF after the two-stage removal")
+    @DisplayName("(3) header values reject CR/LF without a normalization stage")
     class HeaderValueCrlfAfterStageRemoval {
 
         private HttpSecurityValidator pipeline() {
@@ -189,13 +201,15 @@ class HeaderAndContentTypeEnforcementRegressionTest {
         }
 
         @Test
-        @DisplayName("stage list contains neither a PatternMatchingStage nor a NormalizationStage")
-        void stageListOmitsBothRemovedStages() {
+        @DisplayName("stage list ends in the PatternMatchingStage and contains no NormalizationStage")
+        void stageListCarriesThePatternStageAndNoNormalization() {
             List<HttpSecurityValidator> stages = stagesOf(pipeline());
 
-            assertAll("both stages were pass-throughs for header types and are gone",
-                    () -> assertTrue(stages.stream().noneMatch(PatternMatchingStage.class::isInstance),
-                            "Header-value pipeline must not contain a PatternMatchingStage"),
+            assertAll("normalization is a pass-through for header types; the pattern stage checks the script schemes",
+                    () -> assertEquals(new PatternMatchingStage(SecurityConfiguration.defaults(),
+                            ValidationType.HEADER_VALUE), stages.getLast(),
+                            "Header-value pipeline must run the PatternMatchingStage last"),
+                    () -> assertEquals(3, stages.size()),
                     () -> assertTrue(stages.stream().noneMatch(NormalizationStage.class::isInstance),
                             "Header-value pipeline must not contain a NormalizationStage"));
         }
@@ -309,6 +323,155 @@ class HeaderAndContentTypeEnforcementRegressionTest {
                 token.append(alphabet.charAt(i % alphabet.length()));
             }
             return token.toString();
+        }
+    }
+
+    @Nested
+    @DisplayName("(5) the header-name lists match the folded name")
+    class FoldedHeaderNameLists {
+
+        private HttpSecurityValidator blocking() {
+            return PipelineFactory.createHeaderNamePipeline(
+                    SecurityConfiguration.builder().blockedHeaderNames(Set.of("X-User-Id")).build(), eventCounter);
+        }
+
+        @ParameterizedTest(name = "refuses {0}")
+        @ValueSource(strings = {"X_User_Id", "x-user_id", "X-USER-ID", "X-User-Id", "x_user-id"})
+        @DisplayName("a blocked X-User-Id refuses every spelling a folding upstream reads as that name")
+        void refusesEverySpellingOfABlockedName(String spelling) {
+            HttpSecurityValidator pipeline = blocking();
+
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                    () -> pipeline.validate(spelling));
+
+            assertAll("the folded name is block-listed",
+                    () -> assertEquals(UrlSecurityFailureType.INVALID_INPUT, exception.getFailureType()),
+                    () -> assertEquals(ValidationType.HEADER_NAME, exception.getValidationType()),
+                    () -> assertEquals(spelling, exception.getOriginalInput()),
+                    () -> assertEquals(1, eventCounter.getCount(UrlSecurityFailureType.INVALID_INPUT)));
+        }
+
+        @ParameterizedTest(name = "accepts {0}")
+        @ValueSource(strings = {"X-User-Ident", "X-User", "XUserId", "X.User.Id", "X-User-Id-2"})
+        @DisplayName("a blocked X-User-Id leaves every other name alone")
+        void acceptsAnotherName(String otherName) {
+            assertEquals(Optional.of(otherName), blocking().validate(otherName));
+        }
+
+        @ParameterizedTest(name = "admits {0}")
+        @ValueSource(strings = {"X_Request_Id", "x-request_id", "X-REQUEST-ID", "X-Request-Id"})
+        @DisplayName("an allow-list admits every spelling of an allowed name, and returns it as it was sent")
+        void allowListAdmitsEverySpelling(String spelling) {
+            HttpSecurityValidator pipeline = PipelineFactory.createHeaderNamePipeline(
+                    SecurityConfiguration.builder().allowedHeaderNames(Set.of("X-Request-Id")).build(), eventCounter);
+
+            assertEquals(Optional.of(spelling), pipeline.validate(spelling));
+        }
+
+        @Test
+        @DisplayName("an allow-list entry written with an underscore admits the hyphen spelling")
+        void foldsTheConfiguredEntriesToo() {
+            HttpSecurityValidator pipeline = PipelineFactory.createHeaderNamePipeline(
+                    SecurityConfiguration.builder().allowedHeaderNames(Set.of("X_Request_Id")).build(), eventCounter);
+
+            assertAll(
+                    () -> assertEquals(Optional.of("X-Request-Id"), pipeline.validate("X-Request-Id")),
+                    () -> assertThrows(UrlSecurityException.class, () -> pipeline.validate("X-Request-Ident")));
+        }
+    }
+
+    @Nested
+    @DisplayName("(6) the header-value pipeline runs the pattern stage")
+    class HeaderValuePatterns {
+
+        @ParameterizedTest(name = "strict() refuses {0}")
+        @ValueSource(strings = {"javascript:alert(1)", "JavaScript:alert(1)", "vbscript:msgbox(1)",
+                " javascript:alert(1)", "\tVBScript:msgbox(1)"})
+        @DisplayName("strict() refuses a value that is a script URI with SUSPICIOUS_PATTERN_DETECTED")
+        void strictRefusesAScriptScheme(String value) {
+            HttpSecurityValidator pipeline =
+                    PipelineFactory.createHeaderValuePipeline(SecurityConfiguration.strict(), eventCounter);
+
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                    () -> pipeline.validate(value));
+
+            assertAll("the value starts with a script scheme",
+                    () -> assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED,
+                            exception.getFailureType()),
+                    () -> assertEquals(ValidationType.HEADER_VALUE, exception.getValidationType()),
+                    () -> assertEquals(value, exception.getOriginalInput()),
+                    () -> assertEquals(1,
+                            eventCounter.getCount(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED)));
+        }
+
+        @Test
+        @DisplayName("paranoid() refuses it too, since it sets failOnSuspiciousPatterns")
+        void paranoidRefusesAScriptScheme() {
+            HttpSecurityValidator pipeline =
+                    PipelineFactory.createHeaderValuePipeline(SecurityConfiguration.paranoid(), eventCounter);
+
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                    () -> pipeline.validate("javascript:alert(1)"));
+
+            assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED, exception.getFailureType());
+        }
+
+        @Test
+        @DisplayName("defaults() and lenient() accept the same value silently: the flag governs the stage")
+        void theFlagGovernsTheStage() {
+            String value = "javascript:alert(1)";
+
+            assertAll(
+                    () -> assertEquals(Optional.of(value), PipelineFactory
+                            .createHeaderValuePipeline(SecurityConfiguration.defaults(), eventCounter).validate(value)),
+                    () -> assertEquals(Optional.of(value), PipelineFactory
+                            .createHeaderValuePipeline(SecurityConfiguration.lenient(), eventCounter).validate(value)),
+                    () -> assertEquals(0, eventCounter.getTotalCount(),
+                            "a non-failing match is not observed (ADR-0006)"));
+        }
+
+        @ParameterizedTest(name = "strict() accepts {0}")
+        @ValueSource(strings = {
+                "https://example.com/search?q=javascript:alert(1)&next=vbscript:x",
+                "text/javascript",
+                "Mozilla/5.0 (X11; Linux) javascript: enabled",
+                "data:text/plain;base64,SGVsbG8=",
+                "file:///srv/export/report.csv",
+                "javascript",
+                "session=abc; theme=javascript:dark"})
+        @DisplayName("strict() accepts a value that only mentions a scheme, and a resource URI")
+        void strictAcceptsTheLegitimateCounterparts(String value) {
+            HttpSecurityValidator pipeline =
+                    PipelineFactory.createHeaderValuePipeline(SecurityConfiguration.strict(), eventCounter);
+
+            assertEquals(Optional.of(value), pipeline.validate(value));
+        }
+
+        @Test
+        @DisplayName("the header-name pipeline carries no pattern stage")
+        void headerNamesHaveNoPatternStage() {
+            List<HttpSecurityValidator> stages = stagesOf(
+                    PipelineFactory.createHeaderNamePipeline(SecurityConfiguration.strict(), eventCounter));
+
+            assertTrue(stages.stream().noneMatch(PatternMatchingStage.class::isInstance));
+        }
+    }
+
+    @Nested
+    @DisplayName("(7) every generated legitimate header value passes every preset")
+    class LegitimateHeaderValues {
+
+        @ParameterizedTest
+        @TypeGeneratorSource(value = ValidHTTPHeaderValueGenerator.class, count = 200)
+        @DisplayName("strict(), paranoid() and lenient() accept every value of the valid-value generator")
+        void everyPresetAcceptsGeneratedValues(String value) {
+            assertAll(value,
+                    () -> assertEquals(Optional.of(value), PipelineFactory
+                            .createHeaderValuePipeline(SecurityConfiguration.strict(), eventCounter).validate(value)),
+                    () -> assertEquals(Optional.of(value), PipelineFactory
+                            .createHeaderValuePipeline(SecurityConfiguration.paranoid(), eventCounter).validate(value)),
+                    () -> assertEquals(Optional.of(value), PipelineFactory
+                            .createHeaderValuePipeline(SecurityConfiguration.lenient(), eventCounter).validate(value)));
         }
     }
 }

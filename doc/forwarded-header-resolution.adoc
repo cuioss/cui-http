@@ -171,7 +171,13 @@ un-proxied or fully un-honored request.
 
 === xref:../cui-http-core/src/main/java/de/cuioss/http/forwarded/ForwardedResolverConfig.java[ForwardedResolverConfig]
 
-Immutable trust-model configuration built through a validating builder. See xref:#trust-model[Trust model].
+Immutable trust-model configuration built through a validating builder. See xref:#trust-model[Trust model]
+and xref:#managed-families[Managed families].
+
+=== xref:../cui-http-core/src/main/java/de/cuioss/http/forwarded/ForwardedHeaderFamily.java[ForwardedHeaderFamily]
+
+The three header families the resolver reads — `X_FORWARDED`, `X_PROXY` and `RFC_7239` — each with
+the folded names of its headers. See xref:#managed-families[Managed families].
 
 === xref:../cui-http-core/src/main/java/de/cuioss/http/forwarded/ForwardedLogMessages.java[ForwardedLogMessages]
 
@@ -219,6 +225,8 @@ disagree the field is *not* dropped: the family named by `ForwardedResolverConfi
 resort, and it carries a deployment obligation: *the ingress must strip the family it does not
 itself write.* An ingress that writes `X-Proxy*` and forwards a client-supplied `X-Forwarded-*`
 unchanged has not removed the attack, only moved it behind a configuration setting.
+`ForwardedResolverConfig.unmanagedHeaderNames()` names the headers to strip
+(xref:#managed-families[Managed families]).
 
 *Stage 2 — the reconciled de-facto value is reconciled against RFC 7239 `Forwarded`*, as described
 under *Conflicting sources* below.
@@ -382,10 +390,89 @@ prefix in generated URLs, or the apparent client IP.
 | `trustedProxies`
 | CIDR ranges / IP literals (IPv4 + IPv6) defining trusted proxy hops. Required for
   `X-Forwarded-For` client-IP resolution — an empty set honors no client IP.
+
+| `managedFamilies`
+| The header families the front proxy overwrites or strips on every request. Changes nothing the
+  resolver reads or returns; decides what `unmanagedHeaderNames()` answers. Defaults to all three
+  families. See xref:#managed-families[Managed families].
 |===
 
 With the secure default (`ForwardedResolverConfig.secureDefault()`: no allowlist, no trusted
 proxies, `trustAll=false`), every forwarded value is ignored.
+
+[#managed-families]
+=== Managed families: what the result rests on
+
+*The result of the resolver is trustworthy only when the front proxy overwrites or strips the
+header family it is resolved from.* Being reached through a trusted proxy is not enough. The
+resolver reads header values and cannot see who wrote them:
+
+* A proxy that only appends to a header forwards the entries the client wrote in front of its
+  own. The nearest-hop rule and the chain walk are built for that case, and they hold as long as
+  the proxy's own entry arrives.
+* Some proxies let a client suppress the header they append. A header a client names in
+  `Connection` is hop-by-hop for the next hop (RFC 9110, Section 7.6.1), and a hop that honors the
+  listing removes it, the entry its predecessor appended included. The value that reaches the
+  resolver then holds no entry of the trusted proxy.
+* A family the proxy does not write at all reaches the resolver as the client sent it.
+
+So the proxy tier has to manage a family, that is, write it anew or remove it on every request,
+before a value resolved from that family means anything. Declare the managed families, and remove
+the headers of every other family:
+
+[source,java]
+----
+ForwardedResolverConfig config = ForwardedResolverConfig.builder()
+    .trustedProxies(Set.of("10.0.0.0/8"))
+    .managedFamilies(Set.of(ForwardedHeaderFamily.X_FORWARDED)) // the ingress writes X-Forwarded-* only
+    .build();
+
+Set<String> toStrip = config.unmanagedHeaderNames();
+// [x-proxycontextpath, x-proxyhost, x-proxyport, x-proxyscheme, forwarded]
+
+headers.keySet().removeIf(name -> toStrip.contains(HeaderNameFold.fold(name)));
+----
+
+`unmanagedHeaderNames()` returns the names of every header of every family that is not declared
+as managed, in the folded form of
+xref:security-readme.adoc#header-name-fold[`HeaderNameFold`]: lower case, with `-` standing for
+`_` as well. Compare them with the folded name of each incoming header, as above, so that
+`X_Forwarded_For` is removed along with `X-Forwarded-For`; an upstream that reads `_` as `-` would
+otherwise receive the underscore spelling as the header itself.
+
+[cols="2,3", options="header"]
+|===
+| Declared as managed | `unmanagedHeaderNames()`
+
+| all three families (default)
+| empty
+
+| `X_FORWARDED`
+| `forwarded` and the four `x-proxy*` names
+
+| `RFC_7239`
+| the five `x-forwarded-*` names and the four `x-proxy*` names
+
+| `X_FORWARDED`, `X_PROXY`
+| `forwarded`
+|===
+
+Three limits of the declaration:
+
+* *It is information for the caller.* The resolver reads all three families under every
+  configuration, and no resolution result depends on the declaration. A header of an unmanaged
+  family that is left in the request still takes part: it can contest a field and have it dropped
+  (xref:#header-precedence[Header precedence]), and where the managed family is absent it is
+  resolved on its own. Remove the headers before the request is resolved, and before it is
+  forwarded.
+* *It covers the headers the resolver reads.* Other provenance headers, such as
+  `X-Forwarded-Server`, `X-Real-IP` or `X-Original-URL`, belong to no family and are not in the
+  set. A proxy that forwards them decides about them itself.
+* *It does not make an appended chain trustworthy.* For a managed family the proxy still has to
+  overwrite the header, or append to a value it has cleared of what the client sent.
+
+The builder rejects an empty set: a proxy tier that manages no family leaves the resolver nothing
+to rest a result on.
 
 === Client-IP resolution
 
@@ -494,7 +581,7 @@ X-Forwarded-For: 6.6.6.6, 10.0.3.99, 10.0.7.10      -> clientIp = 10.0.3.99 (the
 === Configuring the sanitization
 
 The header-value pipeline is *configurable* through the `securityConfig` of
-`ForwardedResolverConfig` (default `SecurityConfiguration.defaults()`), but only through the five
+`ForwardedResolverConfig` (default `SecurityConfiguration.defaults()`), but only through the seven
 xref:security-readme.adoc[`SecurityConfiguration`] knobs the pipeline actually consumes:
 
 * `maxHeaderValueLength` — enforced by `LengthValidationStage`.
@@ -517,6 +604,15 @@ xref:security-readme.adoc[`SecurityConfiguration`] knobs the pipeline actually c
      every configuration, because the context-path guard admits no percent sign, and an earlier
      token is never judged - `X-Forwarded-Prefix: /bad%0d, /app` resolves to `/app` under the
      default as well.
+* `failOnSuspiciousPatterns`, `caseSensitiveComparison` — read by `PatternMatchingStage`. Where
+  `failOnSuspiciousPatterns` is set, as under `strict()` and `paranoid()`, the pipeline rejects a
+  value that starts with `javascript:` or `vbscript:`
+  (xref:security-readme.adoc#header-value-patterns[The script-scheme check of a header value]).
+  The pipeline judges the whole header value for scheme, host, port and client IP, so such a
+  header is dropped as a whole, its later tokens included: `X-Forwarded-Proto: javascript:x, https`
+  resolves to no scheme under `strict()` and to `https` under the default. For the context-path
+  only the selected token is judged. `caseSensitiveComparison` narrows the match to the
+  lower-case spelling; no preset sets it.
 
 A `Forwarded` header that the pipeline rejects for a percent-encoded line break is treated like one
 rejected for any other reason: it supplies no value and still contests every field it names
@@ -524,12 +620,12 @@ rejected for any other reason: it supplies no value and still contests every fie
 xref:adr/0027-An_unresolvable_Forwarded_header_contests_every_field_it_names.adoc[ADR-0027]).
 
 Every other knob has *no effect* on forwarded sanitization. `PipelineFactory.createHeaderValuePipeline`
-builds a `HEADER_VALUE` pipeline of `LengthValidationStage` + `CharacterValidationStage` only — no
-`DecodingStage`, no `NormalizationStage`, no `PatternMatchingStage`, and `AllowBlockListStage` is
-added for `HEADER_NAME` only. So `normalizeUnicode`, `allowDoubleEncoding`,
-`failOnSuspiciousPatterns`, and the header allow/block lists never run against a forwarded header
-value, and `SecurityConfiguration.strict()` / `.lenient()` change forwarded behaviour only through
-the five knobs above.
+builds a `HEADER_VALUE` pipeline of `LengthValidationStage`, `CharacterValidationStage` and
+`PatternMatchingStage` — no `DecodingStage`, no `NormalizationStage`, and `AllowBlockListStage` is
+added for `HEADER_NAME` only. So `normalizeUnicode`, `allowDoubleEncoding`, the content
+block-lists and the header allow/block lists never run against a forwarded header value, and
+`SecurityConfiguration.strict()` / `.lenient()` change forwarded behaviour only through the seven
+knobs above.
 
 [source,java]
 ----

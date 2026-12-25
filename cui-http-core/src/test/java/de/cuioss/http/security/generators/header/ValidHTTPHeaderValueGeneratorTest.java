@@ -38,9 +38,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * Contract test for {@link ValidHTTPHeaderValueGenerator}.
  *
  * <p>The defining property of this generator is that every value is a well-formed value of one
- * of nine common header kinds - it has the grammar of exactly one of them - and that the
- * header-value pipeline accepts it. The aggregate test asserts that all nine kinds are
- * reachable.</p>
+ * of the common header kinds {@code Kind} lists - it has the grammar of exactly one of them - and
+ * that the header-value pipeline accepts it under every preset. The aggregate test asserts that
+ * every kind is reachable.</p>
  */
 @EnableGeneratorController
 @GeneratorSeed(4711L)
@@ -53,6 +53,11 @@ class ValidHTTPHeaderValueGeneratorTest {
     private static final String LANGUAGE = "(en-US|en|de|fr|es)";
     private static final String OPERATING_SYSTEM = "(Windows NT 6\\.2|Macintosh|X11; Linux|Android)";
     private static final String IP_ADDRESS = "(192\\.168\\.1\\.1|10\\.0\\.0\\.1|172\\.16\\.0\\.1|127\\.0\\.0\\.1)";
+    private static final String HOST = "(example\\.com|app\\.example\\.org|localhost)";
+    private static final String MEDIA_RANGE = "(text/html|application/xhtml\\+xml|application/json|image/\\*)";
+    private static final String QUALITY = ";q=[01]\\.\\d";
+    private static final String COOKIE_PAIR = "(sessionid|theme|lang|csrftoken)=[A-Za-z]+";
+    private static final String QUERY_PAIR = "(q|page|lang|ref)=[A-Za-z]+";
 
     private enum Kind {
         AUTHORIZATION("(Bearer|Basic) [A-Za-z]+"),
@@ -64,8 +69,12 @@ class ValidHTTPHeaderValueGeneratorTest {
         USER_AGENT("Mozilla/5\\.0 \\(compatible; (MSIE 10\\.0|Chrome/91\\.0|Safari/537\\.36); " + OPERATING_SYSTEM
                 + "\\)|(Chrome|Safari|Edge)/\\d+\\.0 \\(" + OPERATING_SYSTEM + "\\)"),
         CONNECTION("keep-alive|close|upgrade"),
-        ORIGIN("https?://(example\\.com|app\\.example\\.org|localhost)(:\\d+)?"),
-        FORWARDED_FOR(IP_ADDRESS + "(, " + IP_ADDRESS + ")?");
+        ORIGIN("https?://" + HOST + "(:\\d+)?"),
+        FORWARDED_FOR(IP_ADDRESS + "(, " + IP_ADDRESS + ")?"),
+        ACCEPT(MEDIA_RANGE + "(, " + MEDIA_RANGE + QUALITY + ")?, \\*/\\*" + QUALITY),
+        COOKIE(COOKIE_PAIR + "(; " + COOKIE_PAIR + "){0,2}"),
+        REFERER("https://" + HOST + "(/search|/products/list|/docs/guide)\\?" + QUERY_PAIR + "(&" + QUERY_PAIR
+                + "){0,2}");
 
         private final Pattern grammar;
 
@@ -86,8 +95,25 @@ class ValidHTTPHeaderValueGeneratorTest {
                 generatedValue);
     }
 
+    /**
+     * A legitimate header value stays legitimate when the preset hardens: the pattern stage of
+     * {@code strict()} and {@code paranoid()} refuses a leading script scheme only, and no kind
+     * of this generator starts with one.
+     */
+    @ParameterizedTest
+    @TypeGeneratorSource(value = ValidHTTPHeaderValueGenerator.class, count = 200)
+    @DisplayName("Every value is accepted under strict(), paranoid() and lenient()")
+    void shouldBeAcceptedUnderEveryPreset(String generatedValue) {
+        for (SecurityConfiguration preset : List.of(SecurityConfiguration.strict(), SecurityConfiguration.paranoid(),
+                SecurityConfiguration.lenient())) {
+            assertPipelineAccepts(
+                    new HTTPHeaderValidationPipeline(preset, new SecurityEventCounter(), ValidationType.HEADER_VALUE),
+                    generatedValue);
+        }
+    }
+
     @Test
-    @DisplayName("Should reach all nine documented header kinds")
+    @DisplayName("Should reach every documented header kind")
     void shouldReachAllHeaderKinds() {
         ValidHTTPHeaderValueGenerator generator = new ValidHTTPHeaderValueGenerator();
         Set<Kind> kinds = EnumSet.noneOf(Kind.class);
