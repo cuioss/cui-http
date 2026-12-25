@@ -125,7 +125,7 @@ import java.util.regex.Pattern;
  *   <li><b>Up to Java 25</b> it bounds the time from sending the request until the response
  *       <em>headers</em> have arrived. Reading the body is not covered: against a server that sent
  *       the headers and then nothing, a request with a read timeout of one second was still waiting
- *       four seconds later (measured on Java 25.0.3).</li>
+ *       three seconds after it began (measured on Java 25.0.3).</li>
  *   <li><b>From Java 26</b> it also bounds reading the body: the same request failed after one
  *       second with a {@link java.net.http.HttpTimeoutException} (measured on Java 26.0.2 and
  *       27.0.1).</li>
@@ -135,7 +135,7 @@ import java.util.regex.Pattern;
  * incomplete without end when a body stalls. A caller that needs a bound for the whole exchange on
  * every Java version uses a deadline: {@code HttpAdapter.withDeadline(...)} or the
  * {@code *Blocking} methods of {@code HttpAdapter} that take one, or — on this class — cancels the
- * future of {@code sendAsync}, which closes the connection.</p>
+ * future of {@code sendAsync}.</p>
  *
  * <h3 id="redirect-policy">Redirect policy</h3>
  * <p>The JDK client this handler owns stays on {@link HttpClient.Redirect#NEVER} and never follows a
@@ -278,6 +278,15 @@ public final class HttpHandler implements AutoCloseable {
      * is embedded in an exception message.
      */
     private static final Pattern CONTROL_CHARACTERS = Pattern.compile("[\\x00-\\x1F\\x7F-\\x9F]");
+
+    /** The query string and the fragment of a target: everything from its first {@code ?} or {@code #}. */
+    private static final Pattern QUERY_OR_FRAGMENT = Pattern.compile("[?#].*", Pattern.DOTALL);
+
+    /**
+     * The user information of a target's authority: what stands between the {@code //} that opens
+     * the authority and the last {@code @} before the path begins. Group 1 is the part to keep.
+     */
+    private static final Pattern USER_INFORMATION = Pattern.compile("^([^/]*//)[^/]*@");
 
     /** Placeholder substituted for each neutralized control character. */
     private static final String CONTROL_CHARACTER_PLACEHOLDER = "?";
@@ -614,6 +623,16 @@ public final class HttpHandler implements AutoCloseable {
      * by the {@link CompletableFuture} contract, which
      * {@code HttpErrorCategory.fromException} unwraps).
      * </p>
+     * <p>
+     * The returned future is cancellable, and cancelling it reaches the exchange on every hop: the
+     * JDK request of the hop in flight is cancelled and no further hop is issued. For a cancelled
+     * request the JDK client closes the connection (HTTP/1.1) or resets the stream (HTTP/2), without
+     * a guarantee about the moment. This holds while the body handler is still receiving the
+     * response body, so it is what lets a caller give up on a body that stalls after the headers. A
+     * body handler that hands out a stream, such as
+     * {@link HttpResponse.BodyHandlers#ofInputStream()}, completes the future with the headers;
+     * there is nothing left to cancel then, and the caller closes the stream.
+     * </p>
      *
      * @param <R>         the response body type
      * @param request     the request to send; its URI is the first hop's origin
@@ -624,13 +643,6 @@ public final class HttpHandler implements AutoCloseable {
      *                    intermediate hop's connection. A followable status carrying no usable
      *                    {@code Location} is <em>not</em> an intermediate hop — it is terminal, and
      *                    its body reaches this handler
-     * <p>
-     * The returned future is cancellable, and cancelling it reaches the exchange: the hop in flight
-     * is cancelled, which makes the JDK client close its connection, and no further hop is issued.
-     * This holds while the response body is still being received, so it is what lets a caller give
-     * up on a body that stalls after the headers.
-     * </p>
-     *
      * @return a future completing with the terminal response, never with a followed redirect
      * @since 2.2
      */
@@ -675,10 +687,11 @@ public final class HttpHandler implements AutoCloseable {
      * <p>
      * Each hop is published in {@link AsyncExchange#inFlight()} before its outcome is awaited, so a
      * cancellation of the caller-facing future reaches the request that is running at that moment.
-     * A derived stage ({@code thenCompose}) would not do that: cancelling a derived stage never
-     * reaches the stage it was derived from. The exchange may have been completed before the hop was
-     * published, in which case its completion callback has already run and could not see this hop;
-     * the check after the publication closes that window.
+     * Composing the hops with {@code thenCompose} would not do that for every hop: a future derived
+     * from the one the JDK client returns passes a cancellation on to the request it was created
+     * for, which is the first hop, and not to a hop issued later. The exchange may have been
+     * completed before the hop was published, in which case its completion callback has already run
+     * and could not see this hop; the check after the publication closes that window.
      */
     private <R> void sendAsyncHop(AsyncExchange<R> exchange, HttpRequest request, int hopsFollowed) {
         CompletableFuture<HttpResponse<R>> hop = httpClient.sendAsync(request, exchange.hopHandler());
@@ -862,27 +875,24 @@ public final class HttpHandler implements AutoCloseable {
     }
 
     /**
-     * Prepares a request or redirect target for a message or a log record: the query string and the
-     * fragment are left out, and the rest passes through {@link #sanitizeForMessage(String)}.
+     * Prepares a request or redirect target for a message or a log record: the query string, the
+     * fragment and the user information are left out, and the rest passes through
+     * {@link #sanitizeForMessage(String)}.
      * <p>
      * A query string is where a target carries what must not reach a log — an access token, a
-     * signature, a session identifier — and a redirect target is chosen by the remote peer. Scheme,
-     * authority and path are enough to tell which hop a message is about. The fragment goes with the
-     * query because an OAuth implicit-flow redirect carries its token there. The exception that
-     * reports a refusal still returns the complete URIs from its accessors.
+     * signature, a session identifier — and a redirect target is chosen by the remote peer. The
+     * fragment goes with the query because an OAuth implicit-flow redirect carries its token there,
+     * and the user information ({@code user:password@}) is a credential by definition. Scheme, host,
+     * port and path are enough to tell which hop a message is about. The exception that reports a
+     * refusal still returns the complete URIs from its accessors.
      *
      * @param target the target as text: a URI, or a {@code Location} value that did not parse as one
-     * @return the target up to, and not including, its first {@code ?} or {@code #}, sanitized
+     * @return the target up to, and not including, its first {@code ?} or {@code #}, without the
+     *         user information of its authority, sanitized
      */
     static String targetForMessage(String target) {
-        int end = target.length();
-        for (int index = 0; index < end; index++) {
-            char current = target.charAt(index);
-            if (current == '?' || current == '#') {
-                end = index;
-            }
-        }
-        return sanitizeForMessage(target.substring(0, end));
+        String withoutQuery = QUERY_OR_FRAGMENT.matcher(target).replaceFirst("");
+        return sanitizeForMessage(USER_INFORMATION.matcher(withoutQuery).replaceFirst("$1"));
     }
 
     /**
@@ -1495,7 +1505,7 @@ public final class HttpHandler implements AutoCloseable {
                         + resolvedUri + "; an http handler establishes no TLS connection, so the supplied TLS floor "
                         + "would never be used. Either use an https:// URI or drop the tlsVersions(...).");
             }
-            LOGGER.warn(HttpLogMessages.WARN.INSECURE_HTTP_CONNECTION, resolvedUri);
+            LOGGER.warn(HttpLogMessages.WARN.INSECURE_HTTP_CONNECTION, targetForMessage(resolvedUri.toString()));
             // For HTTP, no SSL context needed
             return new HttpHandler(resolvedUri, verifiedUrl, actualConnectionTimeoutSeconds, actualReadTimeoutSeconds,
                     resolvedRedirectPolicy);
@@ -1523,7 +1533,8 @@ public final class HttpHandler implements AutoCloseable {
         private SSLContext resolveHttpsSecureContext(SecureSSLContextProvider provider, URI resolvedUri) {
             if (!verifyHostname) {
                 SSLContext relaxedContext = provider.createHostnameRelaxedSSLContext();
-                LOGGER.warn(HttpLogMessages.WARN.HOSTNAME_VERIFICATION_DISABLED, resolvedUri);
+                LOGGER.warn(HttpLogMessages.WARN.HOSTNAME_VERIFICATION_DISABLED,
+                        targetForMessage(resolvedUri.toString()));
                 return relaxedContext;
             }
             boolean discardStaleRelaxedContext = !sslContextCallerSupplied && derivedSslContextRelaxed;

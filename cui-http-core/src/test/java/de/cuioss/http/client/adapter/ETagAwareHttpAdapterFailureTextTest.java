@@ -35,6 +35,7 @@ import mockwebserver3.MockResponse;
 import mockwebserver3.RecordedRequest;
 import okhttp3.Headers;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -79,6 +80,16 @@ class ETagAwareHttpAdapterFailureTextTest {
     private final TestApiDispatcher dispatcher = new TestApiDispatcher();
 
     private final QueryRedirectDispatcher queryRedirectDispatcher = new QueryRedirectDispatcher();
+
+    /** The handler of the running test, closed after it so its client does not outlive the test. */
+    private @Nullable HttpHandler handler;
+
+    @AfterEach
+    void closeHandler() {
+        if (handler != null) {
+            handler.close();
+        }
+    }
 
     public ModuleDispatcherElement getModuleDispatcher() {
         return dispatcher;
@@ -155,8 +166,8 @@ class ETagAwareHttpAdapterFailureTextTest {
                         "the query of the request target is left out of the log: " + logged));
     }
 
-    private static HttpAdapter<String> adapterFor(String url, HttpResponseConverter<String> converter) {
-        HttpHandler handler = HttpHandler.builder().url(url).allowInsecureHttp(true).build();
+    private HttpAdapter<String> adapterFor(String url, HttpResponseConverter<String> converter) {
+        handler = HttpHandler.builder().url(url).allowInsecureHttp(true).build();
         return ETagAwareHttpAdapter.<String>builder()
                 .httpHandler(handler)
                 .responseConverter(converter)

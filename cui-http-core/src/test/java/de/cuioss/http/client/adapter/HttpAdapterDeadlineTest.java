@@ -31,6 +31,7 @@ import mockwebserver3.MockResponseBody;
 import mockwebserver3.RecordedRequest;
 import okio.BufferedSink;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledForJreRange;
@@ -53,6 +54,7 @@ import java.util.Set;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -78,10 +80,26 @@ class HttpAdapterDeadlineTest {
 
     private static final int READ_TIMEOUT_SECONDS = 1;
 
+    /** Retries after 10 ms, so a retry that the deadline failed to abandon would show at once. */
+    private static final RetryConfig QUICK_RETRY = RetryConfig.builder()
+            .initialDelay(Duration.ofMillis(10))
+            .jitter(0.0)
+            .build();
+
     /** Two seconds after the read timeout of one second has passed. */
     private static final long STILL_WAITING_AFTER_SECONDS = READ_TIMEOUT_SECONDS + 2L;
 
     private final StalledBodyDispatcher dispatcher = new StalledBodyDispatcher();
+
+    /** The handler of the running test, closed after it so its client does not outlive the test. */
+    private @Nullable HttpHandler handler;
+
+    @AfterEach
+    void closeHandler() {
+        if (handler != null) {
+            handler.close();
+        }
+    }
 
     public ModuleDispatcherElement getModuleDispatcher() {
         return dispatcher;
@@ -98,7 +116,7 @@ class HttpAdapterDeadlineTest {
         Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
 
         assertTimeoutFailure(result, elapsed);
-        assertTrue(dispatcher.body.headersSent.await(0, TimeUnit.SECONDS),
+        assertTrue(dispatcher.body.headersSent.await(2, TimeUnit.SECONDS),
                 "the headers had been sent, so the wait was for the body");
         dispatcher.body.resume.countDown();
     }
@@ -115,7 +133,7 @@ class HttpAdapterDeadlineTest {
         Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
 
         assertTimeoutFailure(result, elapsed);
-        assertTrue(dispatcher.body.headersSent.await(0, TimeUnit.SECONDS),
+        assertTrue(dispatcher.body.headersSent.await(2, TimeUnit.SECONDS),
                 "the headers had been sent, so the wait was for the body");
         dispatcher.body.resume.countDown();
     }
@@ -125,16 +143,17 @@ class HttpAdapterDeadlineTest {
     void deadlineReleasesTheConnection(boolean behindRetryingAdapter) throws Exception {
         try (StalledSocketServer server = new StalledSocketServer()) {
             HttpAdapter<String> plain = adapterFor(server.url(), HttpHandler.DEFAULT_READ_TIMEOUT_SECONDS);
-            HttpAdapter<String> adapter = behindRetryingAdapter ? ResilientHttpAdapter.wrap(plain) : plain;
+            HttpAdapter<String> adapter = behindRetryingAdapter ? ResilientHttpAdapter.wrap(plain, QUICK_RETRY) : plain;
 
             HttpResult<String> result = adapter.getBlocking(DEADLINE);
 
             assertAll("release",
                     () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()),
                     () -> assertTrue(server.closedByClient.get(3, TimeUnit.SECONDS),
-                            "the server reads the end of the stream once the deadline has passed"),
-                    () -> assertEquals(1, server.connections.get(),
-                            "no further attempt is started after the deadline"));
+                            "the server reads the end of the stream once the deadline has passed"));
+            // A retry would follow its pause of 10 ms; none may arrive for many times that long.
+            await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(2))
+                    .until(() -> server.connections.get() == 1);
         }
     }
 
@@ -150,7 +169,7 @@ class HttpAdapterDeadlineTest {
         assertThrows(TimeoutException.class,
                 () -> blockingCall.get(STILL_WAITING_AFTER_SECONDS, TimeUnit.SECONDS),
                 "the read timeout does not bound the wait for a stalled body");
-        assertTrue(dispatcher.body.headersSent.await(0, TimeUnit.SECONDS), "the headers had been sent");
+        assertTrue(dispatcher.body.headersSent.await(2, TimeUnit.SECONDS), "the headers had been sent");
         dispatcher.body.resume.countDown();
         HttpResult<String> result = blockingCall.get(3, TimeUnit.SECONDS);
         assertAll("the call ends only when the server resumes the body",
@@ -171,7 +190,7 @@ class HttpAdapterDeadlineTest {
         assertAll("the read timeout covers the body",
                 () -> assertFalse(result.isSuccess(), "the stalled exchange fails"),
                 () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()),
-                () -> assertTrue(dispatcher.body.headersSent.await(0, TimeUnit.SECONDS),
+                () -> assertTrue(dispatcher.body.headersSent.await(2, TimeUnit.SECONDS),
                         "the headers had been sent, so the timeout fell into the body"));
         dispatcher.body.resume.countDown();
     }
@@ -192,8 +211,8 @@ class HttpAdapterDeadlineTest {
         return uriBuilder.addPathSegments("stalled", "body").build().toString();
     }
 
-    private static HttpAdapter<String> adapterFor(String url, int readTimeoutSeconds) {
-        HttpHandler handler = HttpHandler.builder()
+    private HttpAdapter<String> adapterFor(String url, int readTimeoutSeconds) {
+        handler = HttpHandler.builder()
                 .url(url)
                 .readTimeoutSeconds(readTimeoutSeconds)
                 .allowInsecureHttp(true)

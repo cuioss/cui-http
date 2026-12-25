@@ -461,7 +461,9 @@
  * <ul>
  *   <li><b>Always use HTTPS:</b> HTTPS is required by default (fail-secure); only set {@code allowInsecureHttp(true)} for trusted, non-production endpoints</li>
  *   <li><b>Validate ALL user input:</b> Headers, body content, URL parameters - never trust user input</li>
- *   <li><b>Configure timeouts:</b> Use {@code connectionTimeoutSeconds} and {@code readTimeoutSeconds} to prevent resource exhaustion</li>
+ *   <li><b>Configure timeouts and name a deadline:</b> Set {@code connectionTimeoutSeconds} and {@code readTimeoutSeconds}, and bound
+ *       a call that must not wait without end with a deadline ({@code getBlocking(Duration)},
+ *       {@code HttpAdapter.withDeadline(...)}): up to Java 25 the read timeout does not cover a response body that stalls</li>
  *   <li><b>Disable ETag caching for sensitive data:</b> Use {@code etagCachingEnabled(false)} for PII, credentials, financial data</li>
  *   <li><b>Limit request body size:</b> Check content length before sending to prevent memory exhaustion</li>
  *   <li><b>Use reasonable retry limits:</b> Max 3-5 attempts to prevent retry amplification attacks</li>

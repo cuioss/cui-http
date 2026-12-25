@@ -32,12 +32,12 @@ LogMessages Classes:
 |HTTP-106
 |Handler
 |IO error while pinging URI %s: %s
-|Logged when IOException occurs during HTTP ping operation. Parameters: URI being pinged, without its query string and fragment; error message, sanitised (see <<failure-text>>).
+|Logged when IOException occurs during HTTP ping operation. Parameters: URI being pinged, as a target; error message, sanitised (see <<failure-text>>).
 
 |HTTP-107
 |Handler
 |Interrupted while pinging URI %s: %s
-|Logged when thread is interrupted during HTTP ping operation. Parameters: URI being pinged, without its query string and fragment; error message, sanitised (see <<failure-text>>). Note: Not tested due to complexity of reliably triggering InterruptedException.
+|Logged when thread is interrupted during HTTP ping operation. Parameters: URI being pinged, as a target; error message, sanitised (see <<failure-text>>). Note: Not tested due to complexity of reliably triggering InterruptedException.
 
 |HTTP-108
 |Adapter
@@ -72,17 +72,17 @@ LogMessages Classes:
 |HTTP-115
 |Handler
 |Using cleartext HTTP for %s (allowInsecureHttp=true); data is transmitted unencrypted
-|Logged when a cleartext HTTP handler is built under the allowInsecureHttp opt-in. Parameters: URI.
+|Logged when a cleartext HTTP handler is built under the allowInsecureHttp opt-in. Parameters: URI, as a target (see <<failure-text>>).
 
 |HTTP-116
 |Handler
 |TLS hostname verification disabled for %s (verifyHostname=false); certificate chain validation remains enforced
-|Logged when an HTTPS handler is built under the verifyHostname(false) opt-in. Parameters: URI.
+|Logged when an HTTPS handler is built under the verifyHostname(false) opt-in. Parameters: URI, as a target (see <<failure-text>>).
 
 |HTTP-117
 |Handler
 |Refusing to follow redirect from %s to %s: %s
-|Logged when a redirect hop is refused by the handler's RedirectPolicy and therefore not followed. Parameters: source URI and refused target URI, each without its query string and fragment and sanitised (see <<failure-text>>); refusal reason.
+|Logged when a redirect hop is refused by the handler's RedirectPolicy and therefore not followed. Parameters: source URI and refused target URI, each as a target (see <<failure-text>>); refusal reason.
 |===
 
 === ERROR Level (200-299)
@@ -94,7 +94,7 @@ LogMessages Classes:
 |HTTP-200
 |Adapter
 |Configuration error during %s request: %s
-|Logged when a configuration error prevents an HTTP request from being executed. Parameters: HTTP method; error message, sanitised (see <<failure-text>>). A refused redirect is reported here by an adapter; its message names source and target without query string and fragment. The failure result of the request carries the same sanitised text.
+|Logged when a configuration error prevents an HTTP request from being executed. Parameters: HTTP method; error message, sanitised (see <<failure-text>>). A refused redirect is reported here by an adapter; its message names source and target as targets. The failure result of the request carries the same sanitised text.
 
 |HTTP-201
 |Adapter
@@ -115,9 +115,14 @@ an exception. A remote peer, or the path to it, can decide that text, so it is w
   send a terminal control sequence.
 * An exception without a message is written as `null`.
 
-A request or redirect target (HTTP-106, HTTP-107, HTTP-117, and the redirect refusal inside
-HTTP-200) is written up to, and not including, its first `?` or `#`, and is then sanitised in the
-same way. Scheme, host, port and path stay.
+A request or redirect target (HTTP-106, HTTP-107, HTTP-115, HTTP-116, HTTP-117, and the redirect
+refusal inside HTTP-200) is written without the parts that can carry a credential, and is then
+sanitised in the same way:
+
+* The query string and the fragment are left out: the target ends before its first `?` or `#`.
+* The user information of the authority (`user:password@`) is left out.
+
+Scheme, host, port and path stay.
 
 The stack trace that HTTP-106 attaches is the exception itself and is not sanitised.
 

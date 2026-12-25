@@ -51,6 +51,9 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("HttpHandler failure text")
 class HttpHandlerFailureTextTest {
 
+    /** Stands for a credential in the query string or the user information of a handler's own URI. */
+    private static final String OWN_SECRET = "own-secret";
+
     private final QueryRedirectDispatcher dispatcher = new QueryRedirectDispatcher();
 
     public ModuleDispatcherElement getModuleDispatcher() {
@@ -70,6 +73,11 @@ class HttpHandlerFailureTextTest {
             "https://api.example.org/data?a=1#frag?b=2,        https://api.example.org/data",
             "https://api.example.org/data,                     https://api.example.org/data",
             "/relative/path?state=secret,                      /relative/path",
+            "https://user:pass@api.example.org/data?a=1,       https://api.example.org/data",
+            "https://user@api.example.org:8443/data,           https://api.example.org:8443/data",
+            "https://api.example.org/mail/a@b.example,         https://api.example.org/mail/a@b.example",
+            "https://api.example.org//double/a@b,              https://api.example.org//double/a@b",
+            "https://a@b@api.example.org/data,                 https://api.example.org/data",
             "http://ex ample.org/target?code=secret,           http://ex ample.org/target"})
     void targetIsReportedWithoutQueryAndFragment(String target, String expected) {
         assertEquals(expected, HttpHandler.targetForMessage(target));
@@ -114,21 +122,22 @@ class HttpHandlerFailureTextTest {
     @DisplayName("HTTP-117 names the refused hop without query strings")
     @ModuleDispatcher
     void refusedPingIsLoggedWithoutQueryStrings(URIBuilder uriBuilder) {
-        HttpHandler handler = HttpHandler.builder()
+        HttpStatusFamily family;
+        try (HttpHandler handler = HttpHandler.builder()
                 .url(uriBuilder.addPathSegments("handler-failure-text", "start")
-                        .addQueryParameter("session", "own-secret").build().toString())
+                        .addQueryParameter("session", OWN_SECRET).build().toString())
                 .allowInsecureHttp(true)
-                .build();
-
-        HttpStatusFamily family = handler.pingGet();
+                .build()) {
+            family = handler.pingGet();
+        }
 
         String logged = singleLogMessage("HTTP-117");
         assertAll("HTTP-117",
                 () -> assertEquals(HttpStatusFamily.UNKNOWN, family),
                 () -> assertTrue(logged.contains("/handler-failure-text/start to "
                         + QueryRedirectDispatcher.TARGET_WITHOUT_QUERY + ": CROSS_ORIGIN"), logged),
-                () -> assertFalse(logged.contains("own-secret"), logged),
-                () -> assertFalse(logged.contains(QueryRedirectDispatcher.TARGET_SECRET), logged));
+                () -> assertNoRecordContains(OWN_SECRET),
+                () -> assertNoRecordContains(QueryRedirectDispatcher.TARGET_SECRET));
     }
 
     @Test
@@ -138,19 +147,31 @@ class HttpHandlerFailureTextTest {
         try (ServerSocket reserved = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             closedPort = reserved.getLocalPort();
         }
-        HttpHandler handler = HttpHandler.builder()
-                .url("http://127.0.0.1:" + closedPort + "/ping?api_key=own-secret")
+        HttpStatusFamily family;
+        try (HttpHandler handler = HttpHandler.builder()
+                .url("http://user:" + OWN_SECRET + "@127.0.0.1:" + closedPort + "/ping?api_key=" + OWN_SECRET)
                 .allowInsecureHttp(true)
                 .connectionTimeoutSeconds(2)
-                .build();
-
-        HttpStatusFamily family = handler.pingHead();
+                .build()) {
+            family = handler.pingHead();
+        }
 
         String logged = singleLogMessage("HTTP-106");
-        assertAll("HTTP-106",
+        String builtCleartext = singleLogMessage("HTTP-115");
+        assertAll("HTTP-106 and HTTP-115",
                 () -> assertEquals(HttpStatusFamily.UNKNOWN, family),
-                () -> assertTrue(logged.contains("http://127.0.0.1:" + closedPort + "/ping:"), logged),
-                () -> assertFalse(logged.contains("own-secret"), logged));
+                () -> assertTrue(logged.contains("URI http://127.0.0.1:" + closedPort + "/ping:"), logged),
+                () -> assertTrue(builtCleartext.contains("for http://127.0.0.1:" + closedPort + "/ping "),
+                        builtCleartext),
+                () -> assertNoRecordContains(OWN_SECRET));
+    }
+
+    private static void assertNoRecordContains(String secret) {
+        List<String> leaking = TestLoggerFactory.getTestHandler().getRecords().stream()
+                .map(LogRecord::getMessage)
+                .filter(message -> message.contains(secret))
+                .toList();
+        assertEquals(List.of(), leaking, "no log record names " + secret);
     }
 
     private static String singleLogMessage(String identifier) {

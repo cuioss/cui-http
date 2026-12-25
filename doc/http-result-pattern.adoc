@@ -186,7 +186,7 @@ HttpResult<String> result = adapter.getBlocking(Duration.ofSeconds(5));
 
 if (!result.isSuccess()) {
     // After the deadline:
-    //   getErrorMessage() -> "Request timed out: no complete response within the deadline of 5000 ms"
+    //   getErrorMessage() -> "Request timed out: no complete response within the deadline of PT5S"
     //   getErrorCategory() -> NETWORK_ERROR
     //   getCause()         -> java.net.http.HttpTimeoutException
     //   isRetryable()      -> true
@@ -210,7 +210,8 @@ that exception in a bounded and neutralised form:
 * at most 256 characters of the exception text are kept; a longer text ends in `...[truncated]`;
 * every control character (escape, bell, carriage return, line feed, tab and the other C0 and C1
   characters) is replaced by `?`;
-* a redirect refusal names its source and target without query string and fragment.
+* a redirect refusal names its source and target without query string, fragment and user
+  information.
 
 `getErrorMessage()` is therefore safe to log. `getCause()` returns the exception itself, unchanged:
 its own `getMessage()` is not sanitised, and a `RedirectNotAllowedException` returns the complete

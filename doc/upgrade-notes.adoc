@@ -29,14 +29,18 @@ Released version before it: 3.3.
 |Change |Who is affected |Restore the earlier behaviour
 
 |xref:#u34-failure-text[The text of a failed exchange is bounded and neutralised, and names a target without its query string]
-|code or log analysis that matches the text of HTTP-106, HTTP-107, HTTP-108, HTTP-114, HTTP-117,
-HTTP-200, HTTP-201 or of `HttpResult.getErrorMessage()`
+|code or log analysis that matches the text of HTTP-106, HTTP-107, HTTP-108, HTTP-114, HTTP-115,
+HTTP-116, HTTP-117, HTTP-200, HTTP-201 or of `HttpResult.getErrorMessage()`
 |not possible; the complete text is on `getCause()`
 
-|xref:#u34-cancellation[Cancelling the future of an exchange cancels the request]
-|code that cancels a future of `HttpHandler.sendAsync` or of an adapter and expects the request to
-go on
+|xref:#u34-cancellation[Cancelling the future of an exchange also cancels a redirect hop]
+|code that cancels a future of `HttpHandler.sendAsync` or of an adapter after a redirect was
+followed and expects the request to go on
 |not possible
+
+|xref:#u34-overloads[A `null` literal as the last argument of a `*Blocking` call is ambiguous]
+|code that passes the literal `null` for the headers
+|call the variant without headers
 |===
 
 The release also adds a deadline for a whole exchange: `HttpAdapter.withDeadline(...)` and a variant
@@ -57,10 +61,11 @@ line feed, tab and the other C0 and C1 characters) is replaced by `?`. The same 
 and HTTP-201 and their failure results (`Failed to serialize request body: ...`,
 `Failed to build HTTP request: ...`), and for the error message of HTTP-106 and HTTP-107.
 
-A request or redirect target is written without its query string and fragment: in the message of
-`RedirectNotAllowedException`, and so in HTTP-200 and in the failure result of a refused redirect,
-and in HTTP-106, HTTP-107 and HTTP-117. Before, the message of a refused redirect named the complete
-source and target, bounded to 256 characters each.
+A request or redirect target is written without its query string, its fragment and the user
+information of its authority (`user:password@`): in the message of `RedirectNotAllowedException`,
+and so in HTTP-200 and in the failure result of a refused redirect, and in HTTP-106, HTTP-107,
+HTTP-115, HTTP-116 and HTTP-117. Before, the message of a refused redirect named the complete
+source and target, bounded to 256 characters each, and the other records named the complete URI.
 
 *Who is affected.* Code, alert rules and log analysis that match the complete text of one of these
 records or of `HttpResult.getErrorMessage()`: a text of more than 256 characters, a text with a line
@@ -72,21 +77,35 @@ message. Read the complete, unchanged exception from `HttpResult.getCause()`, an
 of a refused redirect from `RedirectNotAllowedException.getFrom()` and `getTo()`.
 
 [#u34-cancellation]
-=== Cancelling the future of an exchange cancels the request
+=== Cancelling the future of an exchange also cancels a redirect hop
 
 *Change.* The future that `HttpHandler.sendAsync(...)` returns is now completed by the handler
-itself, and cancelling it cancels the JDK request of the hop in flight, which closes its
-connection. No further redirect hop is issued. Cancelling the future of an `ETagAwareHttpAdapter`
-call cancels the exchange behind it in the same way. Before, both futures were stages derived from
-the future of the JDK client: cancelling one marked it cancelled and left the request running until
-it ended by itself. The interruption of a `*Blocking()` call, documented as cancelling the request
-in flight, cancelled only that derived stage.
+itself, and cancelling it cancels the JDK request in flight on whichever hop the exchange is. No
+further redirect hop is issued. Cancelling the future of an `ETagAwareHttpAdapter` call, and
+interrupting a `*Blocking()` call, cancel the exchange behind it in the same way. Before, these
+futures were derived from the future the JDK client returned for the first request, and a
+cancellation reached that request only: once a redirect had been followed, cancelling left the
+request of the later hop running until it ended by itself.
 
-*Who is affected.* Code that cancels such a future and relies on the request reaching the server
-completely anyway, for example a `POST` whose response nobody waits for.
+*Who is affected.* Code that cancels such a future after a redirect was followed and relies on the
+request of the later hop reaching the server completely anyway.
 
 *What to do.* Do not cancel a future whose request must complete. Drop the reference instead, or
 wait for the result.
+
+[#u34-overloads]
+=== A `null` literal as the last argument of a `*Blocking` call is ambiguous
+
+*Change.* Each `*Blocking` method of `HttpAdapter` has a new variant whose last parameter is a
+`Duration`. Where a variant with `Map<String, String>` headers in that position existed, the two
+now differ in the type of the last parameter only.
+
+*Who is affected.* Code that passes the literal `null` there, such as `adapter.getBlocking(null)` or
+`adapter.postBlocking(body, null)`. It no longer compiles: the call is ambiguous. A variable or an
+expression of the type `Map` is not affected.
+
+*What to do.* Call the variant without that parameter (`adapter.getBlocking()`), or pass
+`Map.of()`. The headers parameter is not nullable: the package is `@NullMarked`.
 
 == 3.3
 

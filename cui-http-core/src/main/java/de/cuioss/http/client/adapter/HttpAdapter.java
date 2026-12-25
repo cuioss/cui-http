@@ -28,6 +28,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 /**
  * Adapter for sending HTTP requests and receiving structured results.
@@ -108,25 +111,27 @@ import java.util.concurrent.TimeUnit;
  *       to leak an orphaned request — which is precisely what a bare wait would do.</li>
  * </ul>
  *
- * <h3 id="deadline">Waiting without a bound, and the deadline</h3>
- *
- * <p>A {@code *Blocking()} method without a time limit waits until the exchange ends, however long
- * that takes. Nothing in this interface bounds that wait. The only bound is the read timeout of the
- * {@link de.cuioss.http.client.handler.HttpHandler} behind the adapter
- * ({@code readTimeoutSeconds}), and what that covers depends on the Java version the client runs
- * on, because it is the request timeout of the JDK client:
+ * <p>A {@code *Blocking()} method that takes no deadline has <strong>no time limit of its own</strong>:
+ * it waits until the exchange ends. The only bound is then the read timeout of the
+ * {@link de.cuioss.http.client.handler.HttpHandler} behind the adapter ({@code readTimeoutSeconds}),
+ * which is the request timeout of the JDK client. What that covers depends on the Java version the
+ * client runs on:
  *
  * <ul>
  *   <li><b>Up to Java 25</b> it covers the wait for the response <em>headers</em> only. A server
  *       that sends the headers and then stops sending the body holds the calling thread without
  *       end: measured on Java 25 with a read timeout of one second, the call was still waiting
- *       three seconds later and ended only when the server resumed.</li>
+ *       three seconds after it began and ended only when the server resumed.</li>
  *   <li><b>From Java 26</b> it also covers the body: the same call fails after the read timeout
  *       with a {@code NETWORK_ERROR}.</li>
  * </ul>
  *
- * <p>A caller that must not wait longer than a known time, on any Java version, names a deadline.
- * The deadline bounds one whole call, from sending the request to the fully read body, including
+ * <p>A caller that must not wait longer than a known time, on any Java version, names a
+ * <a href="#deadline">deadline</a>.
+ *
+ * <h3 id="deadline">Deadline</h3>
+ *
+ * <p>A deadline bounds one whole call, from sending the request to the complete response, including
  * every redirect hop and, on a retrying adapter, every attempt and every pause between attempts:
  *
  * <pre>{@code
@@ -138,11 +143,11 @@ import java.util.concurrent.TimeUnit;
  *     HttpAdapter.withDeadline(adapter.get(), Duration.ofSeconds(5));
  * }</pre>
  *
- * <p>When the deadline passes, the request in flight is cancelled, which releases its connection,
- * and the caller gets a failure result rather than an exception: its message names the timeout, its
- * cause is a {@link HttpTimeoutException} and its category is the retryable
- * {@link HttpErrorCategory#NETWORK_ERROR}, like any other lost exchange. See
- * {@link #withDeadline(CompletableFuture, Duration)}.
+ * <p>When the deadline passes, the exchange is cancelled and the caller gets a failure result rather
+ * than an exception: its message names the timeout, its cause is a {@link HttpTimeoutException} and
+ * its category is the retryable {@link HttpErrorCategory#NETWORK_ERROR}, like any other lost
+ * exchange. See {@link #withDeadline(CompletableFuture, Duration)} for what the cancellation
+ * releases.
  *
  * @param <T> Response body type
  * @since 1.0
@@ -455,20 +460,30 @@ public interface HttpAdapter<T> {
      * {@code exchange} if that arrives in time, and otherwise with a timeout failure.
      *
      * <p>The deadline runs from this call. It covers everything {@code exchange} still has to do:
-     * sending the request, waiting for the headers, every redirect hop, reading the body to its end
-     * and, for the future of a retrying adapter, every further attempt and the pauses between them.
-     * See <a href="#deadline">Waiting without a bound, and the deadline</a> for why the read timeout
-     * of the handler is not such a bound.
+     * sending the request, waiting for the headers, every redirect hop, receiving the body and, for
+     * the future of a retrying adapter, every further attempt and the pauses between them. See
+     * <a href="#blocking">Blocking and interruption</a> for why the read timeout of the handler is
+     * not such a bound.
      *
      * <p>When the deadline passes first:
      * <ul>
-     *   <li>the returned future completes <em>normally</em> with a failure result whose message
-     *       names the timeout and the deadline, whose cause is a {@link HttpTimeoutException} and
-     *       whose category is {@link HttpErrorCategory#NETWORK_ERROR}, so
-     *       {@link HttpResult#isRetryable()} answers {@code true};</li>
      *   <li>{@code exchange} is cancelled. The adapters of this library pass a cancellation on to
-     *       the request in flight, which closes its connection; a pending retry is abandoned.</li>
+     *       the JDK request in flight, and a pending retry is abandoned. For that request the JDK
+     *       client closes the connection (HTTP/1.1) or resets the stream (HTTP/2); it gives no
+     *       guarantee about the moment.</li>
+     *   <li>the returned future then completes <em>normally</em> with a failure result whose
+     *       message names the timeout and the deadline, whose cause is a
+     *       {@link HttpTimeoutException} and whose category is
+     *       {@link HttpErrorCategory#NETWORK_ERROR}, so {@link HttpResult#isRetryable()} answers
+     *       {@code true}.</li>
      * </ul>
+     *
+     * <p>The body is covered as far as the exchange receives it. A response converter whose body
+     * handler collects the body ({@code BodyHandlers.ofString()}, {@code ofByteArray()},
+     * {@code discarding()}) completes the exchange only with the complete body, so the deadline
+     * covers it. A converter whose body handler hands out a stream
+     * ({@code BodyHandlers.ofInputStream()}) completes the exchange with the headers; what is read
+     * from that stream afterwards is outside the exchange and outside the deadline.
      *
      * <p>Cancelling the returned future cancels {@code exchange} in the same way. An exchange that
      * fails by itself is reported as it is: the returned future completes with the same result, or
@@ -484,6 +499,9 @@ public interface HttpAdapter<T> {
      * });
      * }</pre>
      *
+     * <p>The exchange passed in is already running, so a deadline this method rejects does not
+     * stop it. The {@code *Blocking} variants that take a deadline check it before they send.
+     *
      * @param <T>      Response body type
      * @param exchange the future of a call of this interface, such as {@code adapter.get()};
      *                 cancelled when the deadline passes or the returned future is cancelled
@@ -496,32 +514,79 @@ public interface HttpAdapter<T> {
     static <T> CompletableFuture<HttpResult<T>> withDeadline(CompletableFuture<HttpResult<T>> exchange,
             Duration deadline) {
         Objects.requireNonNull(exchange, "exchange");
-        Objects.requireNonNull(deadline, "deadline");
-        if (deadline.isZero() || deadline.isNegative()) {
-            throw new IllegalArgumentException("deadline must be positive, but was " + deadline);
-        }
+        requirePositive(deadline);
 
         CompletableFuture<HttpResult<T>> bounded = new CompletableFuture<>();
+        AtomicBoolean deadlinePassed = new AtomicBoolean();
         exchange.whenComplete((result, throwable) -> {
-            if (throwable != null) {
-                bounded.completeExceptionally(throwable);
-            } else {
+            if (throwable == null) {
                 bounded.complete(result);
+            } else if (deadlinePassed.get() && exchange.isCancelled()) {
+                bounded.complete(deadlineExceeded(deadline));
+            } else {
+                bounded.completeExceptionally(throwable);
             }
         });
-        // The timer runs on the common pool, not on the scheduler thread of the JDK, so whatever a
-        // caller chains to the returned future cannot hold up other timers.
-        CompletableFuture<Void> timer = CompletableFuture.runAsync(
-                () -> bounded.complete(deadlineExceeded(deadline)),
-                CompletableFuture.delayedExecutor(deadline.toMillis(), TimeUnit.MILLISECONDS));
+        // orTimeout removes its scheduled task as soon as the timer completes, so a call that ends
+        // in time leaves nothing behind that would keep its result reachable until the deadline.
+        // The timer references neither the exchange nor the result.
+        CompletableFuture<Void> timer = new CompletableFuture<Void>()
+                .orTimeout(timerNanos(deadline), TimeUnit.NANOSECONDS);
+        // The timer ends with a TimeoutException when the deadline passes, and with a cancellation
+        // when the bounded future ended first. Only the first is the deadline. Its work, and
+        // whatever a caller chained to the returned future, runs on the pool for asynchronous
+        // tasks and not on the thread that runs the timers of the JDK.
+        timer.whenComplete((_, timerEnd) -> {
+            if (timerEnd instanceof TimeoutException) {
+                CompletableFuture.runAsync(() -> {
+                    // Cancel first: the completion of the exchange is what completes the bounded
+                    // future, so a caller is released only once the exchange has been cancelled.
+                    deadlinePassed.set(true);
+                    exchange.cancel(true);
+                    bounded.complete(deadlineExceeded(deadline));
+                });
+            }
+        });
         // However the bounded future ends, nothing may be left running: after an outcome in time
-        // the exchange is done and only the timer is dropped; after the deadline or a cancellation
-        // the exchange is still in flight and is cancelled.
+        // the exchange is done and the timer is removed; after a cancellation by the caller the
+        // exchange is still in flight and is cancelled.
         bounded.whenComplete((_, _) -> {
             timer.cancel(false);
             exchange.cancel(true);
         });
         return bounded;
+    }
+
+    /**
+     * Rejects a deadline that is missing, zero or negative.
+     *
+     * @param deadline the deadline to check
+     * @throws NullPointerException     if {@code deadline} is {@code null}
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     */
+    private static void requirePositive(Duration deadline) {
+        Objects.requireNonNull(deadline, "deadline");
+        if (deadline.isZero() || deadline.isNegative()) {
+            throw new IllegalArgumentException("deadline must be positive, but was " + deadline);
+        }
+    }
+
+    /**
+     * The deadline in nanoseconds for the timer, at most half the range of nanoseconds (about 146
+     * years). The timer of the JDK adds the delay to the current nano time without guarding the
+     * sum, so a delay near {@link Long#MAX_VALUE} can overflow and fire at once (read in the
+     * sources of Java 25).
+     *
+     * @param deadline a positive deadline
+     * @return the deadline in nanoseconds, at most {@code Long.MAX_VALUE / 2}
+     */
+    private static long timerNanos(Duration deadline) {
+        long longest = Long.MAX_VALUE / 2;
+        try {
+            return Math.min(deadline.toNanos(), longest);
+        } catch (ArithmeticException _) {
+            return longest;
+        }
     }
 
     /**
@@ -532,9 +597,23 @@ public interface HttpAdapter<T> {
      * @return the timeout failure
      */
     private static <T> HttpResult<T> deadlineExceeded(Duration deadline) {
-        String message = "Request timed out: no complete response within the deadline of %s ms"
-                .formatted(deadline.toMillis());
+        String message = "Request timed out: no complete response within the deadline of " + deadline;
         return HttpResult.failure(message, new HttpTimeoutException(message), HttpErrorCategory.NETWORK_ERROR);
+    }
+
+    /**
+     * Checks the deadline, then starts the call and awaits it within the deadline. The check comes
+     * first so that a rejected deadline sends nothing.
+     *
+     * @param <T>      Response body type
+     * @param deadline the longest time to wait
+     * @param call     starts the exchange
+     * @return the outcome of the exchange, or the timeout failure
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     */
+    private static <T> HttpResult<T> awaitWithin(Duration deadline, Supplier<CompletableFuture<HttpResult<T>>> call) {
+        requirePositive(deadline);
+        return await(withDeadline(call.get(), deadline));
     }
 
     // ========== BLOCKING CONVENIENCE METHODS ==========
@@ -594,11 +673,11 @@ public interface HttpAdapter<T> {
      * @param deadline the longest time to wait, see {@link #withDeadline(CompletableFuture, Duration)}
      * @return Result containing response or error information, or a timeout failure of the category
      *         {@link HttpErrorCategory#NETWORK_ERROR} when the deadline passed
-     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative; nothing is sent then
      * @since 3.4
      */
     default HttpResult<T> getBlocking(Map<String, String> additionalHeaders, Duration deadline) {
-        return await(withDeadline(get(additionalHeaders), deadline));
+        return awaitWithin(deadline, () -> get(additionalHeaders));
     }
 
     /**
@@ -619,11 +698,11 @@ public interface HttpAdapter<T> {
      * @param deadline the longest time to wait, see {@link #withDeadline(CompletableFuture, Duration)}
      * @return Result containing response or error information, or a timeout failure of the category
      *         {@link HttpErrorCategory#NETWORK_ERROR} when the deadline passed
-     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative; nothing is sent then
      * @since 3.4
      */
     default HttpResult<T> getBlocking(Duration deadline) {
-        return await(withDeadline(get(), deadline));
+        return awaitWithin(deadline, this::get);
     }
 
     /**
@@ -648,11 +727,11 @@ public interface HttpAdapter<T> {
      * @param deadline the longest time to wait, see {@link #withDeadline(CompletableFuture, Duration)}
      * @return Result containing created resource or error, or a timeout failure of the category
      *         {@link HttpErrorCategory#NETWORK_ERROR} when the deadline passed
-     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative; nothing is sent then
      * @since 3.4
      */
     default HttpResult<T> postBlocking(@Nullable T requestBody, Map<String, String> additionalHeaders, Duration deadline) {
-        return await(withDeadline(post(requestBody, additionalHeaders), deadline));
+        return awaitWithin(deadline, () -> post(requestBody, additionalHeaders));
     }
 
     /**
@@ -675,11 +754,11 @@ public interface HttpAdapter<T> {
      * @param deadline the longest time to wait, see {@link #withDeadline(CompletableFuture, Duration)}
      * @return Result containing created resource or error, or a timeout failure of the category
      *         {@link HttpErrorCategory#NETWORK_ERROR} when the deadline passed
-     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative; nothing is sent then
      * @since 3.4
      */
     default HttpResult<T> postBlocking(@Nullable T requestBody, Duration deadline) {
-        return await(withDeadline(post(requestBody), deadline));
+        return awaitWithin(deadline, () -> post(requestBody));
     }
 
     /**
@@ -704,11 +783,11 @@ public interface HttpAdapter<T> {
      * @param deadline the longest time to wait, see {@link #withDeadline(CompletableFuture, Duration)}
      * @return Result containing updated resource or error, or a timeout failure of the category
      *         {@link HttpErrorCategory#NETWORK_ERROR} when the deadline passed
-     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative; nothing is sent then
      * @since 3.4
      */
     default HttpResult<T> putBlocking(@Nullable T requestBody, Map<String, String> additionalHeaders, Duration deadline) {
-        return await(withDeadline(put(requestBody, additionalHeaders), deadline));
+        return awaitWithin(deadline, () -> put(requestBody, additionalHeaders));
     }
 
     /**
@@ -731,11 +810,11 @@ public interface HttpAdapter<T> {
      * @param deadline the longest time to wait, see {@link #withDeadline(CompletableFuture, Duration)}
      * @return Result containing updated resource or error, or a timeout failure of the category
      *         {@link HttpErrorCategory#NETWORK_ERROR} when the deadline passed
-     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative; nothing is sent then
      * @since 3.4
      */
     default HttpResult<T> putBlocking(@Nullable T requestBody, Duration deadline) {
-        return await(withDeadline(put(requestBody), deadline));
+        return awaitWithin(deadline, () -> put(requestBody));
     }
 
     /**
@@ -760,11 +839,11 @@ public interface HttpAdapter<T> {
      * @param deadline the longest time to wait, see {@link #withDeadline(CompletableFuture, Duration)}
      * @return Result containing updated resource or error, or a timeout failure of the category
      *         {@link HttpErrorCategory#NETWORK_ERROR} when the deadline passed
-     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative; nothing is sent then
      * @since 3.4
      */
     default HttpResult<T> patchBlocking(@Nullable T requestBody, Map<String, String> additionalHeaders, Duration deadline) {
-        return await(withDeadline(patch(requestBody, additionalHeaders), deadline));
+        return awaitWithin(deadline, () -> patch(requestBody, additionalHeaders));
     }
 
     /**
@@ -787,11 +866,11 @@ public interface HttpAdapter<T> {
      * @param deadline the longest time to wait, see {@link #withDeadline(CompletableFuture, Duration)}
      * @return Result containing updated resource or error, or a timeout failure of the category
      *         {@link HttpErrorCategory#NETWORK_ERROR} when the deadline passed
-     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative; nothing is sent then
      * @since 3.4
      */
     default HttpResult<T> patchBlocking(@Nullable T requestBody, Duration deadline) {
-        return await(withDeadline(patch(requestBody), deadline));
+        return awaitWithin(deadline, () -> patch(requestBody));
     }
 
     /**
@@ -814,11 +893,11 @@ public interface HttpAdapter<T> {
      * @param deadline the longest time to wait, see {@link #withDeadline(CompletableFuture, Duration)}
      * @return Result containing response or error information, or a timeout failure of the category
      *         {@link HttpErrorCategory#NETWORK_ERROR} when the deadline passed
-     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative; nothing is sent then
      * @since 3.4
      */
     default HttpResult<T> deleteBlocking(Map<String, String> additionalHeaders, Duration deadline) {
-        return await(withDeadline(delete(additionalHeaders), deadline));
+        return awaitWithin(deadline, () -> delete(additionalHeaders));
     }
 
     /**
@@ -839,11 +918,11 @@ public interface HttpAdapter<T> {
      * @param deadline the longest time to wait, see {@link #withDeadline(CompletableFuture, Duration)}
      * @return Result containing response or error information, or a timeout failure of the category
      *         {@link HttpErrorCategory#NETWORK_ERROR} when the deadline passed
-     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative; nothing is sent then
      * @since 3.4
      */
     default HttpResult<T> deleteBlocking(Duration deadline) {
-        return await(withDeadline(delete(), deadline));
+        return awaitWithin(deadline, this::delete);
     }
 
     /**
@@ -866,11 +945,11 @@ public interface HttpAdapter<T> {
      * @param deadline the longest time to wait, see {@link #withDeadline(CompletableFuture, Duration)}
      * @return Result containing response metadata, or a timeout failure of the category
      *         {@link HttpErrorCategory#NETWORK_ERROR} when the deadline passed
-     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative; nothing is sent then
      * @since 3.4
      */
     default HttpResult<T> headBlocking(Map<String, String> additionalHeaders, Duration deadline) {
-        return await(withDeadline(head(additionalHeaders), deadline));
+        return awaitWithin(deadline, () -> head(additionalHeaders));
     }
 
     /**
@@ -891,11 +970,11 @@ public interface HttpAdapter<T> {
      * @param deadline the longest time to wait, see {@link #withDeadline(CompletableFuture, Duration)}
      * @return Result containing response metadata, or a timeout failure of the category
      *         {@link HttpErrorCategory#NETWORK_ERROR} when the deadline passed
-     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative; nothing is sent then
      * @since 3.4
      */
     default HttpResult<T> headBlocking(Duration deadline) {
-        return await(withDeadline(head(), deadline));
+        return awaitWithin(deadline, this::head);
     }
 
     /**
@@ -918,11 +997,11 @@ public interface HttpAdapter<T> {
      * @param deadline the longest time to wait, see {@link #withDeadline(CompletableFuture, Duration)}
      * @return Result containing server capabilities, or a timeout failure of the category
      *         {@link HttpErrorCategory#NETWORK_ERROR} when the deadline passed
-     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative; nothing is sent then
      * @since 3.4
      */
     default HttpResult<T> optionsBlocking(Map<String, String> additionalHeaders, Duration deadline) {
-        return await(withDeadline(options(additionalHeaders), deadline));
+        return awaitWithin(deadline, () -> options(additionalHeaders));
     }
 
     /**
@@ -943,10 +1022,10 @@ public interface HttpAdapter<T> {
      * @param deadline the longest time to wait, see {@link #withDeadline(CompletableFuture, Duration)}
      * @return Result containing server capabilities, or a timeout failure of the category
      *         {@link HttpErrorCategory#NETWORK_ERROR} when the deadline passed
-     * @throws IllegalArgumentException if {@code deadline} is zero or negative
+     * @throws IllegalArgumentException if {@code deadline} is zero or negative; nothing is sent then
      * @since 3.4
      */
     default HttpResult<T> optionsBlocking(Duration deadline) {
-        return await(withDeadline(options(), deadline));
+        return awaitWithin(deadline, this::options);
     }
 }

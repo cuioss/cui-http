@@ -37,6 +37,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.stream.Stream;
 
@@ -112,10 +113,32 @@ class HttpAdapterDeadlineContractTest {
                 () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()),
                 () -> assertTrue(result.isRetryable(), "the timeout is retryable"),
                 () -> assertEquals(
-                        Optional.of("Request timed out: no complete response within the deadline of 50 ms"),
+                        Optional.of("Request timed out: no complete response within the deadline of PT0.05S"),
                         result.getErrorMessage()),
                 () -> assertInstanceOf(HttpTimeoutException.class, result.getCause().orElseThrow()),
                 () -> assertTrue(adapter.exchange.isCancelled(), "the abandoned exchange is cancelled"));
+    }
+
+    @ParameterizedTest(name = "{0} rejects a deadline of zero before it sends anything")
+    @MethodSource("blockingCallsWithDeadline")
+    void blockingCallRejectsTheDeadlineBeforeItSends(String name,
+            BiFunction<HttpAdapter<String>, Duration, HttpResult<String>> blockingCall) {
+        ControlledAdapter adapter = new ControlledAdapter(new CompletableFuture<>());
+
+        assertThrows(IllegalArgumentException.class, () -> blockingCall.apply(adapter, Duration.ZERO), name);
+
+        assertEquals(0, adapter.calls.get(), "no exchange is started for a rejected deadline");
+    }
+
+    @Test
+    @DisplayName("A deadline longer than nanoseconds can hold is accepted as the longest one")
+    void deadlineBeyondTheNanosecondRangeIsAccepted() {
+        HttpResult<String> outcome = HttpResult.success(Generators.nonBlankStrings().next(), null, 200);
+        ControlledAdapter adapter = new ControlledAdapter(CompletableFuture.completedFuture(outcome));
+
+        HttpResult<String> result = adapter.getBlocking(Duration.ofSeconds(Long.MAX_VALUE));
+
+        assertSame(outcome, result);
     }
 
     @Test
@@ -185,7 +208,6 @@ class HttpAdapterDeadlineContractTest {
 
     @Test
     @DisplayName("A missing exchange or deadline is rejected by name")
-    @SuppressWarnings("DataFlowIssue")
     void missingArgumentIsRejectedByName() {
         CompletableFuture<HttpResult<String>> exchange = new CompletableFuture<>();
 
@@ -204,76 +226,83 @@ class HttpAdapterDeadlineContractTest {
 
         final CompletableFuture<HttpResult<String>> exchange;
 
+        final AtomicInteger calls = new AtomicInteger();
+
         ControlledAdapter(CompletableFuture<HttpResult<String>> exchange) {
             this.exchange = exchange;
         }
 
+        private CompletableFuture<HttpResult<String>> started() {
+            calls.incrementAndGet();
+            return exchange;
+        }
+
         @Override
         public CompletableFuture<HttpResult<String>> get(Map<String, String> additionalHeaders) {
-            return exchange;
+            return started();
         }
 
         @Override
         public CompletableFuture<HttpResult<String>> head(Map<String, String> additionalHeaders) {
-            return exchange;
+            return started();
         }
 
         @Override
         public CompletableFuture<HttpResult<String>> options(Map<String, String> additionalHeaders) {
-            return exchange;
+            return started();
         }
 
         @Override
         public CompletableFuture<HttpResult<String>> delete(Map<String, String> additionalHeaders) {
-            return exchange;
+            return started();
         }
 
         @Override
         public CompletableFuture<HttpResult<String>> post(@Nullable String requestBody,
                 Map<String, String> additionalHeaders) {
-            return exchange;
+            return started();
         }
 
         @Override
         public CompletableFuture<HttpResult<String>> put(@Nullable String requestBody,
                 Map<String, String> additionalHeaders) {
-            return exchange;
+            return started();
         }
 
         @Override
         public CompletableFuture<HttpResult<String>> patch(@Nullable String requestBody,
                 Map<String, String> additionalHeaders) {
-            return exchange;
+            return started();
         }
 
         @Override
         public CompletableFuture<HttpResult<String>> delete(@Nullable String requestBody,
                 Map<String, String> additionalHeaders) {
-            return exchange;
+            return started();
         }
 
         @Override
         public <R> CompletableFuture<HttpResult<String>> post(HttpRequestConverter<R> requestConverter,
                 @Nullable R requestBody, Map<String, String> additionalHeaders) {
-            return exchange;
+            return started();
         }
 
         @Override
         public <R> CompletableFuture<HttpResult<String>> put(HttpRequestConverter<R> requestConverter,
                 @Nullable R requestBody, Map<String, String> additionalHeaders) {
-            return exchange;
+            return started();
         }
 
         @Override
         public <R> CompletableFuture<HttpResult<String>> patch(HttpRequestConverter<R> requestConverter,
                 @Nullable R requestBody, Map<String, String> additionalHeaders) {
-            return exchange;
+            return started();
         }
 
         @Override
         public <R> CompletableFuture<HttpResult<String>> delete(HttpRequestConverter<R> requestConverter,
                 @Nullable R requestBody, Map<String, String> additionalHeaders) {
-            return exchange;
+            return started();
         }
     }
 }

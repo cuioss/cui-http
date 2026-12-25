@@ -730,11 +730,12 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
      * The exception itself stays the cause of the result, unchanged.
      * </p>
      * <p>
-     * The returned future is the one a caller holds, and it is a stage derived from the exchange.
-     * Cancelling a derived stage does not reach the stage it came from, so its completion cancels
+     * The returned future is the one a caller holds, and it is a stage derived from the future of
+     * {@link HttpHandler#sendAsync}. Cancelling a stage derived from a plain
+     * {@link CompletableFuture} does not reach the future it came from, so its completion cancels
      * the exchange explicitly. After a normal completion the exchange is done and the cancel
      * changes nothing; after a cancellation - a caller that gave up, a deadline that passed - it is
-     * what stops the request and releases its connection.
+     * what cancels the request in flight on whichever redirect hop it is.
      * </p>
      *
      * @param request HTTP request to execute
