@@ -246,6 +246,26 @@ class HttpAdapterCancellationTest {
         }
     }
 
+    @ParameterizedTest(name = "cancel(true) on a derived stage that outlives the call cancels that stage alone ({0})")
+    @EnumSource(Call.class)
+    void cancellingDerivedStageAfterTheCallHasEnded(Call call) throws Exception {
+        try (StalledBodyServer server = new StalledBodyServer()) {
+            CompletableFuture<HttpResult<String>> future = call.start.apply(adapterFor(server.url()));
+            CompletableFuture<String> outliving = future.thenCompose(_ -> new CompletableFuture<>());
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
+            future.complete(HttpResult.failure("given up", new IllegalStateException("given up"),
+                    HttpErrorCategory.NETWORK_ERROR));
+
+            boolean cancelled = outliving.cancel(true);
+
+            assertAll("after the call",
+                    () -> assertTrue(cancelled, DERIVED_REPORTS_CANCELLATION),
+                    () -> assertFalse(future.isCancelled(), "the call keeps the outcome it ended with"),
+                    () -> assertTrue(server.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                            SERVER_SAW_THE_END));
+        }
+    }
+
     @ParameterizedTest(name = "cancel(true) on a derived stage that is done already leaves the request alone ({0})")
     @EnumSource(Call.class)
     void cancellingCompletedDerivedStageLeavesTheRequest(Call call) throws Exception {

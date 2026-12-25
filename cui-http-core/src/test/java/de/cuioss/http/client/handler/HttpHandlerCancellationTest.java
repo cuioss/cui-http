@@ -171,6 +171,25 @@ class HttpHandlerCancellationTest {
     }
 
     @Test
+    @DisplayName("cancel(true) on a derived stage that outlives the exchange cancels that stage alone")
+    void cancellingDerivedStageAfterTheExchangeHasEnded() throws Exception {
+        try (StalledBodyServer server = new StalledBodyServer()) {
+            CompletableFuture<HttpResponse<String>> exchange = sendAsync(server.url());
+            CompletableFuture<String> outliving = exchange.thenCompose(_ -> new CompletableFuture<>());
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
+            exchange.complete(null);
+
+            boolean cancelled = outliving.cancel(true);
+
+            assertAll("after the exchange",
+                    () -> assertTrue(cancelled, DERIVED_REPORTS_CANCELLATION),
+                    () -> assertFalse(exchange.isCancelled(), "the exchange keeps the outcome it ended with"),
+                    () -> assertTrue(server.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                            SERVER_SAW_THE_END));
+        }
+    }
+
+    @Test
     @DisplayName("A timeout on a copy of the returned future ends the wait, and the request runs on")
     void timeoutOnCopyLeavesTheRequest() throws Exception {
         try (StalledBodyServer server = new StalledBodyServer()) {

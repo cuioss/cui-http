@@ -733,8 +733,9 @@ public final class HttpHandler implements AutoCloseable {
             // This stage first: cancelling the exchange completes its dependents, and a stage the
             // exchange completed before its own cancellation would not report itself as cancelled.
             boolean cancelled = super.cancel(mayInterruptIfRunning);
+            // Empty once the exchange is done, which it is by now when this is its own future.
             CompletableFuture<?> running = exchange.get();
-            if (cancelled && mayInterruptIfRunning && running != null && running != this) {
+            if (cancelled && mayInterruptIfRunning && running != null) {
                 running.cancel(true);
             }
             return cancelled;
