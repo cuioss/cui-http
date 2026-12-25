@@ -31,7 +31,8 @@ Builder-based HTTP client wrapper with automatic SSL context creation for HTTPS.
 
 * Uses `@Builder` pattern for configuration
 * Auto-creates secure SSL context via SecureSSLContextProvider when not provided
-* Configurable connection and read timeouts (default: 10 seconds)
+* Configurable connection and read timeouts (default: 10 seconds); the read timeout is not a bound
+  for a whole exchange on every Java version, see <<read-timeout-and-deadline>>
 * Thread-safe after construction
 
 *Scheme policy (fail-secure):* HTTPS is required by default. `build()` rejects an `http://`
@@ -244,16 +245,22 @@ try (HttpHandler handler = HttpHandler.builder().uri("https://api.example.com/da
 }
 ----
 
-*Cancellation and interruption:* `HttpHandler` has no cancel method and adds no cancellation logic
-of its own; what a caller observes depends on the entry point.
+*Cancellation and interruption:* `HttpHandler` has no cancel method; a caller cancels the future it
+holds. What a caller observes depends on the entry point.
 
 * `send(...)` blocks the calling thread. Interrupting that thread surfaces as the
   `InterruptedException` the method declares.
 * `pingGet()` / `pingHead()` never throw it: they restore the thread's interrupt flag, log a WARN
   (`HTTP-107`) and return `HttpStatusFamily.UNKNOWN`.
-* `sendAsync(...)` returns a `CompletableFuture` composed onto the JDK client's own future. The
-  handler does nothing beyond that, so what cancelling it does to an exchange already on the wire
-  is the JDK client's behaviour, not a cui-http guarantee.
+* `sendAsync(...)` returns a `CompletableFuture` that the handler completes itself. Cancelling it
+  cancels the JDK request of the hop in flight, on the first hop and on every redirect hop, and a
+  redirect whose hop has ended is not followed any more. A hop that is being submitted at the very
+  moment of the cancellation may still go out; it is cancelled as soon as it has been submitted.
+  For a cancelled request the JDK client closes the connection (HTTP/1.1) or
+  resets the stream (HTTP/2); its documentation gives no guarantee about the moment. This holds
+  while the body handler is still receiving the response body.
+* Cancelling the future an `ETagAwareHttpAdapter` operation returned cancels the exchange behind it
+  in the same way. A deadline (<<read-timeout-and-deadline>>) relies on this.
 * An adapter's `*Blocking()` method whose calling thread is interrupted restores the interrupt
   flag, cancels the future it was waiting on, and throws a `CompletionException` whose cause is the
   `InterruptedException`.
@@ -274,6 +281,76 @@ Async-first HTTP client adapters with composable retry and caching.
 * Error categorization and idempotency-aware retry
 
 See xref:../cui-http-core/src/main/java/de/cuioss/http/client/adapter/package-info.java[package documentation] for complete usage examples.
+
+[#read-timeout-and-deadline]
+==== Read timeout and deadline
+
+A call without a deadline waits until the exchange ends. `getBlocking()` and the other `*Blocking()`
+methods have no time limit of their own, and the future of an asynchronous call stays incomplete for
+as long as the exchange runs. The only bound in that case is `readTimeoutSeconds` of the
+`HttpHandler`, which is applied as the request timeout of the JDK request. Which part of an exchange
+that covers depends on the Java version the client runs on:
+
+[cols="1,3",options="header"]
+|===
+|Java version |What `readTimeoutSeconds` bounds
+
+|up to 25
+|The wait for the response headers. The body is not covered: a server that sends the headers and
+then stops sending the body holds a blocking caller without end.
+
+|26 and later
+|The wait for the response headers and the reading of the body. A body that stalls ends the call
+with a `NETWORK_ERROR` failure after the read timeout.
+|===
+
+The table states what the test `HttpAdapterDeadlineTest` measures on the running Java version
+against a response whose body stalls after the headers. With a read timeout of one second, the
+blocking call on Java 25 is still waiting three seconds later. On every version the timer starts
+anew for each redirect hop, so the read timeout is never a bound for a whole exchange with
+redirects.
+
+A deadline bounds one whole call on every Java version: from sending the request to the complete
+response, including every redirect hop and, on a `ResilientHttpAdapter`, every attempt and every
+pause between attempts.
+
+[source,java]
+----
+// Blocking: each *Blocking method has a variant that takes the deadline as its last argument
+HttpResult<User> result = adapter.getBlocking(Duration.ofSeconds(5));
+
+// Asynchronous: the same limit for the future of any call
+CompletableFuture<HttpResult<User>> future =
+    HttpAdapter.withDeadline(adapter.get(), Duration.ofSeconds(5));
+----
+
+When the deadline passes:
+
+* The request in flight is cancelled. Over HTTP/1.1 the JDK client closes the connection, which
+  `HttpAdapterDeadlineTest` observes on the server side; over HTTP/2 it resets the stream. A retry
+  that was pending on a `ResilientHttpAdapter` is abandoned. An attempt that is being started at
+  the very moment the deadline passes may still go out; it is cancelled as soon as it has been
+  started.
+* The caller gets a failure result, not an exception. Its message is
+  `Request timed out: no complete response within the deadline of PT5S`, its cause is a
+  `java.net.http.HttpTimeoutException` and its category is `NETWORK_ERROR`, so `isRetryable()`
+  answers `true`.
+
+The deadline is given per call and is not a setting of the adapter. A `ResilientHttpAdapter` does
+not apply one to its single attempts: a deadline on its call bounds the whole retry chain. A
+`*Blocking` method rejects a zero or negative deadline with an `IllegalArgumentException` before it
+sends anything. It starts the deadline once the asynchronous method has returned the exchange: what
+that method does on the calling thread, serialising the request body above all, is not counted.
+
+A timeout failure says that no complete response arrived in time. It does not say that the request
+had no effect on the server: before repeating a call that changes state, check its outcome or use
+an idempotency mechanism of the service.
+
+The body is covered as far as the exchange receives it. A response converter whose body handler
+collects the body (`BodyHandlers.ofString()`, `ofByteArray()`, `discarding()`) ends the exchange
+with the complete body, so the deadline covers it; the converters of this library are of that kind.
+A custom converter whose body handler hands out a stream (`BodyHandlers.ofInputStream()`) ends the
+exchange with the headers, and what it reads from the stream afterwards is outside the deadline.
 
 === SSL/TLS Support
 
@@ -343,6 +420,9 @@ Centralized log messages for HTTP operations.
 * Structured logging with CuiLogger
 * Consistent error codes
 * WARN and ERROR levels only
+* The text of a failure is written bounded and without control characters, and a request or
+  redirect target without its query string, fragment and user information; see
+  xref:LogMessages.adoc#failure-text[Failure Text in HttpLogMessages]
 
 The full `HTTP-nnn` message catalogue — identifier, component, message template, and the
 conditions under which each is emitted — is documented in xref:LogMessages.adoc[Log Messages].

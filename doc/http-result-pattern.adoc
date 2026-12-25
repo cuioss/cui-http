@@ -175,6 +175,60 @@ result.getErrorCategory().ifPresent(category -> {
 });
 ----
 
+=== A Deadline Ends as a Failure Result
+
+A call with a deadline (`getBlocking(Duration)`, `HttpAdapter.withDeadline(future, Duration)`)
+that does not end in time returns a `Failure`, like any other lost exchange. It throws nothing.
+
+[source,java]
+----
+HttpResult<String> result = adapter.getBlocking(Duration.ofSeconds(5));
+
+if (!result.isSuccess()) {
+    // After the deadline:
+    //   getErrorMessage() -> "Request timed out: no complete response within the deadline of PT5S"
+    //   getErrorCategory() -> NETWORK_ERROR
+    //   getCause()         -> java.net.http.HttpTimeoutException
+    //   isRetryable()      -> true
+    if (result.isRetryable()) {
+        retryStrategy.scheduleRetry();
+    }
+}
+----
+
+The result carries no HTTP status and no fallback content: the deadline is applied outside the
+adapter that would know a cached value. Without a deadline a call can wait without end on Java 25
+and earlier when a response body stalls; see
+xref:client-handlers-readme.adoc#read-timeout-and-deadline[Read timeout and deadline].
+
+=== The Error Message Is Sanitised
+
+The message of a failure that an adapter builds from an exception — `Request failed: ...`,
+`Failed to build HTTP request: ...`, `Failed to serialize request body: ...` — carries the text of
+that exception in a bounded and neutralised form:
+
+* at most 256 characters of the exception text are kept; a longer text ends in `...[truncated]`;
+* every control character (escape, bell, carriage return, line feed, tab and the other C0 and C1
+  characters) is replaced by `?`;
+* a redirect refusal names its source and target without query string, fragment and user
+  information.
+
+`getErrorMessage()` is therefore safe to log. `getCause()` returns the throwable the call failed
+with, unchanged:
+
+* For a failure of the exchange itself — a network error, a refused redirect — it is a
+  `java.util.concurrent.CompletionException` around the original exception. Call `getCause()` on it
+  once before a type check: the `RedirectNotAllowedException` of a refused redirect is the cause of
+  that wrapper.
+* Its `getMessage()` is not sanitised, and a `RedirectNotAllowedException` returns the complete
+  URIs from `getFrom()` and `getTo()`.
+
+Code that writes the text of a cause into a log line applies its own neutralising, for example with
+`HttpHandler.sanitizeForMessage(String)`. The examples on this page pass the cause to the logger as
+the throwable of the call instead; the logger then writes its message and stack trace as they are,
+which is the place to neutralise in a logging configuration when a log must not carry text a remote
+peer chose.
+
 == Creating Results
 
 === Producer Pattern (ResilientHttpAdapter)

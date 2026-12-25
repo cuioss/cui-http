@@ -681,10 +681,11 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
 
         } catch (IllegalArgumentException | IllegalStateException e) {
             // Request building failed: invalid method, headers, or builder state
-            LOGGER.error(ERROR.REQUEST_BUILD_FAILED, method.methodName(), e.getMessage());
+            String failureText = HttpHandler.sanitizeForMessage(e.getMessage());
+            LOGGER.error(ERROR.REQUEST_BUILD_FAILED, method.methodName(), failureText);
             return CompletableFuture.completedFuture(
                     HttpResult.failure(
-                            "Failed to build HTTP request: " + e.getMessage(),
+                            "Failed to build HTTP request: " + failureText,
                             e,
                             HttpErrorCategory.fromException(e)
                     )
@@ -704,10 +705,11 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
      * @return a completed future with an INVALID_CONTENT failure result
      */
     private CompletableFuture<HttpResult<T>> serializationFailure(HttpMethod method, IllegalArgumentException e) {
-        LOGGER.warn(WARN.REQUEST_SERIALIZATION_FAILED, method.methodName(), e.getMessage());
+        String failureText = HttpHandler.sanitizeForMessage(e.getMessage());
+        LOGGER.warn(WARN.REQUEST_SERIALIZATION_FAILED, method.methodName(), failureText);
         return CompletableFuture.completedFuture(
                 HttpResult.failure(
-                        "Failed to serialize request body: " + e.getMessage(),
+                        "Failed to serialize request body: " + failureText,
                         e,
                         HttpErrorCategory.INVALID_CONTENT
                 )
@@ -720,6 +722,20 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
      * <p>
      * Centralizes the async request execution and exception handling logic
      * to eliminate code duplication between send() and sendWithConverter().
+     * </p>
+     * <p>
+     * The message of a failed exchange is decided by the remote peer or by the path to it, so it
+     * passes through {@link HttpHandler#sanitizeForMessage(String)} once and that one text goes to
+     * the log record and into the failure result: bounded in length, control characters replaced.
+     * The exception itself stays the cause of the result, unchanged.
+     * </p>
+     * <p>
+     * The returned future is the one a caller holds, and it is a stage derived from the future of
+     * {@link HttpHandler#sendAsync}. Cancelling a stage derived from a plain
+     * {@link CompletableFuture} does not reach the future it came from, so its completion cancels
+     * the exchange explicitly. After a normal completion the exchange is done and the cancel
+     * changes nothing; after a cancellation - a caller that gave up, a deadline that passed - it is
+     * what cancels the request in flight on whichever redirect hop it is.
      * </p>
      *
      * @param request HTTP request to execute
@@ -734,23 +750,28 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
             @Nullable CacheEntry<T> cachedEntry,
             String cacheKey
     ) {
-        return httpHandler.sendAsync(request, responseConverter.getBodyHandler())
-                .thenApply(response -> handleHttpResponse(response, method, cachedEntry, cacheKey))
+        CompletableFuture<? extends HttpResponse<?>> exchange =
+                httpHandler.sendAsync(request, responseConverter.getBodyHandler());
+        CompletableFuture<HttpResult<T>> result = exchange
+                .<HttpResult<T>>thenApply(response -> handleHttpResponse(response, method, cachedEntry, cacheKey))
                 .exceptionally(throwable -> {
                     // Classify via the single source of truth in client.result
                     HttpErrorCategory category = HttpErrorCategory.fromException(throwable);
+                    String failureText = HttpHandler.sanitizeForMessage(throwable.getMessage());
                     if (category == HttpErrorCategory.NETWORK_ERROR) {
-                        LOGGER.warn(WARN.NETWORK_ERROR_DURING_REQUEST, method.methodName(), throwable.getMessage());
+                        LOGGER.warn(WARN.NETWORK_ERROR_DURING_REQUEST, method.methodName(), failureText);
                     } else {
-                        LOGGER.error(ERROR.CONFIGURATION_ERROR_DURING_REQUEST, method.methodName(), throwable.getMessage());
+                        LOGGER.error(ERROR.CONFIGURATION_ERROR_DURING_REQUEST, method.methodName(), failureText);
                     }
 
                     return HttpResult.<T>failure(
-                            "Request failed: %s".formatted(throwable.getMessage()),
+                            "Request failed: %s".formatted(failureText),
                             throwable,
                             category
                     );
                 });
+        result.whenComplete((_, _) -> exchange.cancel(true));
+        return result;
     }
 
     /**
