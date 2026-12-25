@@ -72,7 +72,8 @@ although every step succeeded, and the command after it is then not run: read th
 
 1. Read `<spec>` fully. When the path of the call does not exist in the main checkout, the spec is in the ledger
    worktree, at `.plan/local/worktrees/_orchestrator/<the same path>`; `resolve` (3.) confirms it with
-   `spec_source: ledger_worktree`. Ignore its Hand-Off Command; translate "verify-at-outline" to "before you build on it". Count
+   `spec_source: ledger_worktree`. Ignore its Hand-Off Command; translate "verify-at-outline" to "before you build on
+   it". Count
    the files its surface and citations touch: a reviewer refuses a pull request above 100 files, so when the estimate
    passes it, plan the split now (code, tests and every document with new text first; the files whose only change is a
    version or a citation second). A split runs like this:
