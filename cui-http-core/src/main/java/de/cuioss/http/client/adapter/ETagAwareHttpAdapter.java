@@ -36,6 +36,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -730,12 +731,18 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
      * The exception itself stays the cause of the result, unchanged.
      * </p>
      * <p>
-     * The returned future is the one a caller holds, and it is a stage derived from the future of
-     * {@link HttpHandler#sendAsync}. Cancelling a stage derived from a plain
-     * {@link CompletableFuture} does not reach the future it came from, so its completion cancels
-     * the exchange explicitly. After a normal completion the exchange is done and the cancel
-     * changes nothing; after a cancellation - a caller that gave up, a deadline that passed - it is
-     * what cancels the request in flight on whichever redirect hop it is.
+     * The returned future is the future of the call, and the adapter completes it itself with what
+     * the exchange and its conversion yield. Every completion of it cancels the exchange: after an
+     * outcome the exchange is done and the cancel changes nothing; otherwise - a caller that gave
+     * up, a deadline that passed - it is what cancels the request in flight on whichever redirect
+     * hop it is. Because the future is an {@link ExchangeFuture}, {@code cancel(true)} on a stage a
+     * caller derived from it cancels it too, also while the response is there already and is still
+     * being converted, so no other stage receives a result of a call that was given up.
+     * </p>
+     * <p>
+     * An exchange that was cancelled is not a failed exchange: it is neither classified nor
+     * logged. The returned future is done by then, and what the cancelled exchange yields is
+     * dropped.
      * </p>
      *
      * @param request HTTP request to execute
@@ -752,9 +759,14 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
     ) {
         CompletableFuture<? extends HttpResponse<?>> exchange =
                 httpHandler.sendAsync(request, responseConverter.getBodyHandler());
-        CompletableFuture<HttpResult<T>> result = exchange
-                .<HttpResult<T>>thenApply(response -> handleHttpResponse(response, method, cachedEntry, cacheKey))
+        CompletableFuture<HttpResult<T>> result = ExchangeFuture.ofCall();
+        exchange.<HttpResult<T>>thenApply(response -> handleHttpResponse(response, method, cachedEntry, cacheKey))
                 .exceptionally(throwable -> {
+                    if (exchange.isCancelled()) {
+                        // Only the completion of the result cancels the exchange, so the caller
+                        // gave up: that is no failure of the exchange to classify and log.
+                        throw new CancellationException("Request cancelled");
+                    }
                     // Classify via the single source of truth in client.result
                     HttpErrorCategory category = HttpErrorCategory.fromException(throwable);
                     String failureText = HttpHandler.sanitizeForMessage(throwable.getMessage());
@@ -769,6 +781,13 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
                             throwable,
                             category
                     );
+                })
+                .whenComplete((outcome, failure) -> {
+                    if (failure == null) {
+                        result.complete(outcome);
+                    } else {
+                        result.completeExceptionally(failure);
+                    }
                 });
         result.whenComplete((_, _) -> exchange.cancel(true));
         return result;

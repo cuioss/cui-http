@@ -259,15 +259,27 @@ holds. What a caller observes depends on the entry point.
   For a cancelled request the JDK client closes the connection (HTTP/1.1) or
   resets the stream (HTTP/2); its documentation gives no guarantee about the moment. This holds
   while the body handler is still receiving the response body.
+* Every other completion of that future ends the request in the same way: `cancel(false)`,
+  `complete(..)`, `completeExceptionally(..)`, and so `orTimeout(..)` and `completeOnTimeout(..)`.
+* A stage derived from that future, such as `handler.sendAsync(..).thenApply(..)`, passes
+  `cancel(true)` on to the exchange, on whichever hop it is, and so ends it for every other stage
+  derived from the same future. `cancel(false)` and every other completion of a derived stage
+  complete that stage only, and the request runs on; `future.copy().orTimeout(..)` is how a caller
+  stops waiting without ending the request. A stage that only takes the future as an argument
+  (`other.thenCombine(future, ..)`, `CompletableFuture.allOf(future)`, `anyOf(future)`) is not
+  derived from it and passes no cancellation on.
 * Cancelling the future an `ETagAwareHttpAdapter` operation returned cancels the exchange behind it
-  in the same way. A deadline (<<read-timeout-and-deadline>>) relies on this.
+  in the same way, and so do every other completion of it and `cancel(true)` on a stage derived
+  from it. A deadline (<<read-timeout-and-deadline>>) relies on this.
 * An adapter's `*Blocking()` method whose calling thread is interrupted restores the interrupt
   flag, cancels the future it was waiting on, and throws a `CompletionException` whose cause is the
   `InterruptedException`.
 * Cancelling the future a `ResilientHttpAdapter` operation returned stops the whole retry chain:
   the future of the attempt in flight is cancelled, a pending backoff delay is abandoned, and no
   further attempt is scheduled. The caller holds a cancelled `CompletableFuture`: `isCancelled()`
-  is `true`, and `join()` / `get()` throw `CancellationException`.
+  is `true`, and `join()` / `get()` throw `CancellationException`. `cancel(true)` on a stage
+  derived from that future, or from the future of `HttpAdapter.withDeadline(...)`, cancels the call
+  too.
 
 ==== xref:../cui-http-core/src/main/java/de/cuioss/http/client/adapter/package-info.java[HTTP Adapters (New Architecture)]
 

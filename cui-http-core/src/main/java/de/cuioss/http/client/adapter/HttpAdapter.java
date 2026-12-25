@@ -145,6 +145,50 @@ import java.util.function.Supplier;
  * exchange. See {@link #withDeadline(CompletableFuture, Duration)} for what the cancellation
  * releases.
  *
+ * <h3 id="cancellation">Cancellation</h3>
+ *
+ * <p>A caller gives up on a call through the future it holds. For the adapters of this library
+ * ({@link ETagAwareHttpAdapter}, {@link ResilientHttpAdapter}) and for the future of
+ * {@link #withDeadline(CompletableFuture, Duration)}:
+ *
+ * <ul>
+ *   <li><b>The returned future.</b> Every completion of it ends the request in flight, on
+ *       whichever redirect hop the exchange is, and on a retrying adapter the pending pause and
+ *       every further attempt: {@code cancel(..)} with either argument, {@code complete(..)},
+ *       {@code completeExceptionally(..)}, and so {@code orTimeout(..)} and
+ *       {@code completeOnTimeout(..)} as well.</li>
+ *   <li><b>A stage derived from it</b>, directly or over further stages, such as the result of
+ *       {@code thenApply}, {@code thenCompose} or {@code handle}: {@code cancel(true)} ends the
+ *       call in the same way, for every other stage derived from the same future too.
+ *       {@code cancel(false)} and every other completion of a derived stage, an
+ *       {@code orTimeout(..)} on it included, complete that stage only, and the call runs on.
+ *       Bound such a chain with a deadline, or keep the returned future and complete that.</li>
+ * </ul>
+ *
+ * <p>A derived stage is one the returned future, or a stage derived from it, created: the result
+ * of a method called on it. A stage that only takes the future as an argument, such as
+ * {@code other.thenCombine(future, ..)}, {@code CompletableFuture.allOf(future)} or
+ * {@code anyOf(future)}, and the future of {@code minimalCompletionStage().toCompletableFuture()}
+ * do not pass a cancellation on.
+ *
+ * <p>A call that was ended through a derived stage leaves the returned future cancelled, as a
+ * cancellation of that future itself does: {@code isCancelled()} answers {@code true}. A
+ * cancellation is a decision of the caller, so it is neither logged nor turned into a failure
+ * result.
+ *
+ * <p>{@code cancel(true)} on a derived stage completes that stage first, which runs what is
+ * chained to it on the calling thread, and cancels the call after that. What is chained to a
+ * derived stage must therefore not block, and above all not wait for the returned future: the call
+ * is told to stop only once it has returned.
+ *
+ * <pre>{@code
+ * CompletableFuture<Optional<User>> user = adapter.get().thenApply(HttpResult::getContent);
+ * // Ends the request in flight, although only the derived stage is held
+ * user.cancel(true);
+ * }</pre>
+ *
+ * <p>Another implementation of this interface decides this for itself.
+ *
  * @param <T> Response body type
  * @since 1.0
  */
@@ -483,7 +527,9 @@ public interface HttpAdapter<T> {
      * ({@code BodyHandlers.ofInputStream()}) completes the exchange with the headers; what is read
      * from that stream afterwards is outside the exchange and outside the deadline.
      *
-     * <p>Cancelling the returned future cancels {@code exchange} in the same way. An exchange that
+     * <p>Cancelling the returned future cancels {@code exchange} in the same way, and so does every
+     * other completion of it and {@code cancel(true)} on a stage derived from it; see
+     * <a href="#cancellation">Cancellation</a>. An exchange that
      * fails by itself is reported as it is: the returned future completes with the same result, or
      * exceptionally with the same exception.
      *
@@ -520,7 +566,7 @@ public interface HttpAdapter<T> {
         Objects.requireNonNull(exchange, "exchange");
         requirePositive(deadline);
 
-        CompletableFuture<HttpResult<T>> bounded = new CompletableFuture<>();
+        CompletableFuture<HttpResult<T>> bounded = ExchangeFuture.ofCall();
         AtomicBoolean deadlinePassed = new AtomicBoolean();
         exchange.whenComplete((result, throwable) -> {
             if (throwable == null) {
