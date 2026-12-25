@@ -121,16 +121,18 @@ jobs:
           sparse-checkout: |
             cui-http/benchmarks/micro/history
 
+      # Seeds the history where the report generator reads and archives it by default, inside the
+      # directory that is deployed below. No Maven clean may run after this step: it would delete
+      # the seeded files. The build step above has already cleaned.
       - name: Prepare Historical Data for Benchmarks
         run: |
           python3 cui-http-benchmarking/scripts/benchmark-pages.py prepare-history \
             --previous-pages-dir previous-pages/cui-http/benchmarks \
-            --output-dir "${GITHUB_WORKSPACE}/benchmark-history"
+            --micro-results cui-http-benchmarking/target/benchmark-results/gh-pages-ready
 
       - name: Run Micro Benchmarks
         run: |
-          ./mvnw --no-transfer-progress clean verify -pl cui-http-benchmarking -Pbenchmark \
-            -Dbenchmark.history.dir="${GITHUB_WORKSPACE}/benchmark-history/micro"
+          ./mvnw --no-transfer-progress verify -pl cui-http-benchmarking -Pbenchmark
 
           echo "Micro benchmark artifacts generated:"
           ls -la cui-http-benchmarking/target/benchmark-results/
