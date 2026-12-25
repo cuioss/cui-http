@@ -129,9 +129,9 @@ stage.
 
 * Under three of four presets an accepted path holds no path parameter, so a component that
   matches the returned path and a back-end that strips path parameters read the same segments.
-* A consumer no longer needs a denylist of its own for `;` and its escapes in front of the
-  pipeline. The pipeline's check also covers the lower-case escape, which a list of literal
-  spellings tends to omit.
+* A consumer that hands the pipeline the path as the client sent it no longer needs a denylist
+  of its own for `;` and its escapes in front of the pipeline. The pipeline's check also covers
+  the lower-case escape, which a list of literal spellings tends to omit.
 * The decision is visible and reversible per application: one setting, one `with` method, one
   failure type.
 

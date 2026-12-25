@@ -146,7 +146,12 @@ public final class URLPathValidationPipeline extends AbstractValidationPipeline 
     @ToString.Exclude
     private final SecurityConfiguration config;
 
-    /** Applied to the result of the stages; see {@link #validate(String)}. */
+    /**
+     * Applied to the result of the stages; see {@link #validate(String)}. Like the configuration
+     * it is built from, it has no accessor and is not part of the rendered form.
+     */
+    @Getter(AccessLevel.NONE)
+    @ToString.Exclude
     private final PathParameterPolicyStage pathParameterPolicy;
 
     /**

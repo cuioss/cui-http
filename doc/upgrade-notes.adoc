@@ -109,6 +109,13 @@ pipeline - a check of the raw path for `;`, `%3B` or `%3b` - can delete it when 
 it covers both hex-digit cases of the escape. A double-encoded semicolon (`%253B`) was and is
 rejected with `DOUBLE_ENCODING` under every preset, so a denylist entry for it can go as well.
 
+Delete it only where the pipeline receives the path as the client sent it. The rule sees the
+string it is given: where a container, a framework or a proxy in front of the pipeline has
+already removed the path parameters, as the Servlet API does for the servlet path and the path
+info, the pipeline is handed a path without them and accepts it. A denylist that reads the raw
+request line then remains the only check that rejects such a request; keep it, or pass the
+pipeline the raw path, for example `HttpServletRequest.getRequestURI()`.
+
 *Also changed.* A `..` segment that carries a path parameter (`/public/..;/admin`) is still
 rejected under every configuration. A configuration that refuses path parameters now reports it
 as `MATRIX_PARAMETER_DETECTED`; 3.3 reported `PATH_TRAVERSAL_DETECTED`, which a configuration

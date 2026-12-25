@@ -162,7 +162,7 @@ public class CanonicalPathDatabase {
      *
      * <pre>
      * &#64;ParameterizedTest
-     * &#64;ArgumentsSource(CanonicalPathDatabase.ArgumentsProvider.class)
+     * &#64;ArgumentsSource(CanonicalPathDatabase.CaseProvider.class)
      * void shouldReturnBothForms(CanonicalPathTestCase testCase) {
      *     // testCase.wirePath(), testCase.decodedPath(), testCase.canonicalWirePath()
      * }

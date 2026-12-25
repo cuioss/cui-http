@@ -38,8 +38,10 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.reflect.Method;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -76,6 +78,30 @@ class URLPathCanonicalPathTest {
 
     private static UrlSecurityException rejection(Executable call) {
         return assertThrows(UrlSecurityException.class, call);
+    }
+
+    /**
+     * The path-parameter policy is held by the pipeline but is neither part of its rendered form
+     * nor of its public API: the rendering stays free of the configuration, and the stages remain
+     * the only composition the class exposes.
+     */
+    @Test
+    @DisplayName("keeps the path-parameter policy out of toString() and out of the public API")
+    void shouldKeepThePathParameterPolicyInternal() {
+        String rendered = pipeline.toString();
+        List<String> publicMethods = Arrays.stream(URLPathValidationPipeline.class.getMethods())
+                .map(Method::getName).toList();
+
+        assertAll(
+                () -> assertTrue(rendered.contains("PatternMatchingStage"),
+                        "The rendering lists the stages: " + rendered),
+                () -> assertFalse(rendered.contains("SecurityConfiguration"),
+                        "The rendering must not include the configuration: " + rendered),
+                () -> assertFalse(rendered.contains("pathParameterPolicy"),
+                        "The rendering must not include the policy field: " + rendered),
+                () -> assertTrue(publicMethods.contains("getStages")),
+                () -> assertFalse(publicMethods.contains("getPathParameterPolicy"),
+                        "The policy field must not be exposed by a generated accessor"));
     }
 
     @Nested
