@@ -171,10 +171,15 @@ import java.util.function.Supplier;
  * {@code anyOf(future)}, and the future of {@code minimalCompletionStage().toCompletableFuture()}
  * do not pass a cancellation on.
  *
- * <p>The future of an {@link ETagAwareHttpAdapter} call whose exchange was ended through a derived
- * stage completes exceptionally with the {@link CancellationException}, wrapped in a
- * {@link CompletionException}, like every other stage derived from that exchange. A cancellation
- * is a decision of the caller, so it is neither logged nor turned into a failure result.
+ * <p>A call that was ended through a derived stage leaves the returned future cancelled, as a
+ * cancellation of that future itself does: {@code isCancelled()} answers {@code true}. A
+ * cancellation is a decision of the caller, so it is neither logged nor turned into a failure
+ * result.
+ *
+ * <p>{@code cancel(true)} on a derived stage completes that stage first, which runs what is
+ * chained to it on the calling thread, and cancels the call after that. What is chained to a
+ * derived stage must therefore not block, and above all not wait for the returned future: the call
+ * is told to stop only once it has returned.
  *
  * <pre>{@code
  * CompletableFuture<Optional<User>> user = adapter.get().thenApply(HttpResult::getContent);

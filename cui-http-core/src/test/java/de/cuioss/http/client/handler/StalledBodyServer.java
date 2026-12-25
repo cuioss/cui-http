@@ -60,7 +60,7 @@ public final class StalledBodyServer implements AutoCloseable {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     public StalledBodyServer() throws IOException {
-        serverSocket = new ServerSocket(0, 10, InetAddress.getLoopbackAddress());
+        serverSocket = new ServerSocket(0, 10, InetAddress.ofLiteral(HOST));
         executor.execute(this::acceptConnections);
     }
 

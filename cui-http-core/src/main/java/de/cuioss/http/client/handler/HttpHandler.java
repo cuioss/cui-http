@@ -656,6 +656,12 @@ public final class HttpHandler implements AutoCloseable {
      * {@code minimalCompletionStage().toCompletableFuture()}; none of them passes a cancellation
      * on. Once the exchange is done, a cancellation of a derived stage has nothing left to end.
      * </p>
+     * <p>
+     * {@code cancel(true)} on a derived stage completes that stage first, which runs what is
+     * chained to it on the calling thread, and cancels the exchange after that. What is chained to
+     * a derived stage must therefore not block, and above all not wait for the returned future:
+     * the exchange is told to stop only once it has returned.
+     * </p>
      * <pre>{@code
      * CompletableFuture<String> body = handler
      *     .sendAsync(handler.requestBuilder().GET().build(), HttpResponse.BodyHandlers.ofString())

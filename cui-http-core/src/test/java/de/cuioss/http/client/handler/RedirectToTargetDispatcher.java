@@ -17,7 +17,6 @@ package de.cuioss.http.client.handler;
 
 import de.cuioss.test.mockwebserver.dispatcher.HttpMethodMapper;
 import de.cuioss.test.mockwebserver.dispatcher.ModuleDispatcherElement;
-import lombok.NonNull;
 import mockwebserver3.MockResponse;
 import mockwebserver3.RecordedRequest;
 
@@ -65,7 +64,7 @@ public final class RedirectToTargetDispatcher implements ModuleDispatcherElement
     }
 
     @Override
-    public Optional<MockResponse> handleGet(@NonNull RecordedRequest request) {
+    public Optional<MockResponse> handleGet(RecordedRequest request) {
         if (request.getUrl().encodedPath().endsWith(PATH_HELD)) {
             heldRequestArrived.countDown();
             try {
@@ -85,7 +84,7 @@ public final class RedirectToTargetDispatcher implements ModuleDispatcherElement
     }
 
     @Override
-    public @NonNull Set<HttpMethodMapper> supportedMethods() {
+    public Set<HttpMethodMapper> supportedMethods() {
         return Set.of(HttpMethodMapper.GET);
     }
 }

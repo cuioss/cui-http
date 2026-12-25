@@ -223,9 +223,9 @@ that stage only, in 3.3 and now.
 A stage cancelled this way now is a cancelled future: `isCancelled()` answers `true`, and `join()`
 and `get()` throw a `CancellationException`. In 3.3 the JDK client completed it exceptionally
 instead: `isCancelled()` answered `false`, and `join()` threw a `CompletionException` whose cause
-was the `CancellationException`. The future of an `ETagAwareHttpAdapter` call whose exchange was
-ended through a derived stage completes exceptionally with that `CancellationException` too, and
-the adapter writes no log record for it: a cancellation is no failure of the exchange.
+was the `CancellationException`. The future of the `ETagAwareHttpAdapter` call itself is then
+cancelled too, and the adapter writes no log record for it: a cancellation is no failure of the
+exchange.
 
 *Who is affected.* Code that cancels such a future, or a stage derived from it, after a redirect
 was followed and relies on the request of the later hop reaching the server completely anyway.

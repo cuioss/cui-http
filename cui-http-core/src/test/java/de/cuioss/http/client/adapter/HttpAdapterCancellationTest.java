@@ -31,13 +31,13 @@ import de.cuioss.test.mockwebserver.URIBuilder;
 import de.cuioss.test.mockwebserver.dispatcher.HttpMethodMapper;
 import de.cuioss.test.mockwebserver.dispatcher.ModuleDispatcher;
 import de.cuioss.test.mockwebserver.dispatcher.ModuleDispatcherElement;
-import lombok.NonNull;
 import mockwebserver3.MockResponse;
 import mockwebserver3.RecordedRequest;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -49,9 +49,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -134,17 +133,24 @@ class HttpAdapterCancellationTest {
 
     /** The futures of this library a caller can hold for one GET. */
     enum Call {
-        ETAG_AWARE(HttpAdapter::get),
-        RESILIENT(adapter -> ResilientHttpAdapter.wrap(adapter, RETRY).get()),
-        WITH_DEADLINE(adapter -> HttpAdapter.withDeadline(adapter.get(), DISTANT_DEADLINE)),
-        RESILIENT_WITH_DEADLINE(adapter -> HttpAdapter.withDeadline(
+        ETAG_AWARE(false, HttpAdapter::get),
+        RESILIENT(true, adapter -> ResilientHttpAdapter.wrap(adapter, RETRY).get()),
+        WITH_DEADLINE(false, adapter -> HttpAdapter.withDeadline(adapter.get(), DISTANT_DEADLINE)),
+        RESILIENT_WITH_DEADLINE(true, adapter -> HttpAdapter.withDeadline(
                 ResilientHttpAdapter.wrap(adapter, RETRY).get(), DISTANT_DEADLINE));
+
+        private final boolean retrying;
 
         private final Function<HttpAdapter<String>, CompletableFuture<HttpResult<String>>> start;
 
-        Call(Function<HttpAdapter<String>, CompletableFuture<HttpResult<String>>> start) {
+        Call(boolean retrying, Function<HttpAdapter<String>, CompletableFuture<HttpResult<String>>> start) {
+            this.retrying = retrying;
             this.start = start;
         }
+    }
+
+    static Stream<Call> retryingCalls() {
+        return Arrays.stream(Call.values()).filter(call -> call.retrying);
     }
 
     /** The ways the returned future itself can end before the result is there, cancel(true) aside. */
@@ -194,16 +200,36 @@ class HttpAdapterCancellationTest {
                     () -> assertTrue(derived.isCancelled(), "the derived stage is cancelled"),
                     () -> assertTrue(server.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
                             SERVER_SAW_THE_END));
-            Throwable end = future.handle((_, failure) -> failure).get(2, TimeUnit.SECONDS);
-            assertInstanceOf(CancellationException.class, end instanceof CompletionException ? end.getCause() : end,
-                    "the returned future ends with the cancellation and not with a result");
+            assertTrue(future.isCancelled(), "the returned future is cancelled and holds no result");
             LogAsserts.assertNoLogMessagePresent(TestLogLevel.ERROR, ETagAwareHttpAdapter.class);
             LogAsserts.assertNoLogMessagePresent(TestLogLevel.WARN, ETagAwareHttpAdapter.class);
         }
     }
 
+    @Test
+    @DisplayName("cancel(true) on a derived stage while the response is converted cancels the call for every stage")
+    @ModuleDispatcher(providerMethod = "getUnavailableDispatcher")
+    void cancellingDerivedStageWhileTheResponseIsConverted(URIBuilder uriBuilder) throws Exception {
+        String url = uriBuilder.addPathSegments(UnavailableDispatcher.BASE.substring(1), UnavailableDispatcher.PATH_OK)
+                .build().toString();
+        HeldConverter converter = new HeldConverter();
+        CompletableFuture<HttpResult<String>> future = adapterFor(url, converter).get();
+        CompletableFuture<Boolean> sibling = future.thenApply(HttpResult::isSuccess);
+        CompletableFuture<Optional<String>> derived = future.thenApply(HttpResult::getContent);
+        assertTrue(converter.converting.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the response is there");
+
+        boolean cancelled = derived.cancel(true);
+        converter.proceed.countDown();
+
+        assertTrue(converter.converted.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the conversion ran to its end");
+        assertAll("call given up during the conversion",
+                () -> assertTrue(cancelled, DERIVED_REPORTS_CANCELLATION),
+                () -> assertTrue(future.isCancelled(), "the returned future is cancelled"),
+                () -> assertTrue(sibling.isCompletedExceptionally(), "no other stage receives the result"));
+    }
+
     @ParameterizedTest(name = "cancel(true) on a derived stage during the pause before a retry abandons the retry ({0})")
-    @EnumSource(value = Call.class, names = {"RESILIENT", "RESILIENT_WITH_DEADLINE"})
+    @MethodSource("retryingCalls")
     @ModuleDispatcher(providerMethod = "getUnavailableDispatcher")
     void cancellingDerivedStageDuringThePauseAbandonsTheRetry(Call call, URIBuilder uriBuilder) {
         String url = uriBuilder.addPathSegments(UnavailableDispatcher.BASE.substring(1), "resource").build().toString();
@@ -217,7 +243,7 @@ class HttpAdapterCancellationTest {
     }
 
     @ParameterizedTest(name = "Without a cancellation the retry follows its pause ({0})")
-    @EnumSource(value = Call.class, names = {"RESILIENT", "RESILIENT_WITH_DEADLINE"})
+    @MethodSource("retryingCalls")
     @ModuleDispatcher(providerMethod = "getUnavailableDispatcher")
     void retryFollowsThePauseWithoutCancellation(Call call, URIBuilder uriBuilder) {
         String url = uriBuilder.addPathSegments(UnavailableDispatcher.BASE.substring(1), "resource").build().toString();
@@ -352,6 +378,10 @@ class HttpAdapterCancellationTest {
     }
 
     private HttpAdapter<String> adapterFor(String url) {
+        return adapterFor(url, new StringResponseConverter());
+    }
+
+    private HttpAdapter<String> adapterFor(String url, HttpResponseConverter<String> converter) {
         handler = HttpHandler.builder()
                 .url(url)
                 .allowInsecureHttp(true)
@@ -359,20 +389,25 @@ class HttpAdapterCancellationTest {
                 .build();
         return ETagAwareHttpAdapter.<String>builder()
                 .httpHandler(handler)
-                .responseConverter(new StringResponseConverter())
+                .responseConverter(converter)
                 .build();
     }
 
-    /** Answers every GET with a 503 and counts the requests. */
+    /** Answers a GET with a 503, or with a 200 and a body below {@link #PATH_OK}, and counts the requests. */
     static final class UnavailableDispatcher implements ModuleDispatcherElement {
 
         static final String BASE = "/unavailable";
 
+        static final String PATH_OK = "ok";
+
         final AtomicInteger requests = new AtomicInteger();
 
         @Override
-        public Optional<MockResponse> handleGet(@NonNull RecordedRequest request) {
+        public Optional<MockResponse> handleGet(RecordedRequest request) {
             requests.incrementAndGet();
+            if (request.getUrl().encodedPath().endsWith(PATH_OK)) {
+                return Optional.of(new MockResponse.Builder().code(200).body("content").build());
+            }
             return Optional.of(new MockResponse.Builder().code(503).build());
         }
 
@@ -382,8 +417,41 @@ class HttpAdapterCancellationTest {
         }
 
         @Override
-        public @NonNull Set<HttpMethodMapper> supportedMethods() {
+        public Set<HttpMethodMapper> supportedMethods() {
             return Set.of(HttpMethodMapper.GET);
+        }
+    }
+
+    /** Holds the conversion of a response back until the test lets it proceed. */
+    private static final class HeldConverter implements HttpResponseConverter<String> {
+
+        final CountDownLatch converting = new CountDownLatch(1);
+        final CountDownLatch proceed = new CountDownLatch(1);
+        final CountDownLatch converted = new CountDownLatch(1);
+
+        @Override
+        public Optional<String> convert(@Nullable Object rawContent) {
+            converting.countDown();
+            try {
+                if (!proceed.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS)) {
+                    return Optional.empty();
+                }
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+            } finally {
+                converted.countDown();
+            }
+            return Optional.ofNullable(rawContent).map(Object::toString);
+        }
+
+        @Override
+        public HttpResponse.BodyHandler<String> getBodyHandler() {
+            return HttpResponse.BodyHandlers.ofString();
+        }
+
+        @Override
+        public ContentType contentType() {
+            return ContentType.TEXT_PLAIN;
         }
     }
 
