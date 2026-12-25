@@ -91,12 +91,19 @@ its own guard.
 ## Claim Labels
 
 - OBSERVED: the URL-path pipeline runs length, character, pattern, decoding, normalisation and pattern stages and returns the decoded, normalised value only — read at `cui-http-core/src/main/java/de/cuioss/http/security/pipeline/URLPathValidationPipeline.java` § `createStages` (lines 129-135) and `cui-http-core/src/main/java/de/cuioss/http/security/core/HttpSecurityValidator.java` § `validate` (line 124)
+  - verdict: corroborated | checked_at: 88990dc | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: URLPathValidationPipeline.java:224 six stages; base validate returned the decoded value only
 - OBSERVED: no stage or failure type in 3.3 names a matrix or path parameter; `UrlSecurityFailureType` ends with `ENCODED_PATH_SEPARATOR` — read at `cui-http-core/src/main/java/de/cuioss/http/security/core/UrlSecurityFailureType.java` § `ENCODED_PATH_SEPARATOR` (line 149)
+  - verdict: contradicted | checked_at: 88990dc | by: cui-http-3-4-gateway-contract/analyze | rescoped: no | evidence: the failure-type half holds, but NormalizationStage.java:245 and PatternMatchingStage.java:261 already named the ..; path parameter
 - OBSERVED: `SecurityConfiguration` is a record with `allowEncodedPathSeparators` and no path-parameter flag — read at `cui-http-core/src/main/java/de/cuioss/http/security/config/SecurityConfiguration.java` § record header
+  - verdict: corroborated | checked_at: 88990dc | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: base record had no path-parameter flag; added at SecurityConfiguration.java:205 by 88990dc
 - OBSERVED: API Sheriff routes on the decoded value, forwards it without re-encoding, and re-validates it on a route with its own security filter (findings QR-003, QR-011, QR-012, QR-017, QR-047, QR-052, QR-188) — read at API Sheriff `.plan/orchestrator/quality-report-2026-12/archive/quality-report/security-review.adoc` § `_cui_http_dependency` and `.plan/orchestrator/quality-report-2026-12/archive/quality-report/findings.adoc` § `QR-003`
+  - verdict: unverifiable | checked_at: 88990dc | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: API Sheriff repository not read by this analysis
 - HYPOTHESIS: the normalisation stage output can be re-encoded segment by segment without a second pass over the raw input — confirm/refute at `cui-http-core/src/main/java/de/cuioss/http/security/validation/NormalizationStage.java` § `validate` (verify-at-outline)
+  - verdict: corroborated | checked_at: 88990dc | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: wire form rebuilt from the normalisation output alone, URLPathValidationPipeline.java:402
 - HYPOTHESIS: the post-decode checks are separable from `DecodingStage` so that a decoded-input mode needs no copy of them — confirm/refute at `cui-http-core/src/main/java/de/cuioss/http/security/validation/DecodingStage.java` § `validate` and `cui-http-core/src/main/java/de/cuioss/http/security/validation/PatternMatchingStage.java` § `validate` (verify-at-outline)
+  - verdict: contradicted | checked_at: 88990dc | by: cui-http-3-4-gateway-contract/analyze | rescoped: no | evidence: post-decode checks are inline and private in DecodingStage.java:270-368; the plan encoded first and ran all stages instead
 - HYPOTHESIS: no existing attack or legitimate database entry relies on `;` being accepted under `strict()` — confirm/refute at `cui-http-core/src/test/java/de/cuioss/http/security/database/LegitimatePathPatternsDatabase.java` § entries and `cui-http-core/src/test/java/de/cuioss/http/security/database/PathParameterTraversalAttackDatabase.java` § entries (verify-at-outline)
+  - verdict: contradicted | checked_at: 88990dc | by: cui-http-3-4-gateway-contract/analyze | rescoped: no | evidence: EdgeCaseValidURLsDatabase.SEMICOLON_PARAMS relied on ; (removed, upgrade-notes.adoc:155); DotDotSegmentTraversalAttackTest.java:355
 
 ## Expected Surface
 
