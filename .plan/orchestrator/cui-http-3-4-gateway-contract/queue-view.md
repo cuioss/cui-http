@@ -4,7 +4,7 @@
 
 ## START HERE
 
-**Resume anchor**: Decomposed 2026-12-25: PLAN-01 (canonical-path contract) and PLAN-02 (header and forwarded hardening) staged for /land-spec, lane runbook, target cui-http 3.4. The land-spec project skill arrives by its own pull request; merge it before the first run. NEXT: /plan-orchestrator next slug=cui-http-3-4-gateway-contract (PLAN-01 first). After both landed: cut 3.4 with the release skill, then tell the API Sheriff epic quality-report-2026-12 to un-park its PLAN-09.
+**Resume anchor**: next 2026-12-25: PLAN-01 (canonical-path contract) EMITTED for /land-spec (lane runbook), awaiting operator-confirmed launch; row still staged. PLAN-02 (header and forwarded hardening) held back by the operator: it shares 6 files with PLAN-01 (weight 5.0), so it runs after PLAN-01 lands. NEXT: when the operator confirms PLAN-01 was started, transition it; after its landing run analyze, then /plan-orchestrator next slug=cui-http-3-4-gateway-contract for PLAN-02. After both landed: cut 3.4 with the release skill, then tell the API Sheriff epic quality-report-2026-12 to un-park its PLAN-09.
 **Phase**: orchestrating
 **Archived**: 0 rows in queue/archive/, 0 files in plans/archive/ and 0 charters in workstreams/archive/
 **Queue** (staged, in order):
