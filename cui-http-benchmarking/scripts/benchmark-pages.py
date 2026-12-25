@@ -4,14 +4,14 @@
 Manages benchmark history and assembles deployment artifacts for cuioss.github.io.
 
 Subcommands:
-    prepare-history  Copy fetched history to working directories for Maven trend calculation.
+    prepare-history  Copy fetched history into the module results for Maven trend calculation.
     assemble         Merge history, enforce retention, and combine artifacts for deployment.
 
 Usage in CI:
     # Before Maven benchmark runs:
     python3 cui-http-benchmarking/scripts/benchmark-pages.py prepare-history \
         --previous-pages-dir previous-pages/cui-http/benchmarks \
-        --output-dir "$GITHUB_WORKSPACE/benchmark-history"
+        --micro-results cui-http-benchmarking/target/benchmark-results/gh-pages-ready
 
     # After Maven benchmark runs:
     python3 cui-http-benchmarking/scripts/benchmark-pages.py assemble \
@@ -38,7 +38,6 @@ _BADGE_MAPPING = {
     },
 }
 
-_BENCHMARK_TYPES = ("micro",)
 _DEFAULT_MAX_HISTORY = 10
 
 # Current-run artifacts that a gh-pages-ready directory must contain before it may be assembled
@@ -144,25 +143,26 @@ def _enforce_retention(history_dir: Path, max_files: int) -> int:
 
 
 def prepare_history(args: argparse.Namespace) -> None:
-    """Copy previously deployed history files to working directories for Maven trend calculation."""
+    """Copy previously deployed history files to where Maven reads and archives history.
+
+    That is HistoricalDataManager's default, <results>/history. The trend badge is calculated
+    from that directory only, so without the previous entries it compares a run with itself. The
+    target directory must survive until the benchmark run: a Maven clean in between discards it.
+    """
     previous_dir = Path(args.previous_pages_dir)
-    output_dir = Path(args.output_dir)
 
     if not previous_dir.is_dir():
         print(f"No previous pages directory found at {previous_dir}, skipping history preparation")
         return
 
-    for benchmark_type in _BENCHMARK_TYPES:
-        history_src = previous_dir / benchmark_type / "history"
-        if not history_src.is_dir():
-            continue
-        count, purged = _copy_json_files(history_src, output_dir / benchmark_type)
-        print(f"Prepared {count} {benchmark_type} history files")
-        if purged:
-            print(
-                f"Purged {purged} {benchmark_type} history entries recorded "
-                f"before {_HISTORY_PURGE_BEFORE}"
-            )
+    history_src = previous_dir / "micro" / "history"
+    if not history_src.is_dir():
+        print(f"No previous history found at {history_src}, starting a new one")
+        return
+    count, purged = _copy_json_files(history_src, Path(args.micro_results) / "history")
+    print(f"Prepared {count} micro history files")
+    if purged:
+        print(f"Purged {purged} micro history entries recorded before {_HISTORY_PURGE_BEFORE}")
 
 
 def assemble(args: argparse.Namespace) -> None:
@@ -279,15 +279,15 @@ def main() -> None:
     # prepare-history
     prep = subparsers.add_parser(
         "prepare-history",
-        help="Copy fetched history to working directories for Maven trend calculation.",
+        help="Copy fetched history into the module results for Maven trend calculation.",
     )
     prep.add_argument(
         "--previous-pages-dir", required=True,
         help="Path to previously deployed pages (e.g. previous-pages/cui-http/benchmarks)",
     )
     prep.add_argument(
-        "--output-dir", required=True,
-        help="Output directory for history files (passed to Maven as benchmark.history.dir parent)",
+        "--micro-results", required=True,
+        help="Path to micro benchmark gh-pages-ready directory",
     )
 
     # assemble
