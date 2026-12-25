@@ -39,7 +39,11 @@ import java.util.stream.Collectors;
  *
  * <ol>
  *   <li><strong>Path Traversal Patterns</strong> - Detects directory traversal attempts
- *       (unconditional)</li>
+ *       (unconditional). One of them is reported under another name: a {@code ..} segment that
+ *       carries a {@code ;} path parameter is rejected for a URL path with
+ *       {@code MATRIX_PARAMETER_DETECTED} where the configuration refuses path parameters
+ *       ({@code allowPathParameters}, ADR-0030), and with {@code PATH_TRAVERSAL_DETECTED} where
+ *       it admits them. It is rejected either way (ADR-0028)</li>
  *   <li><strong>Protocol Handler Schemes</strong> - Rejects a value that <em>starts with</em> a
  *       protocol handler such as {@code javascript:}; gated on {@code failOnSuspiciousPatterns}</li>
  *   <li><strong>Blocked Path Patterns</strong> - Rejects a value carrying a blocked
@@ -156,9 +160,12 @@ import java.util.stream.Collectors;
  *       encoded traversal literals via {@link SecurityDefaults#PATH_TRAVERSAL_PATTERNS}, the
  *       {@code ENCODED_TRAVERSAL_PATTERN} regex, the dot-plus-separator regex, and the two
  *       regexes for a {@code ..} segment that no separator follows - one that ends the value or
- *       carries a {@code ;} path parameter (ADR-0028). All four checks raise
- *       {@link UrlSecurityFailureType#PATH_TRAVERSAL_DETECTED}, always - they are not gated by
- *       {@code failOnSuspiciousPatterns}. This stage <em>never</em> raises
+ *       carries a {@code ;} path parameter (ADR-0028). These checks always run - they are not
+ *       gated by {@code failOnSuspiciousPatterns} - and raise
+ *       {@link UrlSecurityFailureType#PATH_TRAVERSAL_DETECTED}, with one exception: the
+ *       {@code ..} segment with a path parameter is raised as
+ *       {@link UrlSecurityFailureType#MATRIX_PARAMETER_DETECTED} for a URL path whose
+ *       configuration refuses path parameters (ADR-0030). This stage <em>never</em> raises
  *       {@code DIRECTORY_ESCAPE_ATTEMPT}. A parameter whose whole value is {@code ..} matches
  *       none of them and is accepted.</li>
  *   <li><strong>{@code validation/NormalizationStage}</strong> - detects traversal in two layers
@@ -171,7 +178,10 @@ import java.util.stream.Collectors;
  *       classification predicate that defines the traversal set as exactly
  *       {@code PATH_TRAVERSAL_DETECTED} and {@code DIRECTORY_ESCAPE_ATTEMPT}. Callers should
  *       branch on this predicate rather than on a single constant, precisely because the two
- *       producing sites above disagree on which constant they raise.</li>
+ *       producing sites above disagree on which constant they raise. The predicate does not
+ *       cover {@code MATRIX_PARAMETER_DETECTED}: a caller that wants every rejected {@code ..}
+ *       segment of a URL path, the one with a path parameter included, matches that constant
+ *       as well.</li>
  * </ul>
  * <p>In {@code pipeline/URLPathValidationPipeline} the duplication is deliberate and composed:
  * this stage runs <em>twice</em>, once before decoding/normalization to catch raw literals and
@@ -411,13 +421,31 @@ ValidationType validationType) implements HttpSecurityValidator {
 
         // A complete ".." segment that no separator follows: it ends the value, or it carries a
         // ";" path parameter. Every check above needs the separator behind the dots.
-        if (TERMINAL_DOT_DOT_SEGMENT_PATTERN.matcher(originalValue).find()
-                || DOT_DOT_PATH_PARAMETER_PATTERN.matcher(originalValue).find()) {
+        if (TERMINAL_DOT_DOT_SEGMENT_PATTERN.matcher(originalValue).find()) {
             throw UrlSecurityException.builder()
                     .failureType(UrlSecurityFailureType.PATH_TRAVERSAL_DETECTED)
                     .validationType(validationType)
                     .originalInput(originalValue)
-                    .detail("Path traversal pattern detected: dot-dot segment at the end of the value or with a path parameter")
+                    .detail("Path traversal pattern detected: dot-dot segment at the end of the value")
+                    .build();
+        }
+
+        if (DOT_DOT_PATH_PARAMETER_PATTERN.matcher(originalValue).find()) {
+            // Rejected under every configuration (ADR-0028). The segment is a traversal only to a
+            // consumer that strips path parameters, so a URL-path configuration that refuses path
+            // parameters reports it as the path parameter it is (ADR-0030); every other case
+            // keeps the traversal verdict.
+            boolean refusedAsPathParameter = validationType == ValidationType.URL_PATH
+                    && !config.allowPathParameters();
+            throw UrlSecurityException.builder()
+                    .failureType(refusedAsPathParameter
+                            ? UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED
+                            : UrlSecurityFailureType.PATH_TRAVERSAL_DETECTED)
+                    .validationType(validationType)
+                    .originalInput(originalValue)
+                    .detail(refusedAsPathParameter
+                            ? "Path parameter on a dot-dot segment of the URL path"
+                            : "Path traversal pattern detected: dot-dot segment with a path parameter")
                     .build();
         }
     }

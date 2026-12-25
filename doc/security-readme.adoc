@@ -48,6 +48,57 @@ Validates path-only attacks, directory traversal patterns, and CVE exploits. Pro
 
 See `de.cuioss.http.security.pipeline.URLPathValidationPipeline`.
 
+[#canonical-path]
+==== Decoded form and wire form of a path
+
+`validate(String)` returns the decoded, normalized path. That is the form to route and to
+authorize on. It is not a form to forward: it holds every character literally, so a path with a
+space, a non-ASCII letter or a literal percent sign is no valid request target, and encoding it
+again by hand can produce another path than the one that was validated.
+
+Two further entry points return both forms as a `CanonicalPath`:
+
+[cols="2,3",options="header"]
+|===
+|Method |Input
+
+|`validateWirePath(String)`
+|The path as it stood on the request line, percent-encoded. It is decoded once.
+
+|`validateDecodedPath(String)`
+|A path that a framework has already percent-decoded. It is not decoded again, so a literal `%`,
+a space or an umlaut in it is data.
+|===
+
+[source,java]
+----
+URLPathValidationPipeline pipeline = PipelineFactory.createCanonicalUrlPathPipeline(config, counter);
+
+CanonicalPath path = pipeline.validateWirePath("/files/a%20b%25c%7Cd/%C3%BC").orElseThrow();
+path.decoded(); // "/files/a b%c|d/ü"            - route and authorize on this
+path.wire();    // "/files/a%20b%25c%7Cd/%C3%BC" - forward this
+
+// The same path, already decoded by the framework
+CanonicalPath same = pipeline.validateDecodedPath("/files/a b%c|d/ü").orElseThrow();
+----
+
+* `wire()` is `decoded()` with every character percent-encoded that an RFC 3986 path segment
+  does not admit, as UTF-8 with upper-case hex digits. Decoding it once yields `decoded()`, and
+  validating it yields the same `CanonicalPath`. A literal `+` stays a `+`: in a path it is a
+  plus sign, not a space.
+* An escape of a character that a path segment admits is not kept: `%7E` comes back as `~`,
+  `%2B` as `+`, and under a configuration that admits path parameters `%3B` as `;`.
+* Both methods apply the checks of `validate(String)` and reject with the same failure types.
+  `validateDecodedPath` derives the wire form of its input and validates that, so a decoded
+  `/files/../etc` is the traversal its encoded form is, and the length limit applies to the wire
+  form.
+* A decoded path cannot say whether a `%41` in it was sent as `%2541`. `validateDecodedPath`
+  therefore rejects a literal percent sign that is followed by two hex digits with
+  `DOUBLE_ENCODING`, as the wire form `%2541` is rejected. A percent sign that is not followed by
+  two hex digits (`100%`, `b%c`) is accepted.
+* Use the method that matches the input. A decoded path passed to `validateWirePath` or
+  `validate` is decoded a second time.
+
 === HTTPHeaderValidationPipeline
 
 Validates HTTP header content, detecting header injection attacks and CRLF (Carriage Return Line Feed) injection attempts that could manipulate HTTP response headers.
@@ -124,6 +175,10 @@ The stages live in `de.cuioss.http.security.validation`
   `ENCODED_PATH_SEPARATOR` (`allowEncodedPathSeparators` defaults to `false`; only `lenient()`
   enables it), so percent-decoding never adds a separator to the returned path; in a
   parameter name or value they are ordinary data
+* Path parameters: a `;` in a URL path, also written as `%3B` or `%3b`, is rejected with
+  `MATRIX_PARAMETER_DETECTED` (`allowPathParameters` defaults to `false`; only `lenient()`
+  enables it), so a back-end that strips path parameters cannot read another route than the one
+  that was validated; in a parameter name or value a semicolon keeps its rules
 * Extended ASCII: blocked in every pipeline (`allowExtendedAscii` defaults to `false`); a directly constructed BODY stage admits 160-255
 * Unicode normalization: enabled
 * Protocol-handler scheme check: off (`failOnSuspiciousPatterns` defaults to `false`; `strict()` enables it)

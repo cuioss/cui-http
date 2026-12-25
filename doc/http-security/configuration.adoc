@@ -90,6 +90,39 @@ a path with one segment more than the request named.
   `SecurityConfiguration.strict().withEncodedPathSeparators(true)`, or
   `SecurityConfiguration.builder().allowEncodedPathSeparators(true)`.
 
+[#path-parameters-per-preset]
+=== Path parameters per preset
+
+A path parameter (matrix parameter) - a `;` in a segment of a URL path - is a policy
+(xref:../adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0030]).
+A Servlet-style back-end strips the parameter before it matches the path, so it serves
+`/api/admin` for `/api;x=1/admin`, while a component that matches the path as written sees a
+first segment `api;x=1`.
+
+[cols="5,2,2,2,2", options="header"]
+|===
+| Input | default | strict | paranoid | lenient
+| `;`, `%3B` or `%3b` in a URL path (`allowPathParameters`) | rejected | rejected | rejected | accepted, returned with a literal `;`
+| `;` or `%3B` in a parameter value | accepted | accepted | accepted | accepted
+| A `..` segment with a path parameter (`/public/..;/admin`) | rejected | rejected | rejected | rejected
+| A double-encoded semicolon (`%253B`) | rejected | rejected | rejected | rejected
+|===
+
+* `defaults()`, `strict()` and `paranoid()` reject the path with the failure type
+  `MATRIX_PARAMETER_DETECTED`. The literal and the encoded spelling receive the same verdict,
+  because the rule is applied to the decoded path.
+* `lenient()` accepts it and returns the path with the parameter in it. The library does not
+  strip path parameters: a caller that routes on the returned path must know how its back-end
+  reads a `;`. The wire form of `validateWirePath` then holds a literal `;` where the request
+  held `%3B`.
+* A `..` segment with a path parameter is rejected under every configuration. A configuration
+  that refuses path parameters reports it as `MATRIX_PARAMETER_DETECTED`, one that admits them as
+  `PATH_TRAVERSAL_DETECTED`.
+* An application that uses matrix parameters (`@MatrixParam`, `@MatrixVariable`) or URL-rewritten
+  session ids derives the policy on the preset it uses:
+  `SecurityConfiguration.strict().withPathParameters(true)`, or
+  `SecurityConfiguration.builder().allowPathParameters(true)`.
+
 `paranoid()` differs from `strict()` in exactly two settings: it seeds `blockedPathPatterns` from
 `SecurityDefaults.SENSITIVE_PATH_PATTERNS` and `blockedParameterNames` from
 `SecurityDefaults.SUSPICIOUS_PARAMETER_NAMES`. Those literals are filesystem paths, configuration
@@ -136,6 +169,7 @@ so it takes effect only through a directly constructed `LengthValidationStage` f
 | `allowLineBreaksInParameterValues` | true | false | false | true | `DecodingStage`
 | `allowEncodedLineBreaksInHeadersAndCookies` | false | false | false | true | `CharacterValidationStage`
 | `allowEncodedPathSeparators` | false | false | false | true | `DecodingStage` (`URL_PATH` only)
+| `allowPathParameters` | false | false | false | true | `DecodingStage`, `PatternMatchingStage` (`URL_PATH` only)
 | `allowExtendedAscii`      | false | false | false | true  | `CharacterValidationStage`
 | `normalizeUnicode`        | true  | true  | true  | false | `DecodingStage`
 |===
@@ -190,6 +224,15 @@ data under every configuration. It does not soften any other rule - a traversal 
 encoded separator is rejected with `PATH_TRAVERSAL_DETECTED` and a double-encoded separator with
 `DOUBLE_ENCODING`, whatever the setting says. See
 xref:#encoded-path-separators-per-preset[Encoded path separators per preset].
+
+`allowPathParameters` decides whether a path parameter - a `;` in a URL path, written literally or
+as `%3B` / `%3b` - is accepted. `defaults()`, `strict()` and `paranoid()` reject it with
+`MATRIX_PARAMETER_DETECTED`; `lenient()` accepts it and returns it as part of the decoded path
+(xref:../adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0030]).
+`SecurityConfiguration.withPathParameters(boolean)` changes the policy on any preset. The setting
+is read for `URL_PATH` only. It does not soften any other rule: a `..` segment with a path
+parameter is rejected whatever the setting says, and a double-encoded semicolon is rejected with
+`DOUBLE_ENCODING`. See xref:#path-parameters-per-preset[Path parameters per preset].
 
 For `HEADER_VALUE`, `allowExtendedAscii` also gates all Unicode above 255, so at the `false`
 default a header value is ASCII-only.

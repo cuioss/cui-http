@@ -146,7 +146,17 @@ public enum UrlSecurityFailureType {
      * configuration that does not admit it. Decoding it would turn data inside one segment into a
      * separator (ADR-0029). Reported by {@link #isEncodingIssue()}.
      */
-    ENCODED_PATH_SEPARATOR("Encoded path separator detected");
+    ENCODED_PATH_SEPARATOR("Encoded path separator detected"),
+
+    /**
+     * A path parameter (matrix parameter) in a URL path - a {@code ;}, written literally or as
+     * {@code %3B} - under a configuration that does not admit it. A Servlet-style container
+     * strips the parameter before it matches the path, so the path it routes on is not the one
+     * that was validated (ADR-0030). Reported by {@link #isStructuralIssue()}.
+     *
+     * @since 3.4
+     */
+    MATRIX_PARAMETER_DETECTED("Matrix parameter detected in URL path");
 
     private final String description;
 
@@ -235,6 +245,7 @@ public enum UrlSecurityFailureType {
     public boolean isStructuralIssue() {
         return this == MALFORMED_INPUT ||
                 this == INVALID_STRUCTURE ||
+                this == MATRIX_PARAMETER_DETECTED ||
                 this == INVALID_INPUT;
     }
 

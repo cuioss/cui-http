@@ -331,6 +331,7 @@ For usage examples, see the JavaDoc of link:../../../cui-http-core/src/main/java
 - Path traversal: ../, ..\, a `..` segment that ends the value, `..;` with a path parameter, encoded variants
 - HTTP protocol encoding attacks: Double/triple URL encoding, UTF-8 overlong encoding, mixed case hex encoding
 - Segment-structure attacks: a percent-encoded path separator (`%2F`, `%5C`) in a URL path, rejected under every preset but `lenient()`
+- Route-confusion attacks: a path parameter (`;`, `%3B`, `%3b`) in a URL path, rejected under every preset but `lenient()`
 - Unicode attacks: Normalization, control characters (NFKC folds compatibility homoglyphs of separators; note NFKC is not confusable/homograph defense)
 - Protocol attacks: Header injection (CRLF), request smuggling patterns
 - DoS: Size limits, algorithmic complexity

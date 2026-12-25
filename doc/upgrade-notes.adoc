@@ -19,6 +19,107 @@ that changes observable behaviour adds its entry here, under the release that is
 Dependency updates, build changes and additions that break nothing are listed in the generated
 release notes and not here.
 
+== 3.4
+
+Released version before it: 3.3. Two kinds of entries:
+
+* *Security hardening:* the library rejects a path parameter it accepted before. The entry needs
+  a change only where the application relied on the earlier acceptance.
+* *API and test artifact:* code that calls the `SecurityConfiguration` record constructor,
+  switches exhaustively over `UrlSecurityFailureType`, or uses one removed database constant must
+  be adapted.
+
+The release also adds an API that breaks nothing and is named here because it replaces code an
+application may have written itself: `URLPathValidationPipeline.validateWirePath(String)` and
+`validateDecodedPath(String)` return a `CanonicalPath` with the decoded path and the wire form
+to forward. See xref:security-readme.adoc#canonical-path[Decoded form and wire form of a path].
+
+[#u34-path-parameter]
+=== A `;` in a URL path is rejected
+
+*Change.* The URL-path pipeline rejects a path parameter (matrix parameter) - a `;` in any
+segment of the path, written literally or as `%3B` or `%3b` - with the new failure type
+`MATRIX_PARAMETER_DETECTED`. Before, every preset accepted it and returned it unchanged, so
+`/api;x=1/admin` and `/a;jsessionid=1/b` passed.
+
+*Why.* A Servlet-style back-end strips everything from the `;` to the end of the segment before
+it matches the path. It serves `/api/admin` for `/api;x=1/admin`, while a proxy that matched the
+path as written saw a first segment `api;x=1` and applied no rule for `/api/admin`.
+
+*Who is affected.* An application on `defaults()`, `strict()`, `paranoid()` or a builder-made
+configuration that receives paths with a semicolon - typically one that uses matrix parameters
+(JAX-RS `@MatrixParam`, Spring `@MatrixVariable`) or a Servlet container that tracks sessions by
+URL rewriting (`;jsessionid=`). Any other semicolon in a path is rejected as well, for example
+HTML-entity text such as `+&amp;+` in a segment. `lenient()` is not affected. Parameter names
+and values, headers and cookies are not affected under any preset.
+
+*What to do.* If such paths are legitimate for the application, admit them on the preset in use:
+
+[source,java]
+----
+SecurityConfiguration config = SecurityConfiguration.strict().withPathParameters(true);
+// or
+SecurityConfiguration config = SecurityConfiguration.builder().allowPathParameters(true).build();
+----
+
+The path the pipeline then returns holds the parameter; the library does not strip it. To find
+affected traffic, look for the failure type `MATRIX_PARAMETER_DETECTED`: it is carried by the
+`UrlSecurityException` and counted by the pipeline's `SecurityEventCounter`.
+
+*What can be deleted.* A consumer that kept its own denylist for path parameters in front of the
+pipeline - a check of the raw path for `;`, `%3B` or `%3b` - can delete it when it runs
+`defaults()`, `strict()` or `paranoid()`. The pipeline's rule is applied to the decoded path, so
+it covers both hex-digit cases of the escape. A double-encoded semicolon (`%253B`) was and is
+rejected with `DOUBLE_ENCODING` under every preset, so a denylist entry for it can go as well.
+
+*Also changed.* A `..` segment that carries a path parameter (`/public/..;/admin`) is still
+rejected under every configuration. A configuration that refuses path parameters now reports it
+as `MATRIX_PARAMETER_DETECTED`; 3.3 reported `PATH_TRAVERSAL_DETECTED`, which a configuration
+that admits path parameters still does. A consumer that counts or alerts on
+`PATH_TRAVERSAL_DETECTED` or on `UrlSecurityFailureType.isPathTraversalAttack()` sees this case
+under the new type, which that predicate does not cover.
+
+*Reference.* xref:adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0030],
+xref:http-security/configuration.adoc#path-parameters-per-preset[Path parameters per preset].
+
+[#u34-api]
+=== `SecurityConfiguration` and `UrlSecurityFailureType` gained members
+
+*Change.*
+
+* The record `SecurityConfiguration` has one more component than in 3.3, after
+  `allowEncodedPathSeparators`: `allowPathParameters`.
+* The enum `UrlSecurityFailureType` has one more constant, `MATRIX_PARAMETER_DETECTED`. It is
+  appended, so no existing ordinal changed.
+
+*Who is affected.* Code that calls the record's canonical constructor directly, and a `switch`
+over the enum that has no `default` branch.
+
+*What to do.* Prefer a preset, the builder or the `with` methods over the constructor; they are
+source-compatible. Add the argument where the constructor must be used. Add a branch for the new
+constant, or a `default`.
+
+*Reference.* xref:adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0030].
+
+[#u34-test-artifact]
+=== Published test artifact (classifier `generators`)
+
+*Change.*
+
+* `EdgeCaseValidURLsDatabase.SEMICOLON_PARAMS` (`/path;param=value`) is removed with no
+  replacement constant. The database lists paths that every default configuration accepts, which
+  a path with `;` no longer is.
+* Every entry of `PathParameterTraversalAttackDatabase` declares `MATRIX_PARAMETER_DETECTED` as
+  its expected failure type; in 3.3 the entries declared `PATH_TRAVERSAL_DETECTED`. The entries
+  are rejected as before under `defaults()`, the configuration the database is written for.
+
+*What to do.* A test that needs paths with a path parameter uses `MatrixParameterGenerator` or
+`MatrixParameterAttackDatabase`, which are new in this release, or a literal. A test that asserts
+the failure type of a `PathParameterTraversalAttackDatabase` entry against a configuration that
+admits path parameters expects `PATH_TRAVERSAL_DETECTED`.
+
+*Reference.* xref:adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0030].
+
 == 3.3
 
 Released version before it: 3.2. Three kinds of entries:

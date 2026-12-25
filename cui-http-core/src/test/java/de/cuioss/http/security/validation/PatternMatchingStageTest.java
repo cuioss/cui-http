@@ -549,4 +549,54 @@ class PatternMatchingStageTest {
         }
         return result.toString();
     }
+
+    /**
+     * A {@code ..} segment that carries a path parameter is rejected whatever the path-parameter
+     * policy says (ADR-0028). The policy decides only which failure type names it (ADR-0030).
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/public/..;/admin", "/public/..;x=1/admin", "/public/..%3B/admin", "/public/..%3b/admin",
+            "/public/..;"})
+    void shouldReportDotDotSegmentWithPathParameterByPolicy(String path) {
+        PatternMatchingStage refusing = new PatternMatchingStage(SecurityConfiguration.defaults(), ValidationType.URL_PATH);
+        PatternMatchingStage admitting = new PatternMatchingStage(SecurityConfiguration.defaults().withPathParameters(true),
+                ValidationType.URL_PATH);
+
+        UrlSecurityException refused = assertThrows(UrlSecurityException.class, () -> refusing.validate(path));
+        UrlSecurityException admitted = assertThrows(UrlSecurityException.class, () -> admitting.validate(path));
+
+        assertEquals(UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED, refused.getFailureType());
+        assertEquals(UrlSecurityFailureType.PATH_TRAVERSAL_DETECTED, admitted.getFailureType());
+        assertEquals(path, refused.getOriginalInput());
+    }
+
+    /** The path-parameter policy is about the URL path: a parameter value keeps the traversal verdict. */
+    @Test
+    void shouldReportDotDotSegmentWithPathParameterAsTraversalOutsideAUrlPath() {
+        PatternMatchingStage parameterStage = new PatternMatchingStage(SecurityConfiguration.defaults(), ValidationType.PARAMETER_VALUE);
+
+        UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                () -> parameterStage.validate("/public/..;/admin"));
+
+        assertEquals(UrlSecurityFailureType.PATH_TRAVERSAL_DETECTED, exception.getFailureType());
+    }
+
+    /** A dot-dot segment at the end of the value needs no path parameter to be a traversal. */
+    @Test
+    void shouldKeepTraversalVerdictForATerminalDotDotSegment() {
+        PatternMatchingStage stage = new PatternMatchingStage(SecurityConfiguration.defaults(), ValidationType.URL_PATH);
+
+        UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                () -> stage.validate("/public/.."));
+
+        assertEquals(UrlSecurityFailureType.PATH_TRAVERSAL_DETECTED, exception.getFailureType());
+    }
+
+    /** The general policy is not this stage's: a path parameter on an ordinary segment passes it. */
+    @Test
+    void shouldLeaveAnOrdinaryPathParameterToTheDecodingStage() {
+        PatternMatchingStage stage = new PatternMatchingStage(SecurityConfiguration.defaults(), ValidationType.URL_PATH);
+
+        assertEquals(Optional.of("/api;x=1/admin"), stage.validate("/api;x=1/admin"));
+    }
 }

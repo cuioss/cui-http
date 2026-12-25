@@ -58,7 +58,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  *       container strips a {@code ;} path parameter before it resolves the path. A value whose
  *       decoded form holds such a segment next to a separator is therefore traversal in every
  *       spelling, and is expected to be rejected with {@code PATH_TRAVERSAL_DETECTED} under every
- *       preset (ADR-0028).</li>
+ *       preset (ADR-0028). One shape is reported under another name in a URL path: a dot-dot
+ *       segment with a path parameter is {@code MATRIX_PARAMETER_DETECTED} under a preset that
+ *       refuses path parameters (ADR-0030).</li>
  *   <li>{@link Controls} - a name that merely contains two dots navigates nowhere and is expected
  *       to pass unchanged.</li>
  *   <li>{@link OpenByDecision} - behaviour that is kept on purpose and asserted as it is today.</li>
@@ -244,11 +246,23 @@ class DotDotSegmentTraversalAttackTest {
 
         @ParameterizedTest(name = "{0} {1} {2} {3}")
         @MethodSource("coordinates")
-        @DisplayName("a URL path is rejected as traversal wherever its dot-dot segment stands")
+        @DisplayName("a URL path is rejected wherever its dot-dot segment stands")
         void rejectsDotDotSegmentInUrlPath(Preset preset, Shape shape, DotSpelling dotSpelling, Separator separator) {
+            // A dot-dot segment with a path parameter is reported as the path parameter under a
+            // preset that refuses path parameters (ADR-0030); it is rejected either way (ADR-0028).
+            // With both dots and the separator before them percent-encoded, the value is a fully
+            // encoded traversal sequence first, which keeps its own, more specific verdict.
+            boolean fullyEncodedSequence = separator != Separator.SLASH
+                    && (dotSpelling == DotSpelling.ENCODED_LOWER || dotSpelling == DotSpelling.ENCODED_UPPER);
+            UrlSecurityFailureType expected = shape == Shape.PATH_PARAMETER && !fullyEncodedSequence
+                    && !preset.configuration().allowPathParameters()
+                    ? UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED
+                    : UrlSecurityFailureType.PATH_TRAVERSAL_DETECTED;
             DotDotSegmentGenerator generator = new DotDotSegmentGenerator();
             for (int draw = 0; draw < DRAWS_PER_COORDINATE; draw++) {
-                assertRejectedAsTraversal(preset.pathPipeline(), generator.generate(shape, dotSpelling, separator), preset);
+                String path = generator.generate(shape, dotSpelling, separator);
+                assertEquals(expected, assertRejected(preset.pathPipeline(), path, preset).getFailureType(),
+                        () -> "Expected %s under %s for %s".formatted(expected, preset, path));
             }
         }
 
@@ -303,9 +317,11 @@ class DotDotSegmentTraversalAttackTest {
                     row("/files/..config"),
                     row("/files/archive.."),
                     row("/files/report.final.pdf"),
-                    row("/api/v1..v2/diff"),
-                    // A path parameter of the segment "b", which a Servlet container strips whole
-                    row("/a/b;.."));
+                    row("/api/v1..v2/diff"));
+        }
+
+        static Stream<Arguments> presets() {
+            return Stream.of(Preset.values()).map(Arguments::of);
         }
 
         static Stream<Arguments> parameterValues() {
@@ -325,6 +341,25 @@ class DotDotSegmentTraversalAttackTest {
         @DisplayName("a path whose names merely contain two dots passes unchanged")
         void acceptsNamesThatContainTwoDotsInPath(Preset preset, String path) {
             assertEquals(Optional.of(path), preset.pathPipeline().validate(path));
+        }
+
+        /**
+         * {@code /a/b;..} is the segment {@code b} with a path parameter, which a Servlet container
+         * strips whole: no dot-dot segment. A preset that admits path parameters returns it
+         * unchanged; one that refuses them rejects it for the path parameter, not as a traversal
+         * (ADR-0030).
+         */
+        @ParameterizedTest(name = "{0}")
+        @MethodSource("presets")
+        @DisplayName("two dots inside a path parameter are not a dot-dot segment")
+        void treatsTwoDotsInsideAPathParameterAsAPathParameter(Preset preset) {
+            String path = "/a/b;..";
+            if (preset.configuration().allowPathParameters()) {
+                assertEquals(Optional.of(path), preset.pathPipeline().validate(path));
+            } else {
+                assertEquals(UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED,
+                        assertRejected(preset.pathPipeline(), path, preset).getFailureType());
+            }
         }
 
         @ParameterizedTest(name = "{0}: {1}")

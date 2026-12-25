@@ -45,8 +45,9 @@ filter this repository cannot guarantee.
 | 27 | [An unresolvable Forwarded header contests every field it names](0027-An_unresolvable_Forwarded_header_contests_every_field_it_names.adoc) | Accepted |
 | 28 | [A dot-dot segment is traversal whichever side its separator stands on](0028-A_dot-dot_segment_is_traversal_whichever_side_its_separator_stands_on.adoc) | Accepted |
 | 29 | [A percent-encoded path separator is rejected in a URL path unless the preset admits it](0029-A_percent-encoded_path_separator_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc) | Accepted |
+| 30 | [A path parameter is rejected in a URL path unless the preset admits it](0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc) | Accepted |
 
-The highest allocated number is **29**. This table is written by hand and is not generated from
+The highest allocated number is **30**. This table is written by hand and is not generated from
 `doc/adr/`, so a rename, addition, or status change needs the matching edit here; treat the `.adoc`
 files as authoritative and update this table in the same change. The unit test
 `AdrIndexConsistencyTest` in `cui-http-core` checks the table against the records and fails the

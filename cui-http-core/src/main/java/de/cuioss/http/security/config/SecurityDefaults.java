@@ -309,6 +309,13 @@ public final class SecurityDefaults {
      * {@link SecurityConfiguration#withEncodedPathSeparators(boolean)} derives the other
      * policy.</p>
      *
+     * <p><strong>Path parameters are rejected.</strong> {@code allowPathParameters} is
+     * {@code false} here, as in {@link #DEFAULT_CONFIGURATION} and
+     * {@link #PARANOID_CONFIGURATION}: a {@code ;} in a URL path, literal or as {@code %3B}, is
+     * rejected with {@code MATRIX_PARAMETER_DETECTED}, because a Servlet-style back-end strips
+     * the parameter and then matches another path than the one validated here (ADR-0030).
+     * {@link SecurityConfiguration#withPathParameters(boolean)} derives the other policy.</p>
+     *
      * <p><strong>Why {@code caseSensitiveComparison} is {@code false} here.</strong>
      * Case-insensitive comparison lowercases both the input and the pattern set, so it matches a
      * superset of what case-sensitive comparison matches - enabling case sensitivity can only
@@ -330,6 +337,7 @@ public final class SecurityDefaults {
             false, false, false, // no null bytes, no control chars, no line breaks in parameter values
             false, // no percent-encoded line breaks in headers and cookies
             false, // no percent-encoded path separators in a URL path
+            false, // no path parameters (matrix parameters) in a URL path
             false, true, // no extended ASCII, normalize Unicode
             false, true, // case-insensitive comparison (detects a superset), fail on suspicious patterns
             false, false, // requireSecureCookies, requireHttpOnlyCookies (opt-in)
@@ -360,6 +368,13 @@ public final class SecurityDefaults {
      * encoded slash derives its configuration with
      * {@link SecurityConfiguration#withEncodedPathSeparators(boolean)
      * withEncodedPathSeparators(true)}.</p>
+     *
+     * <p><strong>Path parameters.</strong> {@code allowPathParameters} is {@code false}: a
+     * {@code ;} in a URL path, literal or as {@code %3B}, is rejected with
+     * {@code MATRIX_PARAMETER_DETECTED}, as Spring Security's {@code StrictHttpFirewall} does by
+     * default (ADR-0030). An API that addresses resources with matrix parameters derives its
+     * configuration with {@link SecurityConfiguration#withPathParameters(boolean)
+     * withPathParameters(true)}.</p>
      */
     public static final SecurityConfiguration DEFAULT_CONFIGURATION = SecurityConfiguration.builder().build();
 
@@ -423,6 +438,16 @@ public final class SecurityDefaults {
      * policy with {@link SecurityConfiguration#withEncodedPathSeparators(boolean)
      * withEncodedPathSeparators(false)}.</p>
      *
+     * <p><strong>Security callout - this is the only preset that accepts a path
+     * parameter.</strong> {@code allowPathParameters} is {@code true} here and {@code false} in
+     * every other preset (ADR-0030). A {@code ;} in a URL path, literal or as {@code %3B}, is
+     * accepted and returned as part of its segment: {@code /api;x=1/admin} comes back unchanged.
+     * A Servlet-style back-end strips the parameter and matches {@code /api/admin}, so no route
+     * or access decision may be taken on the returned path as written. A {@code ..} segment
+     * that carries a path parameter ({@code /..;/}) is still rejected as a traversal. Derive the
+     * other policy with {@link SecurityConfiguration#withPathParameters(boolean)
+     * withPathParameters(false)}.</p>
+     *
      * <p>Choose this preset only where that added compatibility is genuinely required; prefer
      * {@link #DEFAULT_CONFIGURATION} when it is not.</p>
      */
@@ -435,6 +460,7 @@ public final class SecurityDefaults {
             false, true, true, // no null bytes (never allowed), control chars, line breaks allowed in parameter values
             true, // percent-encoded line breaks allowed in headers and cookies
             true, // percent-encoded path separators allowed in a URL path, returned decoded
+            true, // path parameters (matrix parameters) allowed in a URL path
             true, false, // extended ASCII, no normalization
             false, false, // case-insensitive comparison, no suspicious-pattern failures
             false, false, // requireSecureCookies, requireHttpOnlyCookies (opt-in)
