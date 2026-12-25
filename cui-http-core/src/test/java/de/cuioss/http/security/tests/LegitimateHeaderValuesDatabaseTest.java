@@ -30,6 +30,8 @@ import org.junit.jupiter.params.provider.ArgumentsSource;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -85,5 +87,17 @@ class LegitimateHeaderValuesDatabaseTest {
     private static boolean startsWithScriptScheme(String value) {
         String parserView = value.replace("\t", "").stripLeading().toLowerCase(Locale.ROOT);
         return SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES.stream().anyMatch(parserView::startsWith);
+    }
+
+    @Test
+    @DisplayName("The database serves every declared entry")
+    void shouldServeEveryDeclaredEntry() {
+        Set<String> declared = AttackDatabaseEntries.declaredLegitimatePatterns(LegitimateHeaderValuesDatabase.class);
+        Set<String> served = new LegitimateHeaderValuesDatabase().streamTestCases().map(LegitimateTestCase::legitimatePattern)
+                .collect(Collectors.toSet());
+
+        assertAll(
+                () -> assertEquals(17, declared.size()),
+                () -> assertEquals(declared, served));
     }
 }

@@ -24,6 +24,7 @@ import de.cuioss.http.security.monitoring.SecurityEventCounter;
 import de.cuioss.http.security.pipeline.HTTPHeaderValidationPipeline;
 import de.cuioss.http.security.validation.HeaderNameFold;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ArgumentsSource;
 
@@ -72,5 +73,17 @@ class LegitimateHeaderNamesDatabaseTest {
         assertAll(name,
                 () -> assertFalse(foldedManaged.contains(HeaderNameFold.fold(name))),
                 () -> assertFalse(HeaderNameFold.isOtherSpellingOfAny(MANAGED, name)));
+    }
+
+    @Test
+    @DisplayName("The database serves every declared entry")
+    void shouldServeEveryDeclaredEntry() {
+        Set<String> declared = AttackDatabaseEntries.declaredLegitimatePatterns(LegitimateHeaderNamesDatabase.class);
+        Set<String> served = new LegitimateHeaderNamesDatabase().streamTestCases().map(LegitimateTestCase::legitimatePattern)
+                .collect(Collectors.toSet());
+
+        assertAll(
+                () -> assertEquals(11, declared.size()),
+                () -> assertEquals(declared, served));
     }
 }
