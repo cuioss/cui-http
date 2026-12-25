@@ -40,7 +40,28 @@ import java.util.*;
  *       header families ({@code X-Forwarded-*} and {@code X-Proxy*}) are both present and resolve
  *       to different values. It never promotes a family over the RFC 7239 {@code Forwarded} header
  *       and never applies when the families agree or when only one of them is present.</li>
+ *   <li>{@code managedFamilies} — the header families the front proxy overwrites or strips on
+ *       every request. It changes nothing the resolver reads or returns; it is the declaration
+ *       {@link #unmanagedHeaderNames()} answers from. See below.</li>
  * </ul>
+ *
+ * <h3 id="managed-families">Managed families — what the result rests on</h3>
+ * <p>A resolved value is trustworthy only for a header family the front proxy <em>manages</em>:
+ * one it overwrites, or strips, on every request. Appending is not enough. A proxy that only
+ * appends to a header forwards what the client wrote in front of its own entry, and some proxies
+ * can be made to drop the entry they append — a client that names the header in
+ * {@code Connection} has it removed as hop-by-hop by a hop that honors the listing — so that the
+ * proxy's entry never arrives. The resolver sees header values, not who wrote them, and cannot
+ * tell.</p>
+ * <p>The resolver reads all three families whatever is declared here, and its fail-closed rules
+ * stay as they are: a family the proxy does not manage, left in the request, can still contest a
+ * field and have it dropped. So declare the families the proxy tier manages, and remove the
+ * headers {@link #unmanagedHeaderNames()} names from every request <em>before</em> it is resolved
+ * and before it is forwarded. The names are in their
+ * {@link de.cuioss.http.security.validation.HeaderNameFold#fold(String) folded} form: compare them
+ * with the folded name of each incoming header, so that {@code X_Forwarded_For} is removed along
+ * with {@code X-Forwarded-For}. By default every family counts as managed and the set is
+ * empty.</p>
  *
  * <h3 id="trusted-range-composition">Composition rule — a trusted range must contain only proxies</h3>
  * <p>The client-IP chain walk consumes the forwarded chain right-to-left and <em>skips</em> every
@@ -73,6 +94,14 @@ import java.util.*;
  *
  * // Secure default — honors nothing:
  * ForwardedResolverConfig locked = ForwardedResolverConfig.secureDefault();
+ *
+ * // The ingress writes X-Forwarded-* only: name what it does not manage, and strip it.
+ * ForwardedResolverConfig xForwardedOnly = ForwardedResolverConfig.builder()
+ *     .managedFamilies(Set.of(ForwardedHeaderFamily.X_FORWARDED))
+ *     .build();
+ * Set<String> toStrip = xForwardedOnly.unmanagedHeaderNames();
+ * // [x-proxycontextpath, x-proxyhost, x-proxyport, x-proxyscheme, forwarded]
+ * headers.keySet().removeIf(name -> toStrip.contains(HeaderNameFold.fold(name)));
  * }</pre>
  *
  * <p>This class is immutable and thread-safe.</p>
@@ -111,6 +140,8 @@ public final class ForwardedResolverConfig {
     private final List<CidrRange> trustedProxyRanges;
     private final SecurityConfiguration securityConfig;
     private final DeFactoFamily deFactoPrecedence;
+    private final Set<ForwardedHeaderFamily> managedFamilies;
+    private final Set<String> unmanagedHeaderNames;
 
     private ForwardedResolverConfig(Builder builder) {
         this.trustAll = builder.trustAll;
@@ -119,6 +150,12 @@ public final class ForwardedResolverConfig {
         this.trustedProxyRanges = List.copyOf(builder.trustedProxyRanges);
         this.securityConfig = builder.securityConfig;
         this.deFactoPrecedence = builder.deFactoPrecedence;
+        this.managedFamilies = Collections.unmodifiableSet(EnumSet.copyOf(builder.managedFamilies));
+        Set<String> unmanaged = new LinkedHashSet<>();
+        for (ForwardedHeaderFamily family : EnumSet.complementOf(EnumSet.copyOf(builder.managedFamilies))) {
+            unmanaged.addAll(new TreeSet<>(family.headerNames()));
+        }
+        this.unmanagedHeaderNames = Collections.unmodifiableSet(unmanaged);
     }
 
     /**
@@ -145,7 +182,8 @@ public final class ForwardedResolverConfig {
     }
 
     /**
-     * @return the security configuration driving the header-value sanitization pipeline
+     * @return the security configuration driving the sanitization of a forwarded header value,
+     *         its length and character checks
      */
     public SecurityConfiguration securityConfig() {
         return securityConfig;
@@ -158,6 +196,39 @@ public final class ForwardedResolverConfig {
      */
     public DeFactoFamily deFactoPrecedence() {
         return deFactoPrecedence;
+    }
+
+    /**
+     * The header families the front proxy is declared to manage, that is, to overwrite or strip
+     * on every request. The declaration changes nothing the resolver reads or returns.
+     *
+     * @return the managed families as an unmodifiable set; never empty, defaults to every
+     *         {@link ForwardedHeaderFamily}
+     * @since 3.4
+     */
+    public Set<ForwardedHeaderFamily> managedFamilies() {
+        return managedFamilies;
+    }
+
+    /**
+     * The names of the forwarded headers the front proxy does <em>not</em> manage: every header
+     * of every {@link ForwardedHeaderFamily} that is not among the {@link #managedFamilies()}.
+     * A value in one of them was written by whoever sent the request, so remove these headers
+     * before the request is resolved and before it is forwarded.
+     *
+     * <p>Each name is in its
+     * {@link de.cuioss.http.security.validation.HeaderNameFold#fold(String) folded} form, so
+     * compare it with the folded name of an incoming header:
+     * {@code unmanagedHeaderNames().contains(HeaderNameFold.fold(name))} also finds
+     * {@code X_Forwarded_For}. The resolver itself does not apply this set — it reads all three
+     * families under every configuration.</p>
+     *
+     * @return the folded names of the unmanaged headers as an unmodifiable set, in the order of
+     *         the families and sorted within a family; empty when every family is managed
+     * @since 3.4
+     */
+    public Set<String> unmanagedHeaderNames() {
+        return unmanagedHeaderNames;
     }
 
     /**
@@ -231,6 +302,7 @@ public final class ForwardedResolverConfig {
         private List<CidrRange> trustedProxyRanges = List.of();
         private SecurityConfiguration securityConfig = SecurityConfiguration.defaults();
         private DeFactoFamily deFactoPrecedence = DeFactoFamily.X_FORWARDED;
+        private Set<ForwardedHeaderFamily> managedFamilies = EnumSet.allOf(ForwardedHeaderFamily.class);
 
         private Builder() {
         }
@@ -336,6 +408,36 @@ public final class ForwardedResolverConfig {
          */
         public Builder deFactoPrecedence(DeFactoFamily deFactoPrecedence) {
             this.deFactoPrecedence = Objects.requireNonNull(deFactoPrecedence, "deFactoPrecedence must not be null");
+            return this;
+        }
+
+        /**
+         * Declares the header families the front proxy manages: those it overwrites or strips on
+         * every request it forwards, so that no value a client wrote survives in them.
+         *
+         * <p>The declaration changes nothing the resolver reads or returns. It decides what
+         * {@link ForwardedResolverConfig#unmanagedHeaderNames()} answers: the headers of every
+         * other family, which the caller removes before resolving and forwarding. See the
+         * class-level <a href="#managed-families">managed families</a> section.</p>
+         *
+         * @param managedFamilies the families the front proxy overwrites or strips; at least one
+         * @return this builder
+         * @throws NullPointerException if {@code managedFamilies} or one of its elements is
+         *         {@code null}
+         * @throws IllegalArgumentException if {@code managedFamilies} is empty: a proxy tier that
+         *         manages no family leaves nothing for the resolver to rest a result on
+         * @since 3.4
+         */
+        public Builder managedFamilies(Set<ForwardedHeaderFamily> managedFamilies) {
+            Objects.requireNonNull(managedFamilies, "managedFamilies must not be null");
+            if (managedFamilies.isEmpty()) {
+                throw new IllegalArgumentException("managedFamilies must name at least one family");
+            }
+            Set<ForwardedHeaderFamily> copy = EnumSet.noneOf(ForwardedHeaderFamily.class);
+            for (ForwardedHeaderFamily family : managedFamilies) {
+                copy.add(Objects.requireNonNull(family, "managedFamilies must not contain null"));
+            }
+            this.managedFamilies = copy;
             return this;
         }
 

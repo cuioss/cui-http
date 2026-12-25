@@ -82,8 +82,9 @@
  * </ul>
  * <p>What it deliberately leaves off, so it must be opted into when required:</p>
  * <ul>
- *   <li>{@code failOnSuspiciousPatterns} is {@code false} - a value starting with a protocol
- *       handler scheme such as {@code javascript:} is allowed through silently</li>
+ *   <li>{@code failOnSuspiciousPatterns} is {@code false} - a path, parameter value or header
+ *       value starting with a protocol handler scheme such as {@code javascript:} is allowed
+ *       through silently</li>
  *   <li>{@code requireSecureCookies} and {@code requireHttpOnlyCookies} are {@code false}</li>
  *   <li>The header-name and content-type allow/block lists are empty, which means
  *       allow-all / block-none - and so are {@code blockedPathPatterns} and

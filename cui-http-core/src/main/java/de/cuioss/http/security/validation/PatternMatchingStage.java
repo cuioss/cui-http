@@ -46,6 +46,9 @@ import java.util.stream.Collectors;
  *       it admits them. It is rejected either way (ADR-0028)</li>
  *   <li><strong>Protocol Handler Schemes</strong> - Rejects a value that <em>starts with</em> a
  *       protocol handler such as {@code javascript:}; gated on {@code failOnSuspiciousPatterns}</li>
+ *   <li><strong>Script Schemes in a Header Value</strong> - Rejects a header value that
+ *       <em>starts with</em> {@code javascript:} or {@code vbscript:}; gated on
+ *       {@code failOnSuspiciousPatterns}</li>
  *   <li><strong>Blocked Path Patterns</strong> - Rejects a value carrying a blocked
  *       {@code /}-delimited path segment; gated on {@code blockedPathPatterns} being non-empty</li>
  *   <li><strong>Blocked Parameter Names</strong> - Rejects a parameter name equal to a blocked
@@ -57,12 +60,16 @@ import java.util.stream.Collectors;
  * seeding and its false-positive profile.</p>
  *
  * <h3>Supported Validation Types</h3>
- * <p>The pattern databases apply to {@link ValidationType#URL_PATH},
- * {@link ValidationType#PARAMETER_VALUE} and {@link ValidationType#PARAMETER_NAME} only. For every
- * other validation type - including {@link ValidationType#HEADER_NAME} and
- * {@link ValidationType#HEADER_VALUE} - this stage is an intentional pass-through: no pattern set
- * is selected, so the input is returned unchanged. Header components are therefore not covered by
- * this stage, and the header pipeline does not include it.</p>
+ * <p>The path and parameter databases apply to {@link ValidationType#URL_PATH},
+ * {@link ValidationType#PARAMETER_VALUE} and {@link ValidationType#PARAMETER_NAME}. For
+ * {@link ValidationType#HEADER_VALUE} exactly one check applies: the value must not start with one
+ * of the {@link SecurityDefaults#HEADER_VALUE_SCRIPT_SCHEMES}. That is the one pattern decidable
+ * from a header value alone (ADR-0015) - traversal sequences, the {@code data:} and {@code file:}
+ * schemes and every content block-list are not applied to it, because a {@code Referer} with a
+ * query string or a {@code Cookie} carries them legitimately. The header-value pipeline includes
+ * this stage for that check. For every other validation type - including
+ * {@link ValidationType#HEADER_NAME} - this stage is an intentional pass-through: no pattern set
+ * is selected, so the input is returned unchanged.</p>
  *
  * <h3>Design Principles</h3>
  * <ul>
@@ -128,7 +135,7 @@ import java.util.stream.Collectors;
  * <h3>Configuration Dependencies</h3>
  * <ul>
  *   <li><strong>failOnSuspiciousPatterns</strong> - Controls whether a protocol-handler scheme
- *       match rejects the input, and nothing else. When {@code false} a match is allowed through
+ *       match, or a script-scheme match in a header value, rejects the input, and nothing else. When {@code false} a match is allowed through
  *       <em>silently</em>: this stage does not log, count or otherwise report it.</li>
  *   <li><strong>blockedPathPatterns / blockedParameterNames</strong> - Each governs its own check
  *       and is enforced whenever the set is non-empty, independently of
@@ -284,6 +291,12 @@ ValidationType validationType) implements HttpSecurityValidator {
             toLowercaseSet(SecurityDefaults.PATH_TRAVERSAL_PATTERNS);
     private static final Set<String> PROTOCOL_HANDLER_SCHEMES_LOWERCASE =
             toLowercaseSet(SecurityDefaults.PROTOCOL_HANDLER_SCHEMES);
+    private static final Set<String> HEADER_VALUE_SCRIPT_SCHEMES_LOWERCASE =
+            toLowercaseSet(SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES);
+
+    /** The length of the longest script scheme: as many leading characters decide the check. */
+    private static final int MAX_SCRIPT_SCHEME_LENGTH = SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES.stream()
+            .mapToInt(String::length).max().orElse(0);
 
     private static Set<String> toLowercaseSet(Set<String> patterns) {
         return patterns.stream()
@@ -304,9 +317,10 @@ ValidationType validationType) implements HttpSecurityValidator {
      *
      * <p>Pattern selection is driven by the validation type: only {@link ValidationType#URL_PATH},
      * {@link ValidationType#PARAMETER_VALUE} and {@link ValidationType#PARAMETER_NAME} select a
-     * pattern set. For every other type - including {@link ValidationType#HEADER_NAME} and
-     * {@link ValidationType#HEADER_VALUE} - this method is an intentional pass-through that returns
-     * the input unchanged and never throws.</p>
+     * path or parameter pattern set, and {@link ValidationType#HEADER_VALUE} selects the script
+     * schemes alone. For every other type - including {@link ValidationType#HEADER_NAME} - this
+     * method is an intentional pass-through that returns the input unchanged and never
+     * throws.</p>
      *
      * @param value The input string to validate against attack patterns
      * @return The original input wrapped in Optional if validation passes, or Optional.empty() if input was null
@@ -315,7 +329,8 @@ ValidationType validationType) implements HttpSecurityValidator {
      *                                <li>PATH_TRAVERSAL_DETECTED - if path traversal patterns found</li>
      *                                <!-- XSS detection removed - application layer responsibility -->
      *                                <li>SUSPICIOUS_PATTERN_DETECTED - if the value starts with a
-     *                                    protocol handler scheme and {@code failOnSuspiciousPatterns}
+     *                                    protocol handler scheme (for a header value: a script
+     *                                    scheme) and {@code failOnSuspiciousPatterns}
      *                                    is enabled, or if a {@code /}-delimited segment matches the
      *                                    non-empty {@code blockedPathPatterns} list</li>
      *                                <li>SUSPICIOUS_PARAMETER_NAME - if a parameter name equals an
@@ -329,6 +344,13 @@ ValidationType validationType) implements HttpSecurityValidator {
             return Optional.empty();
         }
         if (value.isEmpty()) {
+            return Optional.of(value);
+        }
+        if (validationType == ValidationType.HEADER_VALUE) {
+            // The script schemes alone. A header value may be a URI, so only a scheme that names
+            // code to run is decidable from the value itself (ADR-0015). Decided on the leading
+            // characters, before any work on the whole value.
+            checkHeaderValueScriptScheme(value);
             return Optional.of(value);
         }
 
@@ -490,6 +512,66 @@ ValidationType validationType) implements HttpSecurityValidator {
                         .build();
             }
         }
+    }
+
+    /**
+     * Checks whether a header value starts with one of the
+     * {@link SecurityDefaults#HEADER_VALUE_SCRIPT_SCHEMES}.
+     *
+     * <p>The start is read as a URL parser reads it, as in
+     * {@link #checkProtocolHandlerSchemes(String, String)}: a header value keeps its leading spaces
+     * and tabs, and a tab inside the scheme does not break it for a browser. Only as many
+     * characters as the longest scheme has are collected, so no copy of the value is made; the
+     * scan itself passes every leading blank and every tab, CR and LF on its way, and so reads a
+     * value of blanks alone to its end. Nothing is read at all where the configuration does not
+     * fail on a match.</p>
+     *
+     * @param value The header value
+     * @throws UrlSecurityException if a script scheme is found and policy requires failure
+     */
+    private void checkHeaderValueScriptScheme(String value) {
+        if (!config.failOnSuspiciousPatterns()) {
+            // Not configured to fail - the match is permitted silently (see ADR-0006).
+            return;
+        }
+        String leading = leadingAsUrlParserWouldRead(value, MAX_SCRIPT_SCHEME_LENGTH);
+        Set<String> schemes = SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES;
+        if (!config.caseSensitiveComparison()) {
+            leading = leading.toLowerCase(Locale.ROOT);
+            schemes = HEADER_VALUE_SCRIPT_SCHEMES_LOWERCASE;
+        }
+        for (String scheme : schemes) {
+            if (leading.startsWith(scheme)) {
+                throw UrlSecurityException.builder()
+                        .failureType(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED)
+                        .validationType(validationType)
+                        .originalInput(value)
+                        .detail("Script scheme detected in header value: " + scheme)
+                        .build();
+            }
+        }
+    }
+
+    /**
+     * The first {@code limit} characters of {@link #asUrlParserWouldRead(String)}, without
+     * rendering the whole value: ASCII TAB, CR and LF are left out wherever they stand, and C0
+     * controls and spaces are skipped until the first other character.
+     *
+     * @param value the value to read
+     * @param limit the number of characters to return at most
+     * @return at most {@code limit} leading characters of the parser's view
+     */
+    private static String leadingAsUrlParserWouldRead(String value, int limit) {
+        StringBuilder leading = new StringBuilder(limit);
+        for (int i = 0; i < value.length() && leading.length() < limit; i++) {
+            char character = value.charAt(i);
+            boolean stripped = character == '\t' || character == '\r' || character == '\n';
+            boolean leadingBlank = leading.isEmpty() && character <= ' ';
+            if (!stripped && !leadingBlank) {
+                leading.append(character);
+            }
+        }
+        return leading.toString();
     }
 
     /**

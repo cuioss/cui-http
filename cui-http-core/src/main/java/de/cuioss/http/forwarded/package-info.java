@@ -42,6 +42,9 @@
  *       serialization back to proxy headers</li>
  *   <li>{@link de.cuioss.http.forwarded.ForwardedResolverConfig} - trust model and precedence
  *       configuration</li>
+ *   <li>{@link de.cuioss.http.forwarded.ForwardedHeaderFamily} - the three header families the
+ *       resolver reads, with the names of their headers; a configuration declares the families
+ *       the front proxy manages and names the headers of the others, to be stripped</li>
  * </ul>
  *
  * <h3>Secure by default</h3>

@@ -464,8 +464,9 @@ public final class CharacterValidationStage implements HttpSecurityValidator {
                 return true;
             }
             // Every other C0 control is rejected unconditionally in a header or cookie name or
-            // value. HTTPHeaderValidationPipeline composes only a length stage and this character
-            // stage (plus AllowBlockListStage for names) and no DecodingStage, and no pipeline
+            // value. HTTPHeaderValidationPipeline composes a length stage and this character
+            // stage (plus AllowBlockListStage for names and PatternMatchingStage for values,
+            // neither of which judges characters) and no DecodingStage, and no pipeline
             // composes a DecodingStage with a cookie type either, so this stage is the sole
             // character guard for both - there is no downstream re-check that could catch a
             // VT (0x0B) or FF (0x0C) that allowControlCharacters waved through here.

@@ -20,7 +20,7 @@ toc::[]
 == Overview
 
 Validation framework for HTTP components (paths, parameter names and values, headers, content types and cookies).
-Attack pattern detection (`PatternMatchingStage`) applies to URL paths and to parameter names and values; the header, content-type and cookie checks are length, character, allow/block-list and prefix rules.
+Attack pattern detection (`PatternMatchingStage`) applies to URL paths and to parameter names and values, and to header values with the one check that is decidable from a header value alone, a leading script scheme; the header-name, content-type and cookie checks are length, character, allow/block-list and prefix rules.
 No factory-built pipeline exists for request bodies; `DecodingStage`, `CharacterValidationStage` and `LengthValidationStage` can be constructed directly with `ValidationType.BODY` for their decoding, character and body-size checks, and semantic body content validation remains an application-layer responsibility.
 
 === Core Interface
@@ -103,7 +103,73 @@ CanonicalPath same = pipeline.validateDecodedPath("/files/a b%c|d/ü").orElseThr
 
 Validates HTTP header content, detecting header injection attacks and CRLF (Carriage Return Line Feed) injection attempts that could manipulate HTTP response headers.
 
+A header name passes the length check, the character check and the `allowedHeaderNames` /
+`blockedHeaderNames` lists. A header value passes the length check, the character check and the
+script-scheme check.
+
 See `de.cuioss.http.security.pipeline.HTTPHeaderValidationPipeline`.
+
+[#header-name-fold]
+==== Folded header names
+
+HTTP header names are case-insensitive, and many upstream stacks also read `_` and `-` as one
+character: CGI, WSGI and PHP hand `X_User_Id` to the application as the variable they build for
+`X-User-Id`. A component that manages a header under its exact name leaves the other spelling to
+the client. `de.cuioss.http.security.validation.HeaderNameFold` gives both spellings one form:
+
+* `fold(name)` returns the comparison form of a header name: the ASCII letters in lower case and
+  every `_` replaced by `-`. No other character changes. Characters outside ASCII are not
+  lowercased, so a look-alike such as the Kelvin sign `U+212A` does not fold to `k`.
+* `sameFolded(first, second)` answers whether two names have the same folded form.
+* `isOtherSpellingOfAny(managedNames, incomingName)` is the collision check. It answers `true`
+  when the incoming name folds to the form of a managed name and differs from it in more than
+  letter case, that is, where a `_` stands for a `-` or the other way round. A difference in
+  letter case alone is the managed name itself (RFC 9110, Section 5.1) and answers `false`.
+
+[source,java]
+----
+Set<String> managed = Set.of("X-User-Id", "X-Tenant");
+
+HeaderNameFold.fold("X_User_Id");                                // "x-user-id"
+HeaderNameFold.isOtherSpellingOfAny(managed, "X_User_Id");       // true: remove it
+HeaderNameFold.isOtherSpellingOfAny(managed, "x-user-id");       // false: the managed name
+HeaderNameFold.isOtherSpellingOfAny(managed, "X-User-Ident");    // false: another name
+----
+
+A gateway that sets `X-User-Id` itself removes every incoming header for which the collision
+check answers `true`, besides the header of the managed name. To match every spelling in one
+step, compare folded forms: fold each managed name once and look the folded incoming name up in
+that set.
+
+The `allowedHeaderNames` and `blockedHeaderNames` lists compare the folded name. A blocked
+`X-User-Id` also rejects `X_User_Id` and `x_user-id` with `INVALID_INPUT`, and `X-User-Ident`
+stays accepted. An allow-list that names `X-Request-Id` admits `X_Request_Id`, and the name is
+returned as it was sent. The fold is a comparison key and no validation: the header-name pipeline
+checks the characters of a name before it reads the lists.
+
+[#header-value-patterns]
+==== The script-scheme check of a header value
+
+The header-value pipeline runs `PatternMatchingStage` as its last stage. For a header value the
+stage has one check: a value that starts with one of
+`SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES`, `javascript:` or `vbscript:`, is rejected with
+`SUSPICIOUS_PATTERN_DETECTED` where `failOnSuspiciousPatterns` is set. `strict()` and `paranoid()`
+set it; `defaults()` and `lenient()` do not, and a match is then accepted without a log entry or a
+count
+(xref:adr/0006-PatternMatchingStage_does_not_observe_non-failing_suspicious-pattern_matches.adoc[ADR-0006]).
+The comparison ignores letter case unless `caseSensitiveComparison` is set, and the start of the
+value is read as a URL parser reads it, so leading spaces and tabs do not hide the scheme.
+
+The check is this narrow on purpose. A preset enforces a pattern only where the verdict is
+decidable from the HTTP component alone
+(xref:adr/0015-A_pattern_literal_enforced_by_a_named_preset_must_be_decidable_from_the_HTTP_component_alone.adoc[ADR-0015]),
+and a header value may be a URI, may quote one in a query string and may carry percent-encoded
+text. A `Referer` of `https://example.com/?next=javascript:alert(1)`, a `Cookie` with `..%2f` in
+a value, `text/javascript` and a `data:` or `file:` URI are therefore accepted under every
+preset. `javascript:` and `vbscript:` at the start of a value name code for a browser to run, and
+no request header takes such a URI as its value. The traversal patterns, the `data:` and `file:`
+schemes and the two content block-lists are not applied to a header value, and a header name is
+not pattern-checked at all.
 
 === URLParameterValidationPipeline
 
@@ -126,7 +192,8 @@ See `de.cuioss.http.security.pipeline.URLParameterNameValidationPipeline`.
 === ContentTypeValidationPipeline
 
 Validates the `Content-Type` header value — length, characters, then the configured allow/block
-lists of media types — with no decoding, normalization or pattern matching.
+lists of media types — with no decoding, normalization or pattern matching. The media types are
+compared without regard to letter case; the header-name fold does not apply to them.
 
 See `de.cuioss.http.security.pipeline.ContentTypeValidationPipeline`.
 
@@ -148,10 +215,14 @@ The stages live in `de.cuioss.http.security.validation`
 * `CharacterValidationStage` - Invalid and dangerous character detection, including rejection of
   Unicode combining marks (classified by general category, all combining blocks)
 * `LengthValidationStage` - Length limit enforcement to prevent buffer overflow attacks
-* `PatternMatchingStage` - Attack pattern detection using configured security rules
+* `PatternMatchingStage` - Attack pattern detection using configured security rules; for a header
+  value, the script-scheme check alone
 * `PathParameterPolicyStage` - Path-parameter policy for URL paths: rejects a `;` in the decoded
   path unless `allowPathParameters` admits it; applied by the URL-path pipeline behind its stages
-* `AllowBlockListStage` - Case-insensitive allow and block lists for header names and content types
+* `AllowBlockListStage` - Case-insensitive allow and block lists for header names and content
+  types; header names are compared in their folded form, with `_` read as `-`
+* `HeaderNameFold` - The header-name fold and the collision check for managed header names; a
+  utility, not a stage
 * `CookiePrefixValidationStage` - RFC 6265bis `__Host-` / `__Secure-` prefix rules; standalone,
   invoked via `validateCookie(Cookie)` rather than as part of a factory-built pipeline
 * `RequestCollectionValidator` - Request-level parameter, header and cookie count limits, which a
@@ -183,7 +254,7 @@ The stages live in `de.cuioss.http.security.validation`
   that was validated; in a parameter name or value a semicolon keeps its rules
 * Extended ASCII: blocked in every pipeline (`allowExtendedAscii` defaults to `false`); a directly constructed BODY stage admits 160-255
 * Unicode normalization: enabled
-* Protocol-handler scheme check: off (`failOnSuspiciousPatterns` defaults to `false`; `strict()` enables it)
+* Protocol-handler scheme check of URL paths and parameter values, and script-scheme check of header values: off (`failOnSuspiciousPatterns` defaults to `false`; `strict()` and `paranoid()` enable it)
 
 See the link:http-security/configuration.adoc[Configuration Reference] for every enforced setting,
 its default across the four presets — `lenient()`, `defaults()`, `strict()` and `paranoid()` — and

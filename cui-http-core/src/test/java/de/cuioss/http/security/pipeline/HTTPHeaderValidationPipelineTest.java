@@ -65,7 +65,7 @@ class HTTPHeaderValidationPipelineTest {
             HTTPHeaderValidationPipeline pipeline = new HTTPHeaderValidationPipeline(config, eventCounter, ValidationType.HEADER_VALUE);
 
             assertEquals(ValidationType.HEADER_VALUE, pipeline.getValidationType());
-            assertEquals(2, pipeline.getStages().size());
+            assertEquals(3, pipeline.getStages().size());
             assertSame(eventCounter, pipeline.getEventCounter());
         }
 
@@ -323,10 +323,11 @@ class HTTPHeaderValidationPipelineTest {
             HTTPHeaderValidationPipeline pipeline = new HTTPHeaderValidationPipeline(config, eventCounter, ValidationType.HEADER_VALUE);
 
             var stages = pipeline.getStages();
-            assertEquals(2, stages.size());
+            assertEquals(3, stages.size());
 
             assertTrue(stages.getFirst().getClass().getSimpleName().contains("Length"));
             assertTrue(stages.get(1).getClass().getSimpleName().contains("Character"));
+            assertTrue(stages.get(2).getClass().getSimpleName().contains("PatternMatching"));
         }
 
         @Test

@@ -63,6 +63,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -415,9 +416,25 @@ class AllGeneratorsIntegrationTest {
                         always(Verdict.ACCEPTED), through(AllGeneratorsIntegrationTest::headerNamePipeline)),
                 strings(ValidHTTPHeaderValueGenerator.class, ValidHTTPHeaderValueGenerator::new, DRAWS,
                         Map.of("bearer-token", value -> value.startsWith("Bearer "),
-                                "origin", value -> value.startsWith("http"),
-                                "connection", "close"::equals),
+                                "origin", value -> value.startsWith("http") && !value.contains("?"),
+                                "connection", "close"::equals,
+                                "accept", value -> value.contains("*/*;q="),
+                                "cookie", value -> value.startsWith("sessionid="),
+                                "referer", value -> value.startsWith("https://") && value.contains("?")),
                         always(Verdict.ACCEPTED), through(AllGeneratorsIntegrationTest::headerValuePipeline)),
+                strings(HeaderNameSpellingAttackGenerator.class, HeaderNameSpellingAttackGenerator::new, DRAWS,
+                        Map.of("all-underscores", value -> !value.contains("-"),
+                                "mixed-separators", value -> value.contains("-"),
+                                "lower-case", value -> value.equals(value.toLowerCase(Locale.ROOT)),
+                                "upper-case", value -> value.equals(value.toUpperCase(Locale.ROOT))),
+                        always(Verdict.REJECTED),
+                        through(AllGeneratorsIntegrationTest::managedNameBlockingHeaderNamePipeline)),
+                strings(HeaderValueScriptSchemeAttackGenerator.class, HeaderValueScriptSchemeAttackGenerator::new,
+                        DRAWS,
+                        Map.of("javascript", value -> value.strip().toLowerCase(Locale.ROOT).startsWith("javascript:"),
+                                "vbscript", value -> value.strip().toLowerCase(Locale.ROOT).startsWith("vbscript:"),
+                                "leading-whitespace", value -> !value.equals(value.strip())),
+                        always(Verdict.REJECTED), through(AllGeneratorsIntegrationTest::strictHeaderValuePipeline)),
                 strings(HttpRequestSmugglingAttackGenerator.class, HttpRequestSmugglingAttackGenerator::new, DRAWS,
                         Map.of("header-shaped", AllGeneratorsIntegrationTest::carriesRawLineBreak,
                                 "query-shaped", value -> !carriesRawLineBreak(value) && value.contains("%0d%0a")),
@@ -827,6 +844,20 @@ class AllGeneratorsIntegrationTest {
     private static HttpSecurityValidator headerNamePipeline() {
         return new HTTPHeaderValidationPipeline(SecurityConfiguration.defaults(), new SecurityEventCounter(),
                 ValidationType.HEADER_NAME);
+    }
+
+    /** A header-name route whose block-list names the headers the spelling generator spells. */
+    private static HttpSecurityValidator managedNameBlockingHeaderNamePipeline() {
+        return new HTTPHeaderValidationPipeline(
+                SecurityConfiguration.builder()
+                        .blockedHeaderNames(HeaderNameSpellingAttackGenerator.managedHeaderNames()).build(),
+                new SecurityEventCounter(), ValidationType.HEADER_NAME);
+    }
+
+    /** The header-value route of the preset that enforces the script-scheme check. */
+    private static HttpSecurityValidator strictHeaderValuePipeline() {
+        return new HTTPHeaderValidationPipeline(SecurityConfiguration.strict(), new SecurityEventCounter(),
+                ValidationType.HEADER_VALUE);
     }
 
     private static HttpSecurityValidator headerValuePipeline() {

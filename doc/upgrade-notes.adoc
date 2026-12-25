@@ -57,6 +57,17 @@ it, after a redirect was followed and expects the request to go on
 validate with `strict()`, `paranoid()`, `defaults()` or a builder configuration
 |`withPathParameters(true)`; `lenient()` admits them already
 
+|xref:#u34-header-name-fold[The header-name lists match `_` and `-` as one character]
+|applications that set `allowedHeaderNames` or `blockedHeaderNames` and receive a header whose
+name differs from an entry only in `_` and `-`
+|not possible; the lists cannot tell the two spellings apart
+
+|xref:#u34-header-script-scheme[A header value that starts with `javascript:` or `vbscript:` is rejected by `strict()` and `paranoid()`]
+|applications that validate header values with `strict()`,
+`paranoid()` or a configuration that sets `failOnSuspiciousPatterns`
+|`failOnSuspiciousPatterns(false)`, which also switches the scheme check of URL paths and
+parameter values off
+
 |xref:#u34-api[`SecurityConfiguration` and `UrlSecurityFailureType` gained members]
 |code that calls the `SecurityConfiguration` record constructor or switches exhaustively over
 `UrlSecurityFailureType`
@@ -80,6 +91,105 @@ replaces code an application may have written itself:
 `URLPathValidationPipeline.validateWirePath(String)` and `validateDecodedPath(String)` return a
 `CanonicalPath` with the decoded path and the wire form to forward. See
 xref:security-readme.adoc#canonical-path[Decoded form and wire form of a path].
+
+Three further additions break nothing. `HeaderNameFold` folds a header name to the form in which
+`X_User_Id` and `X-User-Id` are one name, and answers whether an incoming name is another spelling
+of a managed one (xref:security-readme.adoc#header-name-fold[Folded header names]).
+`ForwardedResolverConfig.Builder.managedFamilies(...)` declares the forwarded-header families the
+front proxy overwrites or strips, and `ForwardedResolverConfig.unmanagedHeaderNames()` names the
+headers of all the others, for the caller to remove
+(xref:forwarded-header-resolution.adoc#managed-families[Managed families]). By default every family
+counts as managed and the set is empty. `SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES` holds the
+two schemes of the header-value check.
+
+[#u34-header-name-fold]
+=== The header-name lists match `_` and `-` as one character
+
+*Change.* `allowedHeaderNames` and `blockedHeaderNames` are compared with the folded header name:
+the ASCII letters in lower case, and `_` read as `-`. In 3.3 the comparison ignored letter case
+only. A blocked `X-User-Id` now also rejects `X_User_Id` and `x_user-id`, and an allow-list that
+names `X-Request-Id` now also admits `X_Request_Id`. An entry is folded the same way, so
+`X_User_Id` and `X-User-Id` are one entry. The rejection is `INVALID_INPUT`, as before, and an
+accepted name is returned as it was sent.
+
+Only ASCII letters are lowercased. A name that differs from an entry in a non-ASCII letter, such
+as the Kelvin sign `U+212A` for `K`, matched the entry in 3.3 when `AllowBlockListStage` was used
+on its own, and no longer does. In the header-name pipeline such a name is rejected by the
+character check before the lists are read, in 3.3 and now.
+
+The content-type lists are unchanged.
+
+*Who is affected.*
+
+* Applications that block the underscore spelling on its own, for example
+  `blockedHeaderNames = {X_User_Id}` to keep a client from sending it beside the `X-User-Id` a
+  proxy sets. In 3.3 that entry left `X-User-Id` alone; now it rejects `X-User-Id` as well.
+* Applications whose block-list is meant to leave the underscore spelling of a blocked name
+  alone, and applications whose allow-list is meant to reject the underscore spelling of an
+  allowed name.
+
+*What to do.* An application that blocked the underscore spelling on its own removes that entry
+and takes out the client's spelling itself, with
+`HeaderNameFold.isOtherSpellingOfAny(managedNames, name)`, which answers `true` for `X_User_Id`
+and `false` for the managed `X-User-Id`. Nothing is to do where the lists guard an upstream that reads `_` and `-` as one character,
+as CGI, WSGI and PHP do: the lists now cover both spellings. An application that must tell the
+two spellings apart compares the names itself; the lists cannot.
+
+*Reference.* https://github.com/cuioss/cui-http/pull/336[#336],
+xref:security-readme.adoc#header-name-fold[Folded header names].
+
+[#u34-header-script-scheme]
+=== A header value that starts with `javascript:` or `vbscript:` is rejected by `strict()` and `paranoid()`
+
+*Change.* The header-value pipeline runs `PatternMatchingStage` behind its length and character
+checks. For a header value the stage has one check: where `failOnSuspiciousPatterns` is set, a
+value that starts with `javascript:` or `vbscript:` is rejected with
+`SUSPICIOUS_PATTERN_DETECTED`. The comparison ignores letter case unless
+`caseSensitiveComparison` is set, which no preset does, and leading spaces and tabs do not hide the
+scheme. `strict()` and `paranoid()` set the flag; `defaults()` and `lenient()` do
+not, and accept such a value as in 3.3.
+
+.Header values under `strict()` and `paranoid()`
+[cols="3,1,1",options="header"]
+|===
+|Header value |3.3 |3.4
+
+|`javascript:alert(1)`, `JavaScript:alert(1)`, `vbscript:msgbox(1)`
+|accepted
+|rejected
+
+|`javascript:alert(1)` behind leading spaces or tabs
+|accepted
+|rejected
+
+|`https://example.com/?next=javascript:alert(1)`, `text/javascript`
+|accepted
+|accepted
+
+|`data:image/png;base64,...`, `file:///srv/export.csv`
+|accepted
+|accepted
+|===
+
+Nothing else of the path and parameter checks applies to a header value: a `Referer` with `../`
+in its query string and a `Cookie` with a percent-encoded sequence are accepted as before.
+
+The forwarded-header resolver does not run this check: it sanitizes a forwarded value with the
+length and character checks alone, as in 3.3, so no forwarded resolution changes
+(xref:forwarded-header-resolution.adoc#_configuring_the_sanitization[Configuring the sanitization]).
+
+`ContentTypeValidationPipeline` is unchanged and runs no pattern check.
+
+*Who is affected.* Applications that validate header values with `strict()`, `paranoid()` or a
+configuration that sets `failOnSuspiciousPatterns`, and that receive such a value as legitimate
+content.
+
+*What to do.* Nothing for the standard request headers; none of them takes a script URI as its
+value. An application-defined header that does carry one is validated with a configuration that
+leaves `failOnSuspiciousPatterns` unset.
+
+*Reference.* https://github.com/cuioss/cui-http/pull/336[#336],
+xref:adr/0015-A_pattern_literal_enforced_by_a_named_preset_must_be_decidable_from_the_HTTP_component_alone.adoc[ADR-0015].
 
 [#u34-path-parameter]
 === A `;` in a URL path is rejected

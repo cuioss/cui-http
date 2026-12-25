@@ -18,7 +18,6 @@ package de.cuioss.http.forwarded;
 import de.cuioss.http.security.core.HttpSecurityValidator;
 import de.cuioss.http.security.exceptions.UrlSecurityException;
 import de.cuioss.http.security.monitoring.SecurityEventCounter;
-import de.cuioss.http.security.pipeline.PipelineFactory;
 import de.cuioss.tools.logging.CuiLogger;
 import org.jspecify.annotations.Nullable;
 
@@ -36,7 +35,7 @@ import static de.cuioss.http.forwarded.ForwardedHeaderNames.*;
  * {@link ResolvedForwarding}.
  *
  * <p>For each field the resolver: (1) selects the raw value by header precedence, (2) sanitizes it
- * through the existing {@link de.cuioss.http.security} header-value pipeline (rejecting over-length
+ * through the length and character stages of a {@link de.cuioss.http.security} header value (rejecting over-length
  * input, NUL, other control characters including CR/LF, and — when so configured — extended ASCII),
  * (3) applies field-specific normalization and injection guards, and (4) honors it only when the
  * configured trust model permits. A value that fails sanitization is dropped and logged; a value
@@ -69,6 +68,21 @@ import static de.cuioss.http.forwarded.ForwardedHeaderNames.*;
  * its headers. Prefer it wherever the transport exposes the remote address; the network controls
  * above remain worth having as defence in depth, but are no longer the only thing standing between
  * a direct connection and a forged chain.</p>
+ *
+ * <h3 id="managed-family-precondition">Security precondition — the front proxy manages the
+ * family</h3>
+ * <p><strong>The result is trustworthy only when the front proxy overwrites or strips the header
+ * family it is resolved from.</strong> Being reached through a trusted proxy is not enough: the
+ * resolver reads header values and cannot see who wrote them. A proxy that only appends forwards
+ * the client's own entries in front of its own, and some proxies let a client suppress the
+ * appended header altogether — a header the client names in {@code Connection} is removed as
+ * hop-by-hop by a hop that honors the listing — so that the proxy's entry never arrives. Declare the families
+ * the proxy tier manages with {@link ForwardedResolverConfig.Builder#managedFamilies(Set)}, and
+ * remove the headers {@link ForwardedResolverConfig#unmanagedHeaderNames()} names — compared by
+ * their folded name, so that {@code X_Forwarded_For} goes with {@code X-Forwarded-For} — before
+ * the request is resolved and before it is forwarded. The resolver itself reads all three families
+ * under every configuration; a family left in the request can still contest a field and have it
+ * dropped.</p>
  *
  * <h3>Precedence</h3>
  * <ul>
@@ -245,7 +259,7 @@ public final class ForwardedHeaderResolver {
     public ForwardedHeaderResolver(ForwardedResolverConfig config, SecurityEventCounter counter) {
         this.config = Objects.requireNonNull(config, "config must not be null");
         Objects.requireNonNull(counter, "counter must not be null");
-        this.headerValueValidator = PipelineFactory.createHeaderValuePipeline(config.securityConfig(), counter);
+        this.headerValueValidator = new ForwardedValueSanitizer(config.securityConfig(), counter);
     }
 
     /**
@@ -961,7 +975,7 @@ public final class ForwardedHeaderResolver {
     }
 
     /**
-     * Runs a raw header value through the security header-value pipeline. Returns the sanitized
+     * Runs a raw header value through the length and character stages of a header value. Returns the sanitized
      * value, or empty when the value is absent/blank or fails sanitization (logged).
      */
     private Optional<String> sanitize(String headerName, @Nullable String raw) {

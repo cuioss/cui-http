@@ -16,10 +16,13 @@
 package de.cuioss.http.security.tests;
 
 import de.cuioss.http.security.database.AttackTestCase;
+import de.cuioss.http.security.database.LegitimateTestCase;
 import org.junit.jupiter.params.provider.Arguments;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -44,6 +47,30 @@ final class AttackDatabaseEntries {
                 .filter(field -> Modifier.isStatic(field.getModifiers()))
                 .filter(field -> field.getType() == AttackTestCase.class)
                 .map(AttackDatabaseEntries::toNameAndPayload);
+    }
+
+    /**
+     * The patterns of every declared {@code public static LegitimateTestCase} constant of a
+     * legitimate-pattern database, for the test that the database serves exactly these.
+     *
+     * @param databaseClass the database class
+     * @return the legitimate patterns of its declared constants
+     */
+    static Set<String> declaredLegitimatePatterns(Class<?> databaseClass) {
+        return Stream.of(databaseClass.getDeclaredFields())
+                .filter(field -> Modifier.isPublic(field.getModifiers()))
+                .filter(field -> Modifier.isStatic(field.getModifiers()))
+                .filter(field -> field.getType() == LegitimateTestCase.class)
+                .map(AttackDatabaseEntries::toLegitimatePattern)
+                .collect(Collectors.toSet());
+    }
+
+    private static String toLegitimatePattern(Field field) {
+        try {
+            return ((LegitimateTestCase) field.get(null)).legitimatePattern();
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Cannot read " + field.getName(), e);
+        }
     }
 
     private static Arguments toNameAndPayload(Field field) {

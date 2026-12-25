@@ -326,7 +326,7 @@ The cui-http library provides HTTP **component** validation (headers, paths, par
 
 * **HTTP Component Syntax Validation:** Validating individual headers, paths, parameters for malicious patterns
 * **Injection Attack Detection:** CRLF injection, header injection, control characters
-* **Pattern Matching:** Detecting attack patterns in URL path and parameter values. This stage does **not** apply to header components — the header pipeline excludes it (see below).
+* **Pattern Matching:** Detecting attack patterns in URL path and parameter values. For header components the stage applies one check, to header values only (see below).
 * **Test Coverage:** Comprehensive test suite demonstrating attack pattern detection
 
 ==== Infrastructure Scope (Outside Library)
@@ -585,12 +585,12 @@ All request smuggling patterns are tested using parameterized tests with generat
 * link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/CharacterValidationConstants.java[CharacterValidationConstants] - RFC 7230 `tchar` token set for header names
 * Comprehensive test coverage (1,978 invocations across HttpRequestSmugglingAttackTest and HttpHeaderInjectionAttackTest, counted as described under Test Coverage above)
 
-NOTE: `PatternMatchingStage` is deliberately **not** part of the header pipeline. Its pattern
-databases are path- and parameter-semantic, and it was a verified pass-through for `HEADER_NAME`
-and `HEADER_VALUE`; it is therefore excluded from `HTTPHeaderValidationPipeline` rather than wired
-in as a no-op. Header-smuggling defence at this layer comes from the RFC 7230 `tchar` token set
-(header names), `CharacterValidationStage` (CRLF and control characters), and the length and
-allow/block-list stages.
+NOTE: `PatternMatchingStage` contributes nothing to header-smuggling defence. Its pattern
+databases are path- and parameter-semantic; for `HEADER_VALUE` it applies one check, a leading
+script scheme under `failOnSuspiciousPatterns`, and for `HEADER_NAME` it is a pass-through and is
+not wired into the pipeline. Header-smuggling defence at this layer comes from the RFC 7230 `tchar`
+token set (header names), `CharacterValidationStage` (CRLF and control characters), and the length
+and allow/block-list stages, whose header-name lists read `_` and `-` as one character.
 
 **Infrastructure-Level Protection (Required):**
 

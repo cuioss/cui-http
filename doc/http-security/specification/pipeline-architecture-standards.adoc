@@ -96,18 +96,20 @@ exists. Host, authority and IPv6 validation are not provided by this library.
 
 === HTTPHeaderValidationPipeline - Header Injection Attacks
 
-**Purpose**: Validates HTTP header names and values. Headers are not percent-decoded and carry no path semantics, so the pipeline is deliberately short: `LengthValidationStage` then `CharacterValidationStage`, plus an `AllowBlockListStage` for `HEADER_NAME` only.
+**Purpose**: Validates HTTP header names and values. Headers are not percent-decoded and carry no path semantics, so the pipeline is deliberately short: `LengthValidationStage` then `CharacterValidationStage`, then an `AllowBlockListStage` for `HEADER_NAME` and a `PatternMatchingStage` for `HEADER_VALUE`. The lists compare the folded header name, in which `_` and `-` are one character. The pattern stage applies one check to a header value: a leading `javascript:` or `vbscript:` is rejected where `failOnSuspiciousPatterns` is set.
 
 **Use When**:
 
 * The pattern targets a header name or header value
 * CRLF / header-injection and response-splitting payloads
 * Header names that must be constrained to the RFC 7230 `token` grammar or to an explicit allow/block list
+* Underscore spellings of a listed header name (`X_User_Id` for `X-User-Id`)
+* A header value that is a script URI
 
 **Current Implementations**:
 
 * ✅ `HTTPHeaderValidationPipelineTest` - Header pipeline behaviour
-* ✅ `HeaderAndContentTypeEnforcementRegressionTest` - Header-name allow/block-list enforcement
+* ✅ `HeaderAndContentTypeEnforcementRegressionTest` - Header-name allow/block-list enforcement, folded names and the header-value script-scheme check
 * ✅ `PipelineFactoryTest` - Factory construction and stage composition
 
 **Attack Pattern Examples**:
@@ -117,6 +119,8 @@ exists. Host, authority and IPv6 validation are not provided by this library.
 "Bearer\r\nX-Injected: true"
 "X-Forwarded-For: 127.0.0.1\nX-Admin: true"
 "Set-Cookie: session=abc\r\n\r\n<html>"
+"X_User_Id"                  // header name, against a blocked X-User-Id
+"javascript:alert(1)"        // header value, under strict()
 ----
 
 === ContentTypeValidationPipeline - Content-Type Length, Characters and Allow/Block Lists

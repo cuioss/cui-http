@@ -537,6 +537,9 @@ public class SecurityConfigurationBuilder {
      * Sets whether to fail when a URL path or parameter value starts with one of the
      * {@link de.cuioss.http.security.config.SecurityDefaults#PROTOCOL_HANDLER_SCHEMES}.
      *
+     * <p>For a header value the flag governs the same check with a smaller set: a value that starts
+     * with one of the {@link SecurityDefaults#HEADER_VALUE_SCRIPT_SCHEMES} is rejected.</p>
+     *
      * <p>That structural scheme check is this flag's entire scope. The application-layer content
      * judgement - sensitive filesystem paths and suspicious parameter names - is governed by
      * {@link #blockedPathPatterns(Set)} and {@link #blockedParameterNames(Set)}, each gated on its
@@ -642,7 +645,9 @@ public class SecurityConfigurationBuilder {
 
     /**
      * Sets the case-insensitive allow-list of header names. An empty set (the default) means
-     * allow-all. Enforced by {@code AllowBlockListStage} in the header-name pipeline.
+     * allow-all. Names are compared in their folded form, in which {@code _} and {@code -} are one
+     * character, so an allowed {@code X-Request-Id} also admits {@code X_Request_Id}. Enforced by
+     * {@code AllowBlockListStage} in the header-name pipeline.
      *
      * @param headerNames allowed header names (null is treated as empty)
      * @return This builder for method chaining
@@ -654,7 +659,9 @@ public class SecurityConfigurationBuilder {
 
     /**
      * Sets the case-insensitive block-list of header names (takes precedence over the allow-list).
-     * Enforced by {@code AllowBlockListStage} in the header-name pipeline.
+     * Names are compared in their folded form, in which {@code _} and {@code -} are one character,
+     * so a blocked {@code X-User-Id} also blocks {@code X_User_Id}. Enforced by
+     * {@code AllowBlockListStage} in the header-name pipeline.
      *
      * @param headerNames blocked header names (null is treated as empty)
      * @return This builder for method chaining

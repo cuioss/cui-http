@@ -32,12 +32,17 @@ import java.util.Locale;
  *
  * <p>Provides common header value examples for testing validation including:
  * Authorization tokens, Content-Type, Accept headers, Cache-Control, User-Agent,
- * and various HTTP standard header values.</p>
+ * Cookie pairs, a Referer with a query string, and various HTTP standard header values.</p>
+ *
+ * <p>Every value is legitimate under every preset: it stays within the strict header-value
+ * length limit, uses visible ASCII and spaces only, and never starts with a script scheme, so
+ * {@code strict()}, {@code paranoid()}, {@code lenient()} and {@code defaults()} all accept
+ * it.</p>
  */
 public class ValidHTTPHeaderValueGenerator implements TypedGenerator<String> {
 
     // Core generation parameters - all seed-based, no internal state
-    private final TypedGenerator<Integer> headerTypeSelector = Generators.integers(1, 9);
+    private final TypedGenerator<Integer> headerTypeSelector = Generators.integers(1, 12);
     private final TypedGenerator<Integer> contentTypeSelector = Generators.integers(1, 4);
     private final TypedGenerator<Integer> charsetSelector = Generators.integers(1, 4);
     private final TypedGenerator<Integer> encodingSelector = Generators.integers(1, 4);
@@ -55,6 +60,12 @@ public class ValidHTTPHeaderValueGenerator implements TypedGenerator<String> {
     private final TypedGenerator<String> tokenGenerator = Generators.letterStrings(32, 64);
     private final TypedGenerator<String> credentialsGenerator = Generators.letterStrings(16, 32);
     private final TypedGenerator<Integer> browserVersionGenerator = Generators.integers(80, 120);
+    private final TypedGenerator<Integer> mediaRangeSelector = Generators.integers(1, 4);
+    private final TypedGenerator<Integer> cookieNameSelector = Generators.integers(1, 4);
+    private final TypedGenerator<Integer> refererPathSelector = Generators.integers(1, 3);
+    private final TypedGenerator<Integer> queryKeySelector = Generators.integers(1, 4);
+    private final TypedGenerator<Integer> pairCountSelector = Generators.integers(1, 3);
+    private final TypedGenerator<String> pairValueGenerator = Generators.letterStrings(4, 16);
 
     @Override
     public String next() {
@@ -68,6 +79,9 @@ public class ValidHTTPHeaderValueGenerator implements TypedGenerator<String> {
             case 7 -> generateConnectionValue();
             case 8 -> generateOriginValue();
             case 9 -> generateForwardedForValue();
+            case 10 -> generateAcceptValue();
+            case 11 -> generateCookieValue();
+            case 12 -> generateRefererValue();
             default -> generateContentTypeValue();
         };
     }
@@ -287,6 +301,86 @@ public class ValidHTTPHeaderValueGenerator implements TypedGenerator<String> {
             case 4 -> "127.0.0.1";
             default -> "192.168.1.1";
         };
+    }
+
+    /**
+     * Produces an {@code Accept} value: one or two media ranges, the second with a quality value,
+     * closed by the wildcard range with a quality value of its own.
+     */
+    private String generateAcceptValue() {
+        StringBuilder accept = new StringBuilder(generateMediaRange());
+        if (contextSelector.next()) {
+            accept.append(", ").append(generateMediaRange()).append(";q=").append(formatQuality(qualityValues.next()));
+        }
+        return accept.append(", */*;q=").append(formatQuality(qualityValues.next())).toString();
+    }
+
+    private String generateMediaRange() {
+        return switch (mediaRangeSelector.next()) {
+            case 1 -> "text/html";
+            case 2 -> "application/xhtml+xml";
+            case 3 -> "application/json";
+            case 4 -> "image/*";
+            default -> "text/html";
+        };
+    }
+
+    /**
+     * Produces a {@code Cookie} value: one to three {@code name=value} pairs joined by
+     * {@code "; "}.
+     */
+    private String generateCookieValue() {
+        StringBuilder cookie = new StringBuilder(generateCookiePair());
+        int pairs = pairCountSelector.next();
+        for (int i = 1; i < pairs; i++) {
+            cookie.append("; ").append(generateCookiePair());
+        }
+        return cookie.toString();
+    }
+
+    private String generateCookiePair() {
+        String name = switch (cookieNameSelector.next()) {
+            case 1 -> "sessionid";
+            case 2 -> "theme";
+            case 3 -> "lang";
+            case 4 -> "csrftoken";
+            default -> "sessionid";
+        };
+        return name + "=" + pairValueGenerator.next();
+    }
+
+    /**
+     * Produces a {@code Referer} value with a query string: an {@code https} URL with a path and
+     * one to three {@code key=value} parameters joined by {@code &}.
+     */
+    private String generateRefererValue() {
+        StringBuilder referer = new StringBuilder("https://").append(generateOriginHost())
+                .append(generateRefererPath()).append('?').append(generateQueryPair());
+        int pairs = pairCountSelector.next();
+        for (int i = 1; i < pairs; i++) {
+            referer.append('&').append(generateQueryPair());
+        }
+        return referer.toString();
+    }
+
+    private String generateRefererPath() {
+        return switch (refererPathSelector.next()) {
+            case 1 -> "/search";
+            case 2 -> "/products/list";
+            case 3 -> "/docs/guide";
+            default -> "/search";
+        };
+    }
+
+    private String generateQueryPair() {
+        String key = switch (queryKeySelector.next()) {
+            case 1 -> "q";
+            case 2 -> "page";
+            case 3 -> "lang";
+            case 4 -> "ref";
+            default -> "q";
+        };
+        return key + "=" + pairValueGenerator.next();
     }
 
     @Override

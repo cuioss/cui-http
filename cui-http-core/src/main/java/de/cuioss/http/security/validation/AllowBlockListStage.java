@@ -43,6 +43,13 @@ import java.util.regex.Pattern;
  *   <li><strong>Empty allow-list = allow-all</strong> - an empty allow-list imposes no restriction
  *       (it does <em>not</em> deny-all); a non-empty allow-list rejects any value not in it.</li>
  *   <li><strong>Case-insensitive</strong> - comparison is done on the lowercased value.</li>
+ *   <li><strong>Header names are compared in their folded form</strong> - a stage for
+ *       {@link ValidationType#HEADER_NAME} compares the {@link HeaderNameFold#fold(String) folded}
+ *       name, in which the ASCII letters are lowercased and {@code _} and {@code -} are one
+ *       character. Many upstream stacks read {@code X_User_Id} as {@code X-User-Id}, so a blocked
+ *       {@code X-User-Id} also blocks {@code X_User_Id} and {@code x_user-id}, and an allowed one
+ *       admits them. The value that is returned is the name as it was sent; the fold is the
+ *       comparison key only.</li>
  *   <li><strong>The empty value is not exempt</strong> - an empty value is evaluated against both
  *       lists like any other value. A configured non-empty allow-list therefore rejects it, and a
  *       block-list containing the empty string rejects it too.</li>
@@ -50,8 +57,9 @@ import java.util.regex.Pattern;
  *       mode the configured entries go through the same media-type isolation at construction that
  *       an incoming value goes through at comparison, so an entry written as
  *       {@code " Application/JSON; charset=utf-8 "} still matches {@code application/json}. In
- *       whole-value mode ({@link #forHeaderNames(SecurityConfiguration)}) entries are lowercased
- *       only.</li>
+ *       whole-value mode entries are lowercased only, and those of a header-name stage
+ *       ({@link #forHeaderNames(SecurityConfiguration)}) are folded, so an entry written as
+ *       {@code X_User_Id} is the entry {@code X-User-Id}.</li>
  *   <li><strong>Malformed entries are rejected at construction</strong> - in {@code mediaTypeOnly}
  *       mode an entry that canonicalises to the empty media type (for example
  *       {@code "; charset=utf-8"} or {@code "  "}) can never match a value carrying one, so it is
@@ -72,6 +80,7 @@ import java.util.regex.Pattern;
  *
  * stage.validate("Accept");        // Optional.of("Accept") - empty allow-list allows all
  * stage.validate("x-debug-token"); // throws UrlSecurityException - block-list is case-insensitive
+ * stage.validate("X_Debug_Token"); // throws UrlSecurityException - '_' and '-' are one character
  * }</pre>
  *
  * @since 1.0
@@ -121,11 +130,21 @@ public final class AllowBlockListStage implements HttpSecurityValidator {
     private final boolean mediaTypeOnly;
 
     /**
+     * Whether the comparison key is the folded header name. Derived from the validation type and
+     * {@code mediaTypeOnly}, so it adds nothing to the value basis of {@code equals}.
+     */
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private final boolean foldHeaderName;
+
+    /**
      * Creates an allow/block-list stage that matches the whole value.
      *
      * @param allowed the allow-list (empty = allow-all); compared case-insensitively
      * @param blocked the block-list (takes precedence); compared case-insensitively
-     * @param validationType the validation type used in emitted exceptions
+     * @param validationType the validation type used in emitted exceptions; for
+     *        {@link ValidationType#HEADER_NAME} entries and values are compared in their
+     *        {@link HeaderNameFold#fold(String) folded} form
      * @throws NullPointerException if any argument is null
      */
     public AllowBlockListStage(Set<String> allowed, Set<String> blocked, ValidationType validationType) {
@@ -137,7 +156,9 @@ public final class AllowBlockListStage implements HttpSecurityValidator {
      *
      * @param allowed the allow-list (empty = allow-all); compared case-insensitively
      * @param blocked the block-list (takes precedence); compared case-insensitively
-     * @param validationType the validation type used in emitted exceptions
+     * @param validationType the validation type used in emitted exceptions; for
+     *        {@link ValidationType#HEADER_NAME} without {@code mediaTypeOnly}, entries and values
+     *        are compared in their {@link HeaderNameFold#fold(String) folded} form
      * @param mediaTypeOnly when {@code true}, only the media type is matched: any parameters
      *        (everything from the first {@code ;}) and surrounding whitespace are stripped before
      *        comparison, so {@code application/json; charset=UTF-8} matches an
@@ -153,8 +174,9 @@ public final class AllowBlockListStage implements HttpSecurityValidator {
         Objects.requireNonNull(blocked, "blocked must not be null");
         this.validationType = Objects.requireNonNull(validationType, "validationType must not be null");
         this.mediaTypeOnly = mediaTypeOnly;
-        this.allowedLowercase = canonicaliseEntries(allowed, mediaTypeOnly, "allow-list");
-        this.blockedLowercase = canonicaliseEntries(blocked, mediaTypeOnly, "block-list");
+        this.foldHeaderName = !mediaTypeOnly && validationType == ValidationType.HEADER_NAME;
+        this.allowedLowercase = canonicaliseEntries(allowed, "allow-list");
+        this.blockedLowercase = canonicaliseEntries(blocked, "block-list");
     }
 
     /**
@@ -162,16 +184,15 @@ public final class AllowBlockListStage implements HttpSecurityValidator {
      * the two spellings cannot drift apart.
      *
      * @param source the configured entries
-     * @param mediaTypeOnly whether media-type isolation applies
      * @param listName the list's name, used verbatim in the rejection message
      * @return the canonicalised entries
      * @throws IllegalArgumentException in {@code mediaTypeOnly} mode, if an entry canonicalises to
      *         the empty media type - such an entry can never match a value that carries one
      */
-    private static Set<String> canonicaliseEntries(Set<String> source, boolean mediaTypeOnly, String listName) {
+    private Set<String> canonicaliseEntries(Set<String> source, String listName) {
         Set<String> canonical = HashSet.newHashSet(source.size());
         for (String entry : source) {
-            String key = canonicalise(entry, mediaTypeOnly);
+            String key = canonicalise(entry);
             if (mediaTypeOnly && key.isEmpty()) {
                 throw new IllegalArgumentException("Content-type " + listName + " entry '" + entry
                         + "' canonicalises to the empty media type");
@@ -184,13 +205,17 @@ public final class AllowBlockListStage implements HttpSecurityValidator {
     /**
      * The single canonicalisation used for both the configured entries and the incoming value: in
      * {@code mediaTypeOnly} mode the media type is isolated by dropping any parameters (from the
-     * first {@code ;}) and trimming surrounding whitespace; the result is then lowercased.
+     * first {@code ;}) and trimming surrounding whitespace; the result is then lowercased. A header
+     * name is {@link HeaderNameFold#fold(String) folded} instead, which lowercases its ASCII
+     * letters and reads {@code _} as {@code -}.
      *
      * @param value the entry or incoming value to canonicalise
-     * @param mediaTypeOnly whether media-type isolation applies
      * @return the canonical comparison key
      */
-    private static String canonicalise(String value, boolean mediaTypeOnly) {
+    private String canonicalise(String value) {
+        if (foldHeaderName) {
+            return HeaderNameFold.fold(value);
+        }
         String candidate = value;
         if (mediaTypeOnly) {
             int semicolon = candidate.indexOf(';');
@@ -203,7 +228,8 @@ public final class AllowBlockListStage implements HttpSecurityValidator {
     }
 
     /**
-     * Creates a stage enforcing the header-name allow/block lists from the configuration.
+     * Creates a stage enforcing the header-name allow/block lists from the configuration. Names
+     * are compared in their {@link HeaderNameFold#fold(String) folded} form.
      *
      * @param config the security configuration
      * @return a header-name allow/block-list stage
@@ -298,9 +324,9 @@ public final class AllowBlockListStage implements HttpSecurityValidator {
 
     /**
      * Computes the key used for allow/block-list membership, through the same
-     * {@link #canonicalise(String, boolean)} the configured entries went through at construction.
+     * {@link #canonicalise(String)} the configured entries went through at construction.
      */
     private String comparisonKey(String value) {
-        return canonicalise(value, mediaTypeOnly);
+        return canonicalise(value);
     }
 }

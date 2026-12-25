@@ -169,9 +169,9 @@ The following classes implement the validation stages:
 * link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/NormalizationStage.java[NormalizationStage] - Path normalization per RFC 3986; a pass-through for every non-path validation type
 
 [#_patternmatchingstage]
-* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/PatternMatchingStage.java[PatternMatchingStage] - Attack pattern detection for URL_PATH, PARAMETER_NAME and PARAMETER_VALUE; an intentional pass-through for header and cookie types
+* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/PatternMatchingStage.java[PatternMatchingStage] - Attack pattern detection for URL_PATH, PARAMETER_NAME and PARAMETER_VALUE; for HEADER_VALUE one check, a leading script scheme under `failOnSuspiciousPatterns`; an intentional pass-through for header names and cookie types
 * link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/PathParameterPolicyStage.java[PathParameterPolicyStage] - Path-parameter policy for URL_PATH: a `;` in the decoded path is rejected with `MATRIX_PARAMETER_DETECTED` unless `allowPathParameters` admits it (xref:../../adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0030]); applied by the path pipeline behind its stages
-* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/AllowBlockListStage.java[AllowBlockListStage] - Case-insensitive header-name / content-type allow/block lists
+* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/AllowBlockListStage.java[AllowBlockListStage] - Case-insensitive header-name / content-type allow/block lists; header names are compared in their folded form, with `_` read as `-`
 * link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/CharacterValidationConstants.java[CharacterValidationConstants] - RFC-compliant character sets
 
 [#_cookieprefixvalidationstage]
@@ -211,11 +211,13 @@ for its specific HTTP component. Every one of them runs `LengthValidationStage` 
 `AllowBlockListStage`, all under `HEADER_VALUE`.
 
 `HTTPHeaderValidationPipeline` is composed of `LengthValidationStage` followed by
-`CharacterValidationStage`, plus an `AllowBlockListStage` for `HEADER_NAME` only.
-`NormalizationStage` and `PatternMatchingStage` are deliberately absent: both are no-ops for
-header types — RFC 3986 dot-segment resolution applies to path components only, and the attack
-pattern databases cover `URL_PATH`, `PARAMETER_NAME` and `PARAMETER_VALUE` only — so including
-them would add stage invocations without adding any check. Header components rely on RFC 7230
+`CharacterValidationStage`, then an `AllowBlockListStage` for `HEADER_NAME` and a
+`PatternMatchingStage` for `HEADER_VALUE`. The pattern stage applies one check to a header value,
+a leading script scheme (`javascript:`, `vbscript:`) under `failOnSuspiciousPatterns`; the path
+and parameter pattern databases do not apply to it, and for a header name the stage is a no-op and
+is not wired. `NormalizationStage` is deliberately absent: RFC 3986 dot-segment resolution applies
+to path components only, so including it would add a stage invocation without adding any
+check. Header components rely on RFC 7230
 character validation instead, which rejects CR/LF unconditionally.
 
 [#_two_pass_pattern_matching]

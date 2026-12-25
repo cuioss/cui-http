@@ -31,9 +31,14 @@
  *   <li>{@link de.cuioss.http.security.validation.NormalizationStage} - RFC 3986 dot-segment
  *       resolution for URL paths, with traversal, root-escape and path-depth checks; a
  *       pass-through for every non-path type</li>
- *   <li>{@link de.cuioss.http.security.validation.PatternMatchingStage} - Attack pattern detection</li>
+ *   <li>{@link de.cuioss.http.security.validation.PatternMatchingStage} - Attack pattern detection
+ *       for URL paths and parameters; for a header value, the script-scheme check alone</li>
  *   <li>{@link de.cuioss.http.security.validation.AllowBlockListStage} - Case-insensitive allow and
- *       block lists for header names and content types</li>
+ *       block lists for header names and content types; header names are compared in their folded
+ *       form</li>
+ *   <li>{@link de.cuioss.http.security.validation.HeaderNameFold} - The header-name fold, in which
+ *       {@code _} and {@code -} are one character, and the collision check for managed header
+ *       names; a utility, not a stage</li>
  *   <li>{@link de.cuioss.http.security.validation.CookiePrefixValidationStage} - RFC 6265bis cookie
  *       prefix rules; standalone, invoked via
  *       {@link de.cuioss.http.security.validation.CookiePrefixValidationStage#validateCookie(de.cuioss.http.security.data.Cookie)}

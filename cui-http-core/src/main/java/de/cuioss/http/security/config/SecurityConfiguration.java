@@ -140,7 +140,8 @@ import java.util.Set;
  *        parameter values use the lossless NFC form.
  * @param caseSensitiveComparison Whether string comparisons are case-sensitive
  * @param failOnSuspiciousPatterns Whether validation fails when a URL path or parameter value
- *        starts with one of the {@link SecurityDefaults#PROTOCOL_HANDLER_SCHEMES}. That structural
+ *        starts with one of the {@link SecurityDefaults#PROTOCOL_HANDLER_SCHEMES}, or a header
+ *        value with one of the {@link SecurityDefaults#HEADER_VALUE_SCRIPT_SCHEMES}. That structural
  *        scheme check is this flag's entire remaining scope: the application-layer content
  *        judgement (sensitive filesystem paths, suspicious parameter names) is governed by
  *        {@code blockedPathPatterns} and {@code blockedParameterNames}, which are gated on their
@@ -160,9 +161,13 @@ import java.util.Set;
  * @param maxCookieCount Maximum number of request cookies (positive; enforced by
  *        {@code RequestCollectionValidator})
  * @param allowedHeaderNames Case-insensitive allow-list of header names; empty means allow-all.
- *        Enforced by {@code AllowBlockListStage} in the header-name pipeline.
+ *        Names are compared in their folded form, in which {@code _} and {@code -} are one
+ *        character ({@code HeaderNameFold}), so an allowed {@code X-Request-Id} also admits
+ *        {@code X_Request_Id}. Enforced by {@code AllowBlockListStage} in the header-name pipeline.
  * @param blockedHeaderNames Case-insensitive block-list of header names (takes precedence over
- *        the allow-list). Enforced by {@code AllowBlockListStage} in the header-name pipeline.
+ *        the allow-list). Names are compared in their folded form, so a blocked
+ *        {@code X-User-Id} also blocks {@code X_User_Id}. Enforced by {@code AllowBlockListStage}
+ *        in the header-name pipeline.
  * @param allowedContentTypes Case-insensitive allow-list of content types; empty means allow-all.
  *        Enforced by the content-type validator ({@code AllowBlockListStage}).
  * @param blockedContentTypes Case-insensitive block-list of content types (takes precedence over

@@ -205,7 +205,8 @@ public final class PipelineFactory {
      *   <li>Header injection attempts</li>
      *   <li>CRLF injection patterns</li>
      *   <li>Header names rejected by the configured {@code allowedHeaderNames} /
-     *       {@code blockedHeaderNames} lists</li>
+     *       {@code blockedHeaderNames} lists, which compare the folded name: {@code _} and
+     *       {@code -} are one character</li>
      * </ul>
      *
      * @param config The security configuration to use
@@ -228,6 +229,8 @@ public final class PipelineFactory {
      *   <li>Header injection attempts</li>
      *   <li>CRLF injection patterns</li>
      *   <li>Header values exceeding the configured {@code maxHeaderValueLength} limit</li>
+     *   <li>Header values that start with a script scheme, {@code javascript:} or
+     *       {@code vbscript:} (gated on {@code failOnSuspiciousPatterns})</li>
      * </ul>
      *
      * @param config The security configuration to use
