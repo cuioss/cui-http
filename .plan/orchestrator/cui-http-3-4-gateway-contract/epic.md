@@ -25,10 +25,12 @@ landed as well.
 
 ## Queue annotations
 
-- PLAN-01 — carries the route-authorisation escape (API Sheriff QR-003) and the decode/re-encode defects
-  (QR-011, QR-012, QR-017, QR-047, QR-052, QR-188). Run first.
-- PLAN-02 — carries QR-035, QR-194, QR-073 and QR-130. Shares five files with PLAN-01; expect the overlap
-  question when both are emitted in one round. Held back by the operator on 2026-12-25 until PLAN-01 landed.
+- PLAN-01 — landed 2026-12-25, pull request 326, `88990dc`; record in `landings/PLAN-01.md`, pair archived.
+  It carried the route-authorisation escape (API Sheriff QR-003) and the decode/re-encode defects (QR-011,
+  QR-012, QR-017, QR-047, QR-052, QR-188).
+- PLAN-02 — carries QR-035, QR-194, QR-073 and QR-130. Was held back until PLAN-01 landed; free since then.
+  PLAN-01 added tests under `security/validation/` and changed `PatternMatchingStage.java` and
+  `SecurityDefaults.java`, which PLAN-02 also touches: it starts from `88990dc` or later.
 - PLAN-03 — landed 2026-12-25, pull request 327, `e7f8093`; record in `landings/PLAN-03.md`, pair archived.
 - PLAN-04 — closes the two major points of the PLAN-03 landing: a cancellation of a future derived from
   `sendAsync` no longer reaches the request, and the redirect-hop cancellation has no test. Depends on PLAN-03
@@ -54,12 +56,17 @@ landed as well.
   as PLAN-04 in WS-02 on the operator's answer "Stage PLAN-04"; no open staged plan fits, PLAN-02 being the
   header and forwarded surface of WS-01 (consolidating profile). The minors and infos stay in
   `landings/PLAN-03.md`.
+- 2026-12-25 — `analyze`: PLAN-01 reconciled as shipped (pull request 326). Its one major is a defect of the
+  spec's own Done-when (`/public/..;/admin` under `lenient()`), settled by the owner in favour of ADR-0028
+  during the run; nothing is planned from this landing, the minors stay in `landings/PLAN-01.md`.
 
 ## Open Defects
 
 - Inbox message `rb-03-client-deadline-and-log-sanitising-001.md` (PLAN-03): landing incomplete,
   `missing_keys: total_tokens` (the harness measured none, value `unknown`). Reconciled as far as it goes; a
   paste from that run may still add the figure.
+- Inbox message `rb-01-canonical-path-contract-001.md` (PLAN-01): landing incomplete, `missing_keys: total_tokens`
+  (value `unknown`). Reconciled as far as it goes.
 
 ## Watches
 
@@ -67,5 +74,5 @@ landed as well.
   PLAN-09 is re-grounded and un-parked.
 - After 3.4 is released: tell Token-Sheriff that the deadline and the sanitised failure text exist, so its
   findings VS-1, VS-33, CL-2 and VS-10 can use them.
-- The executor reported skew at init (executor 0.1.2316, lane 0.1.2317); within the tolerance `land-spec`
-  accepts, re-check if it grows.
+- Both landings report 0 review-body findings from `review-gate` beside 8 and 9 counted by hand: the gate does
+  not parse CodeRabbit's review body in this repository. A `land-spec` matter, outside this ledger.
