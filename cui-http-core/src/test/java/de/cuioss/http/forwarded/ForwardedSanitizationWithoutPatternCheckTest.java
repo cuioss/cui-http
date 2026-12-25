@@ -73,4 +73,21 @@ class ForwardedSanitizationWithoutPatternCheckTest {
                 () -> assertEquals(underDefault, resolve(SecurityConfiguration.strict())),
                 () -> assertEquals(underDefault, resolve(SecurityConfiguration.paranoid())));
     }
+
+    @Test
+    @DisplayName("strict() leaves a prefix that starts like a script scheme to the allow-list")
+    void strictLeavesThePrefixToTheAllowList() {
+        ForwardedResolverConfig.Builder strict = ForwardedResolverConfig.builder()
+                .securityConfig(SecurityConfiguration.strict());
+        ForwardedHeaderResolver allowing = new ForwardedHeaderResolver(
+                strict.allowedContextPaths(Set.of("/javascript:app")).build(), new SecurityEventCounter());
+        ForwardedHeaderResolver refusing = new ForwardedHeaderResolver(
+                strict.allowedContextPaths(Set.of("/other")).build(), new SecurityEventCounter());
+
+        assertAll(
+                () -> assertEquals("/javascript:app",
+                        allowing.resolve(name -> HEADERS.getOrDefault(name, List.of())).contextPath()),
+                () -> assertEquals("",
+                        refusing.resolve(name -> HEADERS.getOrDefault(name, List.of())).contextPath()));
+    }
 }
