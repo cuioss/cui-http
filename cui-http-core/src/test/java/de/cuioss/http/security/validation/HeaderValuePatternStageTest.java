@@ -51,7 +51,7 @@ class HeaderValuePatternStageTest {
     @ParameterizedTest(name = "refuses {0}")
     @ValueSource(strings = {"javascript:alert(1)", "vbscript:msgbox(1)", "JAVASCRIPT:alert(1)", "VbScript:x",
             " javascript:alert(1)", "\tjavascript:alert(1)", "  \t vbscript:x", "java\tscript:alert(1)",
-            "javascript:"})
+            "java\rscript:alert(1)", "vb\nscript:x", "javascript:"})
     @DisplayName("refuses a value a URL parser reads as a script URI")
     void refusesAScriptScheme(String value) {
         PatternMatchingStage stage = stage(SecurityConfiguration.strict());
@@ -82,7 +82,11 @@ class HeaderValuePatternStageTest {
             "javascript",
             "x-javascript:alert(1)",
             "Bearer javascript:token",
-            "session=..%2f..%2f; path=/etc/"})
+            "session=..%2f..%2f; path=/etc/",
+            "   ",
+            "\t",
+            "vbscript",
+            "j"})
     @DisplayName("accepts what only a path or parameter check refuses")
     void appliesNoPathOrParameterPattern(String value) {
         assertAll(

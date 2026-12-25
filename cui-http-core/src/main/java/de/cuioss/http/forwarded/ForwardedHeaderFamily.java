@@ -36,7 +36,7 @@ import static de.cuioss.http.forwarded.ForwardedHeaderNames.*;
  * <h3>Usage Example</h3>
  * <pre>{@code
  * ForwardedHeaderFamily.RFC_7239.headerNames();    // [forwarded]
- * ForwardedHeaderFamily.X_FORWARDED.headerNames(); // [x-forwarded-for, x-forwarded-host, ...]
+ * ForwardedHeaderFamily.X_FORWARDED.headerNames(); // the five x-forwarded-* names, in no order
  * }</pre>
  *
  * @since 3.4

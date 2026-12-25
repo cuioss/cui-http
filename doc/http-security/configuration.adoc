@@ -270,14 +270,15 @@ have no effect on header-name or content-type validation.
 
 === What `failOnSuspiciousPatterns` governs
 
-`failOnSuspiciousPatterns` governs exactly one check: whether a URL path or parameter value that
+`failOnSuspiciousPatterns` governs one check, the leading scheme, in two forms. For a URL path or
+a parameter value it decides whether a value that
 *starts with* one of `SecurityDefaults.PROTOCOL_HANDLER_SCHEMES` (`javascript:`, `vbscript:`,
 `data:`, `file:`) is rejected. That check is structural — a path component that *is* a
 scheme-bearing URI is not a valid path component, independent of what the receiving application
 does with it — which is why it stays enforced in `strict()`. With the flag `false`, a scheme match
 is permitted silently: the stage does not log, count or otherwise report it.
 
-For a header value the flag governs the corresponding check with a smaller set: a value that
+For a header value the flag governs the same check with a smaller set: a value that
 *starts with* one of `SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES` (`javascript:`, `vbscript:`)
 is rejected with `SUSPICIOUS_PATTERN_DETECTED`. A header value may legitimately be a URI, so only
 a scheme that names code for a browser to run is decidable from the value alone; `data:` and

@@ -32,7 +32,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.ArgumentsSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -64,10 +64,11 @@ class HeaderValuePatternAttackDatabaseTest {
     }
 
     static Stream<Arguments> enforcingPresetsAndEntries() {
-        List<SecurityConfiguration> presets = List.of(SecurityConfiguration.strict(), SecurityConfiguration.paranoid());
-        return presets.stream().flatMap(preset -> new HeaderValuePatternAttackDatabase().streamTestCases()
-                .map(testCase -> Arguments.of(preset.isStrict() && preset.blockedPathPatterns().isEmpty()
-                        ? "strict" : "paranoid", preset, testCase)));
+        Map<String, SecurityConfiguration> presets = Map.of(
+                "strict", SecurityConfiguration.strict(),
+                "paranoid", SecurityConfiguration.paranoid());
+        return presets.entrySet().stream().flatMap(preset -> new HeaderValuePatternAttackDatabase().streamTestCases()
+                .map(testCase -> Arguments.of(preset.getKey(), preset.getValue(), testCase)));
     }
 
     @ParameterizedTest(name = "{0}: {2}")

@@ -60,7 +60,7 @@ validate with `strict()`, `paranoid()`, `defaults()` or a builder configuration
 |xref:#u34-header-name-fold[The header-name lists match `_` and `-` as one character]
 |applications that set `allowedHeaderNames` or `blockedHeaderNames` and receive a header whose
 name differs from an entry only in `_` and `-`
-|not possible; list the name that must stay apart under a spelling that folds differently
+|not possible; the lists cannot tell the two spellings apart
 
 |xref:#u34-header-script-scheme[A header value that starts with `javascript:` or `vbscript:` is rejected by `strict()` and `paranoid()`]
 |applications that validate header values, or resolve forwarded headers, with `strict()`,
@@ -119,11 +119,19 @@ character check before the lists are read, in 3.3 and now.
 
 The content-type lists are unchanged.
 
-*Who is affected.* Applications whose block-list is meant to leave the underscore spelling of a
-blocked name alone, and applications whose allow-list is meant to reject the underscore spelling
-of an allowed name.
+*Who is affected.*
 
-*What to do.* Nothing where the lists guard an upstream that reads `_` and `-` as one character,
+* Applications that block the underscore spelling on its own, for example
+  `blockedHeaderNames = {X_User_Id}` to keep a client from sending it beside the `X-User-Id` a
+  proxy sets. In 3.3 that entry left `X-User-Id` alone; now it rejects `X-User-Id` as well.
+* Applications whose block-list is meant to leave the underscore spelling of a blocked name
+  alone, and applications whose allow-list is meant to reject the underscore spelling of an
+  allowed name.
+
+*What to do.* An application that blocked the underscore spelling on its own removes that entry
+and takes out the client's spelling itself, with
+`HeaderNameFold.isOtherSpellingOfAny(managedNames, name)`, which answers `true` for `X_User_Id`
+and `false` for the managed `X-User-Id`. Nothing is to do where the lists guard an upstream that reads `_` and `-` as one character,
 as CGI, WSGI and PHP do: the lists now cover both spellings. An application that must tell the
 two spellings apart compares the names itself; the lists cannot.
 
@@ -149,7 +157,7 @@ not, and accept such a value as in 3.3.
 |accepted
 |rejected
 
-|`{nbsp}javascript:alert(1)` with leading spaces or tabs
+|`javascript:alert(1)` behind leading spaces or tabs
 |accepted
 |rejected
 

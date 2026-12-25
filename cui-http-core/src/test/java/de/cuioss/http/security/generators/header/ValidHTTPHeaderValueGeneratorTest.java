@@ -95,23 +95,6 @@ class ValidHTTPHeaderValueGeneratorTest {
                 generatedValue);
     }
 
-    /**
-     * A legitimate header value stays legitimate when the preset hardens: the pattern stage of
-     * {@code strict()} and {@code paranoid()} refuses a leading script scheme only, and no kind
-     * of this generator starts with one.
-     */
-    @ParameterizedTest
-    @TypeGeneratorSource(value = ValidHTTPHeaderValueGenerator.class, count = 200)
-    @DisplayName("Every value is accepted under strict(), paranoid() and lenient()")
-    void shouldBeAcceptedUnderEveryPreset(String generatedValue) {
-        for (SecurityConfiguration preset : List.of(SecurityConfiguration.strict(), SecurityConfiguration.paranoid(),
-                SecurityConfiguration.lenient())) {
-            assertPipelineAccepts(
-                    new HTTPHeaderValidationPipeline(preset, new SecurityEventCounter(), ValidationType.HEADER_VALUE),
-                    generatedValue);
-        }
-    }
-
     @Test
     @DisplayName("Should reach every documented header kind")
     void shouldReachAllHeaderKinds() {

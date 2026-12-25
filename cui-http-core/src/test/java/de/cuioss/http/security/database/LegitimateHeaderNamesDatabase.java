@@ -61,7 +61,7 @@ public class LegitimateHeaderNamesDatabase implements LegitimatePatternDatabase 
     public static final LegitimateTestCase X_USER_ID_WITH_DOTS = new LegitimateTestCase(
             "X.User.Id",
             "Name with dots where the managed name has hyphens",
-            "The fold covers _ and - only; a dot is a different token character"
+            "The fold covers _ and - only, so a dot is outside it and the name is not the managed one to the lists"
     );
 
     public static final LegitimateTestCase X_USER_ID_SUFFIXED = new LegitimateTestCase(

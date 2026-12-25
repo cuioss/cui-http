@@ -294,6 +294,10 @@ ValidationType validationType) implements HttpSecurityValidator {
     private static final Set<String> HEADER_VALUE_SCRIPT_SCHEMES_LOWERCASE =
             toLowercaseSet(SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES);
 
+    /** The length of the longest script scheme: as many leading characters decide the check. */
+    private static final int MAX_SCRIPT_SCHEME_LENGTH = SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES.stream()
+            .mapToInt(String::length).max().orElse(0);
+
     private static Set<String> toLowercaseSet(Set<String> patterns) {
         return patterns.stream()
                 .map(p -> p.toLowerCase(Locale.ROOT))
@@ -342,6 +346,13 @@ ValidationType validationType) implements HttpSecurityValidator {
         if (value.isEmpty()) {
             return Optional.of(value);
         }
+        if (validationType == ValidationType.HEADER_VALUE) {
+            // The script schemes alone. A header value may be a URI, so only a scheme that names
+            // code to run is decidable from the value itself (ADR-0015). Decided on the leading
+            // characters, before any work on the whole value.
+            checkHeaderValueScriptScheme(value);
+            return Optional.of(value);
+        }
 
         // Prepare value for case-insensitive matching if needed.
         // Locale.ROOT avoids locale-specific folding (e.g. the Turkish dotless-i)
@@ -361,15 +372,7 @@ ValidationType validationType) implements HttpSecurityValidator {
         // Step 3a: Protocol handler schemes (paths and parameter values). A javascript: or data:
         // scheme is dangerous wherever it appears, so this gate spans both types.
         if (validationType == ValidationType.URL_PATH || validationType == ValidationType.PARAMETER_VALUE) {
-            checkLeadingScheme(value, testValue, SecurityDefaults.PROTOCOL_HANDLER_SCHEMES,
-                    PROTOCOL_HANDLER_SCHEMES_LOWERCASE, "Protocol handler scheme detected: ");
-        }
-
-        // Step 3a for a header value: the script schemes alone. A header value may be a URI, so
-        // only a scheme that names code to run is decidable from the value itself (ADR-0015).
-        if (validationType == ValidationType.HEADER_VALUE) {
-            checkLeadingScheme(value, testValue, SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES,
-                    HEADER_VALUE_SCRIPT_SCHEMES_LOWERCASE, "Script scheme detected in header value: ");
+            checkProtocolHandlerSchemes(value, testValue);
         }
 
         // Step 3b: Blocked path literals (URL paths ONLY). checkBlockedPathPatterns splits the
@@ -473,8 +476,7 @@ ValidationType validationType) implements HttpSecurityValidator {
     // Application layers have proper context for HTML/JS escaping and validation.
 
     /**
-     * Checks whether the input starts with one of the given schemes: the protocol handler schemes
-     * for a URL path or a parameter value, the script schemes for a header value.
+     * Checks whether the input starts with a protocol handler scheme.
      *
      * <p>The match is anchored to the start of the <em>whole</em> tested value, not to each path
      * segment: a path component may never begin with a protocol handler, but a segment such as
@@ -486,23 +488,19 @@ ValidationType validationType) implements HttpSecurityValidator {
      * {@code javascript:} URL to every browser. Those characters survive
      * {@link DecodingStage} for {@link ValidationType#PARAMETER_VALUE}, where CR, LF and TAB are
      * legitimate form-data content, so anchoring on the raw string would let a leading whitespace
-     * byte smuggle the scheme past this check. A header value keeps its leading spaces and tabs
-     * the same way, so the same view applies to it.</p>
+     * byte smuggle the scheme past this check.</p>
      *
-     * @param originalValue  The original input value
-     * @param testValue      The value prepared for testing (case-normalized if needed)
-     * @param literalSchemes The schemes as declared, for case-sensitive comparison
-     * @param lowerSchemes   The same schemes in lower case, for case-insensitive comparison
-     * @param detailPrefix   The text the matched scheme is appended to in the exception detail
+     * @param originalValue The original input value
+     * @param testValue     The value prepared for testing (case-normalized if needed)
      * @throws UrlSecurityException if a scheme is found and policy requires failure
      */
-    private void checkLeadingScheme(String originalValue, String testValue, Set<String> literalSchemes,
-            Set<String> lowerSchemes, String detailPrefix) {
+    private void checkProtocolHandlerSchemes(String originalValue, String testValue) {
         if (!config.failOnSuspiciousPatterns()) {
             // Not configured to fail - the match is permitted silently (see ADR-0006).
             return;
         }
-        Set<String> schemes = config.caseSensitiveComparison() ? literalSchemes : lowerSchemes;
+        Set<String> schemes = config.caseSensitiveComparison()
+                ? SecurityDefaults.PROTOCOL_HANDLER_SCHEMES : PROTOCOL_HANDLER_SCHEMES_LOWERCASE;
         String parserView = asUrlParserWouldRead(testValue);
         for (String scheme : schemes) {
             if (parserView.startsWith(scheme)) {
@@ -510,10 +508,68 @@ ValidationType validationType) implements HttpSecurityValidator {
                         .failureType(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED)
                         .validationType(validationType)
                         .originalInput(originalValue)
-                        .detail(detailPrefix + scheme)
+                        .detail("Protocol handler scheme detected: " + scheme)
                         .build();
             }
         }
+    }
+
+    /**
+     * Checks whether a header value starts with one of the
+     * {@link SecurityDefaults#HEADER_VALUE_SCRIPT_SCHEMES}.
+     *
+     * <p>The start is read as a URL parser reads it, as in
+     * {@link #checkProtocolHandlerSchemes(String, String)}: a header value keeps its leading spaces
+     * and tabs, and a tab inside the scheme does not break it for a browser. Only as many
+     * characters as the longest scheme has are read, so the cost does not grow with the value, and
+     * nothing is read at all where the configuration does not fail on a match.</p>
+     *
+     * @param value The header value
+     * @throws UrlSecurityException if a script scheme is found and policy requires failure
+     */
+    private void checkHeaderValueScriptScheme(String value) {
+        if (!config.failOnSuspiciousPatterns()) {
+            // Not configured to fail - the match is permitted silently (see ADR-0006).
+            return;
+        }
+        String leading = leadingAsUrlParserWouldRead(value, MAX_SCRIPT_SCHEME_LENGTH);
+        Set<String> schemes = SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES;
+        if (!config.caseSensitiveComparison()) {
+            leading = leading.toLowerCase(Locale.ROOT);
+            schemes = HEADER_VALUE_SCRIPT_SCHEMES_LOWERCASE;
+        }
+        for (String scheme : schemes) {
+            if (leading.startsWith(scheme)) {
+                throw UrlSecurityException.builder()
+                        .failureType(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED)
+                        .validationType(validationType)
+                        .originalInput(value)
+                        .detail("Script scheme detected in header value: " + scheme)
+                        .build();
+            }
+        }
+    }
+
+    /**
+     * The first {@code limit} characters of {@link #asUrlParserWouldRead(String)}, without
+     * rendering the whole value: ASCII TAB, CR and LF are left out wherever they stand, and C0
+     * controls and spaces are skipped until the first other character.
+     *
+     * @param value the value to read
+     * @param limit the number of characters to return at most
+     * @return at most {@code limit} leading characters of the parser's view
+     */
+    private static String leadingAsUrlParserWouldRead(String value, int limit) {
+        StringBuilder leading = new StringBuilder(limit);
+        for (int i = 0; i < value.length() && leading.length() < limit; i++) {
+            char character = value.charAt(i);
+            boolean stripped = character == '\t' || character == '\r' || character == '\n';
+            boolean leadingBlank = leading.isEmpty() && character <= ' ';
+            if (!stripped && !leadingBlank) {
+                leading.append(character);
+            }
+        }
+        return leading.toString();
     }
 
     /**
