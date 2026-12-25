@@ -32,9 +32,7 @@ landed as well.
   PLAN-01 added tests under `security/validation/` and changed `PatternMatchingStage.java` and
   `SecurityDefaults.java`, which PLAN-02 also touches: it starts from `88990dc` or later.
 - PLAN-03 — landed 2026-12-25, pull request 327, `e7f8093`; record in `landings/PLAN-03.md`, pair archived.
-- PLAN-04 — closes the two major points of the PLAN-03 landing: a cancellation of a future derived from
-  `sendAsync` no longer reaches the request, and the redirect-hop cancellation has no test. Depends on PLAN-03
-  (landed). Shares only `doc/upgrade-notes.adoc` (appended) with PLAN-01 and PLAN-02. Must land before 3.4 is cut.
+- PLAN-04 — landed 2026-12-25, pull request 333, `162c935`; record in `landings/PLAN-04.md`, pair archived.
 
 ## Decisions
 
@@ -59,6 +57,8 @@ landed as well.
 - 2026-12-25 — `analyze`: PLAN-01 reconciled as shipped (pull request 326). Its one major is a defect of the
   spec's own Done-when (`/public/..;/admin` under `lenient()`), settled by the owner in favour of ADR-0028
   during the run; nothing is planned from this landing, the minors stay in `landings/PLAN-01.md`.
+- 2026-12-25 — `analyze`: PLAN-04 reconciled as shipped (pull request 333). Its landing carried only minors and
+  infos; they stay in `landings/PLAN-04.md` and nothing is staged (consolidating profile).
 
 ## Open Defects
 
@@ -67,10 +67,12 @@ landed as well.
   paste from that run may still add the figure.
 - Inbox message `rb-01-canonical-path-contract-001.md` (PLAN-01): landing incomplete, `missing_keys: total_tokens`
   (value `unknown`). Reconciled as far as it goes.
+- Inbox message `rb-04-client-cancellation-through-derived-futures-001.md` (PLAN-04): landing incomplete,
+  `missing_keys: total_tokens` (value `unknown`). Reconciled as far as it goes.
 
 ## Watches
 
-- After PLAN-01, PLAN-02 and PLAN-04 landed: cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
+- After PLAN-02 landed (PLAN-01, PLAN-03 and PLAN-04 have): cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
   PLAN-09 is re-grounded and un-parked.
 - After 3.4 is released: tell Token-Sheriff that the deadline and the sanitised failure text exist, so its
   findings VS-1, VS-33, CL-2 and VS-10 can use them.
