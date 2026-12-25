@@ -8,7 +8,7 @@ slug: cui-http-3-4-gateway-contract
 
 ## Vision
 
-The API Sheriff quality review of 2026-12 (reports in the API Sheriff repository under `doc/quality-report/`,
+The API Sheriff quality review of 2026-12 (reports in the API Sheriff repository under `.plan/orchestrator/quality-report-2026-12/archive/quality-report/`,
 section "Dependency note: cui-http 3.3, and what belongs upstream" of `security-review.adoc`) found that several
 gateway defects share one cause on this side: the URL-path pipeline is a one-way, decode-only canonicaliser, so
 a proxy has no validated value to forward, and the header and forwarded packages leave name folding and family
