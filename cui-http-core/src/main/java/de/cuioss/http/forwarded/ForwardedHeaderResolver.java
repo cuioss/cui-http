@@ -18,7 +18,6 @@ package de.cuioss.http.forwarded;
 import de.cuioss.http.security.core.HttpSecurityValidator;
 import de.cuioss.http.security.exceptions.UrlSecurityException;
 import de.cuioss.http.security.monitoring.SecurityEventCounter;
-import de.cuioss.http.security.pipeline.PipelineFactory;
 import de.cuioss.tools.logging.CuiLogger;
 import org.jspecify.annotations.Nullable;
 
@@ -36,7 +35,7 @@ import static de.cuioss.http.forwarded.ForwardedHeaderNames.*;
  * {@link ResolvedForwarding}.
  *
  * <p>For each field the resolver: (1) selects the raw value by header precedence, (2) sanitizes it
- * through the existing {@link de.cuioss.http.security} header-value pipeline (rejecting over-length
+ * through the length and character stages of a {@link de.cuioss.http.security} header value (rejecting over-length
  * input, NUL, other control characters including CR/LF, and — when so configured — extended ASCII),
  * (3) applies field-specific normalization and injection guards, and (4) honors it only when the
  * configured trust model permits. A value that fails sanitization is dropped and logged; a value
@@ -260,7 +259,7 @@ public final class ForwardedHeaderResolver {
     public ForwardedHeaderResolver(ForwardedResolverConfig config, SecurityEventCounter counter) {
         this.config = Objects.requireNonNull(config, "config must not be null");
         Objects.requireNonNull(counter, "counter must not be null");
-        this.headerValueValidator = PipelineFactory.createHeaderValuePipeline(config.securityConfig(), counter);
+        this.headerValueValidator = new ForwardedValueSanitizer(config.securityConfig(), counter);
     }
 
     /**
@@ -976,7 +975,7 @@ public final class ForwardedHeaderResolver {
     }
 
     /**
-     * Runs a raw header value through the security header-value pipeline. Returns the sanitized
+     * Runs a raw header value through the length and character stages of a header value. Returns the sanitized
      * value, or empty when the value is absent/blank or fails sanitization (logged).
      */
     private Optional<String> sanitize(String headerName, @Nullable String raw) {

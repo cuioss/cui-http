@@ -15,6 +15,7 @@
  */
 package de.cuioss.http.security.generators.header;
 
+import de.cuioss.http.security.config.SecurityDefaults;
 import de.cuioss.test.generator.Generators;
 import de.cuioss.test.generator.TypedGenerator;
 
@@ -38,7 +39,9 @@ import java.util.List;
  */
 public class HeaderValueScriptSchemeAttackGenerator implements TypedGenerator<String> {
 
-    private static final List<String> SCHEMES = List.of("javascript:", "vbscript:");
+    /** The enforced schemes, sorted so that a seed selects the same scheme on every run. */
+    private static final List<String> SCHEMES =
+            SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES.stream().sorted().toList();
 
     /** No leading whitespace in half of the values, a space, a tab or a run of both in the rest. */
     private static final List<String> LEADING_WHITESPACE = List.of("", "", "", " ", "\t", " \t ");

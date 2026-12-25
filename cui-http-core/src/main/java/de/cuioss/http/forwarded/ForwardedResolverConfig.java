@@ -182,7 +182,8 @@ public final class ForwardedResolverConfig {
     }
 
     /**
-     * @return the security configuration driving the header-value sanitization pipeline
+     * @return the security configuration driving the sanitization of a forwarded header value,
+     *         its length and character checks
      */
     public SecurityConfiguration securityConfig() {
         return securityConfig;

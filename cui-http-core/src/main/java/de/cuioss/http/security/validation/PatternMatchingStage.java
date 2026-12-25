@@ -521,8 +521,10 @@ ValidationType validationType) implements HttpSecurityValidator {
      * <p>The start is read as a URL parser reads it, as in
      * {@link #checkProtocolHandlerSchemes(String, String)}: a header value keeps its leading spaces
      * and tabs, and a tab inside the scheme does not break it for a browser. Only as many
-     * characters as the longest scheme has are read, so the cost does not grow with the value, and
-     * nothing is read at all where the configuration does not fail on a match.</p>
+     * characters as the longest scheme has are collected, so no copy of the value is made; the
+     * scan itself passes every leading blank and every tab, CR and LF on its way, and so reads a
+     * value of blanks alone to its end. Nothing is read at all where the configuration does not
+     * fail on a match.</p>
      *
      * @param value The header value
      * @throws UrlSecurityException if a script scheme is found and policy requires failure

@@ -126,13 +126,15 @@ class ForwardedManagedFamiliesTest {
         ForwardedResolverConfig.Builder builder = ForwardedResolverConfig.builder().managedFamilies(source);
         source.add(ForwardedHeaderFamily.RFC_7239);
         ForwardedResolverConfig config = builder.build();
+        Set<ForwardedHeaderFamily> managed = config.managedFamilies();
+        Set<String> unmanaged = config.unmanagedHeaderNames();
 
         assertAll(
-                () -> assertEquals(Set.of(ForwardedHeaderFamily.X_FORWARDED), config.managedFamilies()),
+                () -> assertEquals(Set.of(ForwardedHeaderFamily.X_FORWARDED), managed),
                 () -> assertThrows(UnsupportedOperationException.class,
-                        () -> config.managedFamilies().add(ForwardedHeaderFamily.X_PROXY)),
+                        () -> managed.add(ForwardedHeaderFamily.X_PROXY)),
                 () -> assertThrows(UnsupportedOperationException.class,
-                        () -> config.unmanagedHeaderNames().add("x-other")));
+                        () -> unmanaged.add("x-other")));
     }
 
     @Test

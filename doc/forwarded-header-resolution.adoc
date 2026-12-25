@@ -100,8 +100,8 @@ prefix is resolved only from the proprietary/de-facto headers.
 
 The entry point. Immutable and thread-safe. Constructed with a
 xref:../cui-http-core/src/main/java/de/cuioss/http/forwarded/ForwardedResolverConfig.java[ForwardedResolverConfig]
-and a `SecurityEventCounter`; it internally builds a header-value sanitization pipeline via
-`PipelineFactory.createHeaderValuePipeline(...)`.
+and a `SecurityEventCounter`; it internally composes the sanitization of a forwarded value from
+the length and the character stage of a header value.
 
 [source,java]
 ----
@@ -581,7 +581,7 @@ X-Forwarded-For: 6.6.6.6, 10.0.3.99, 10.0.7.10      -> clientIp = 10.0.3.99 (the
 === Configuring the sanitization
 
 The header-value pipeline is *configurable* through the `securityConfig` of
-`ForwardedResolverConfig` (default `SecurityConfiguration.defaults()`), but only through the seven
+`ForwardedResolverConfig` (default `SecurityConfiguration.defaults()`), but only through the five
 xref:security-readme.adoc[`SecurityConfiguration`] knobs the pipeline actually consumes:
 
 * `maxHeaderValueLength` — enforced by `LengthValidationStage`.
@@ -604,28 +604,25 @@ xref:security-readme.adoc[`SecurityConfiguration`] knobs the pipeline actually c
      every configuration, because the context-path guard admits no percent sign, and an earlier
      token is never judged - `X-Forwarded-Prefix: /bad%0d, /app` resolves to `/app` under the
      default as well.
-* `failOnSuspiciousPatterns`, `caseSensitiveComparison` — read by `PatternMatchingStage`. Where
-  `failOnSuspiciousPatterns` is set, as under `strict()` and `paranoid()`, the pipeline rejects a
-  value that starts with `javascript:` or `vbscript:`
-  (xref:security-readme.adoc#header-value-patterns[The script-scheme check of a header value]).
-  The pipeline judges the whole header value for scheme, host, port and client IP, so such a
-  header is dropped as a whole, its later tokens included: `X-Forwarded-Proto: javascript:x, https`
-  resolves to no scheme under `strict()` and to `https` under the default. For the context-path
-  only the selected token is judged. `caseSensitiveComparison` narrows the match to the
-  lower-case spelling; no preset sets it.
 
 A `Forwarded` header that the pipeline rejects for a percent-encoded line break is treated like one
 rejected for any other reason: it supplies no value and still contests every field it names
 (xref:#unresolvable-forwarded[An unresolvable `Forwarded` header],
 xref:adr/0027-An_unresolvable_Forwarded_header_contests_every_field_it_names.adoc[ADR-0027]).
 
-Every other knob has *no effect* on forwarded sanitization. `PipelineFactory.createHeaderValuePipeline`
-builds a `HEADER_VALUE` pipeline of `LengthValidationStage`, `CharacterValidationStage` and
-`PatternMatchingStage` — no `DecodingStage`, no `NormalizationStage`, and `AllowBlockListStage` is
-added for `HEADER_NAME` only. So `normalizeUnicode`, `allowDoubleEncoding`, the content
-block-lists and the header allow/block lists never run against a forwarded header value, and
-`SecurityConfiguration.strict()` / `.lenient()` change forwarded behaviour only through the seven
-knobs above.
+Every other knob has *no effect* on forwarded sanitization. The resolver composes
+`LengthValidationStage` and `CharacterValidationStage` for `HEADER_VALUE` and nothing else — no
+`DecodingStage`, no `NormalizationStage`, no `AllowBlockListStage` and no `PatternMatchingStage`.
+So `normalizeUnicode`, `allowDoubleEncoding`, `failOnSuspiciousPatterns` and the header allow/block
+lists never run against a forwarded header value, and `SecurityConfiguration.strict()` /
+`.lenient()` change forwarded behaviour only through the five knobs above.
+
+The script-scheme check of the header-value pipeline
+(xref:security-readme.adoc#header-value-patterns[The script-scheme check of a header value]) is
+left out on purpose. It judges a header value read as a whole, and a forwarded value is a field
+with its own grammar: `X-Forwarded-Host: javascript:8443` is a host with a port and
+`X-Forwarded-Prefix: javascript:app` a context prefix the allow-list decides about, while the
+scheme field admits `http` and `https` alone.
 
 [source,java]
 ----
