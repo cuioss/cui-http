@@ -26,6 +26,8 @@
  *   <li>{@link de.cuioss.http.security.data.Cookie} - HTTP cookie with attributes</li>
  *   <li>{@link de.cuioss.http.security.data.HTTPBody} - HTTP request/response body with content type</li>
  *   <li>{@link de.cuioss.http.security.data.AttributeParser} - Utility for parsing attribute strings</li>
+ *   <li>{@link de.cuioss.http.security.data.CanonicalPath} - Decoded form and wire form of one
+ *       validated URL path</li>
  * </ul>
  *
  * <h3>Design Principles</h3>

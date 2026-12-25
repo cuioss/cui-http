@@ -117,6 +117,35 @@ public final class PipelineFactory {
     }
 
     /**
+     * Creates the URL path validation pipeline under its own type, for a caller that needs both
+     * forms of a path - a reverse proxy that routes on the decoded form and forwards the wire
+     * form.
+     *
+     * <p>The pipeline is the one {@link #createUrlPathPipeline} returns. Its type gives access to
+     * {@link URLPathValidationPipeline#validateWirePath(String)}, for the path as it stood on the
+     * request line, and {@link URLPathValidationPipeline#validateDecodedPath(String)}, for a path
+     * that is already percent-decoded. Both return a
+     * {@link de.cuioss.http.security.data.CanonicalPath}.</p>
+     *
+     * <pre>
+     * URLPathValidationPipeline pipeline =
+     *         PipelineFactory.createCanonicalUrlPathPipeline(SecurityConfiguration.strict(), counter);
+     * CanonicalPath path = pipeline.validateWirePath("/files/a%20b").orElseThrow();
+     * // route on path.decoded(), forward path.wire()
+     * </pre>
+     *
+     * @param config The security configuration to use
+     * @param eventCounter The counter for tracking security events
+     * @return The URL path validation pipeline
+     * @throws NullPointerException if config or eventCounter is null
+     * @since 3.4
+     */
+    public static URLPathValidationPipeline createCanonicalUrlPathPipeline(
+            SecurityConfiguration config, SecurityEventCounter eventCounter) {
+        return new URLPathValidationPipeline(config, eventCounter);
+    }
+
+    /**
      * Creates a URL parameter validation pipeline for validating query parameter values.
      *
      * <p>This pipeline validates URL parameter values for HTTP-layer security threats including:</p>

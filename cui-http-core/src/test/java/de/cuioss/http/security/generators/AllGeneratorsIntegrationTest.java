@@ -213,6 +213,34 @@ class AllGeneratorsIntegrationTest {
         return Map.copyOf(arms);
     }
 
+    /**
+     * One arm per {@link MatrixParameterGenerator.Shape} and {@link MatrixParameterGenerator.Spelling}
+     * of {@link MatrixParameterGenerator}, derived from the enums.
+     */
+    private static final Map<String, Predicate<String>> MATRIX_PARAMETER_ARMS = matrixParameterArms();
+
+    private static Map<String, Predicate<String>> matrixParameterArms() {
+        Map<String, Predicate<String>> arms = new HashMap<>();
+        for (MatrixParameterGenerator.Shape shape : MatrixParameterGenerator.Shape.values()) {
+            arms.put("shape " + shape, value -> MatrixParameterGenerator.shapeOf(value) == shape);
+        }
+        for (MatrixParameterGenerator.Spelling spelling : MatrixParameterGenerator.Spelling.values()) {
+            arms.put("spelling " + spelling, value -> MatrixParameterGenerator.spellingOf(value) == spelling);
+        }
+        return Map.copyOf(arms);
+    }
+
+    /** One arm per {@link DecodedURLPathGenerator.Feature}, derived from the enum. */
+    private static final Map<String, Predicate<String>> DECODED_URL_PATH_ARMS = decodedUrlPathArms();
+
+    private static Map<String, Predicate<String>> decodedUrlPathArms() {
+        Map<String, Predicate<String>> arms = new HashMap<>();
+        for (DecodedURLPathGenerator.Feature feature : DecodedURLPathGenerator.Feature.values()) {
+            arms.put("feature " + feature, value -> DecodedURLPathGenerator.featureOf(value) == feature);
+        }
+        return Map.copyOf(arms);
+    }
+
     private static Map<String, Predicate<String>> crlfDesyncArms() {
         Map<String, Predicate<String>> arms = new HashMap<>();
         for (LineBreak lineBreak : LineBreak.values()) {
@@ -335,6 +363,9 @@ class AllGeneratorsIntegrationTest {
                         through(AllGeneratorsIntegrationTest::parameterPipeline)),
                 strings(EncodedPathSeparatorGenerator.class, EncodedPathSeparatorGenerator::new, DRAWS,
                         ENCODED_PATH_SEPARATOR_ARMS, always(Verdict.REJECTED),
+                        through(AllGeneratorsIntegrationTest::pathPipeline)),
+                strings(MatrixParameterGenerator.class, MatrixParameterGenerator::new, DRAWS,
+                        MATRIX_PARAMETER_ARMS, always(Verdict.REJECTED),
                         through(AllGeneratorsIntegrationTest::pathPipeline)),
                 strings(UnicodeAttackGenerator.class, UnicodeAttackGenerator::new, DRAWS,
                         Map.of("right-to-left-override", value -> value.indexOf(RIGHT_TO_LEFT_OVERRIDE) >= 0,
@@ -495,6 +526,9 @@ class AllGeneratorsIntegrationTest {
                                 "versioned-api", value -> value.startsWith("/api/v"),
                                 "admin", value -> value.startsWith("/api/admin/")),
                         always(Verdict.ACCEPTED), through(AllGeneratorsIntegrationTest::pathPipeline)),
+                strings(DecodedURLPathGenerator.class, DecodedURLPathGenerator::new, DRAWS,
+                        DECODED_URL_PATH_ARMS, always(Verdict.ACCEPTED),
+                        AllGeneratorsIntegrationTest::decodedPathVerdict),
                 listed(ForwardedHostGenerator.class, ForwardedHostGenerator::hostileHosts,
                         Map.of("quote", host -> host.contains("\""),
                                 "angle-bracket", host -> host.contains("<"),
@@ -756,6 +790,21 @@ class AllGeneratorsIntegrationTest {
             assertTrue(validated.isPresent(), "An accepted non-null value must be returned");
             return Verdict.ACCEPTED;
         } catch (UrlSecurityException rejection) {
+            return Verdict.REJECTED;
+        }
+    }
+
+    /**
+     * The route of a path that is already percent-decoded: the decoded-input entry of the path
+     * pipeline. Such a path holds raw spaces and non-ASCII letters, which the wire-form route
+     * rejects by design.
+     */
+    private static Verdict decodedPathVerdict(String decodedPath) {
+        URLPathValidationPipeline pipeline = new URLPathValidationPipeline(SecurityConfiguration.defaults(),
+                new SecurityEventCounter());
+        try {
+            return pipeline.validateDecodedPath(decodedPath).isPresent() ? Verdict.ACCEPTED : Verdict.REJECTED;
+        } catch (UrlSecurityException _) {
             return Verdict.REJECTED;
         }
     }

@@ -148,12 +148,6 @@ public class EdgeCaseValidURLsDatabase implements LegitimatePatternDatabase {
             "Empty segments are technically valid though often normalized away"
     );
 
-    public static final LegitimateTestCase SEMICOLON_PARAMS = new LegitimateTestCase(
-            "/path;param=value",
-            "Path with semicolon parameters (matrix parameters)",
-            "Semicolon parameters are valid per RFC 3986 for matrix parameters"
-    );
-
     // RFC-Compliant but Unusual
     public static final LegitimateTestCase COLON_IN_PATH = new LegitimateTestCase(
             "/time/12:30:00",
@@ -241,7 +235,6 @@ public class EdgeCaseValidURLsDatabase implements LegitimatePatternDatabase {
             LEADING_ZEROS,
             NEGATIVE_NUMBER,
             EMPTY_SEGMENT,
-            SEMICOLON_PARAMS,
             COLON_IN_PATH,
             COMMA_SEPARATED,
             NFKC_FULLWIDTH_LETTER_FOLD,

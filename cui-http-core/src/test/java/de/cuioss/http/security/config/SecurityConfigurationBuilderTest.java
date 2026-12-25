@@ -402,4 +402,23 @@ class SecurityConfigurationBuilderTest {
         assertEquals(1000, first.maxPathLength());
         assertEquals(2000, second.maxPathLength());
     }
+
+    @Test
+    void shouldDefaultToRejectingPathParameters() {
+        SecurityConfiguration config = SecurityConfiguration.builder().build();
+
+        // Fail-secure: a caller that never names the setting gets the protection (ADR-0030).
+        assertFalse(config.allowPathParameters());
+    }
+
+    @Test
+    void shouldSetAllowPathParameters() {
+        // true differs from the builder default, so the assertion cannot pass vacuously.
+        SecurityConfiguration config = SecurityConfiguration.builder()
+                .allowPathParameters(true)
+                .build();
+
+        assertTrue(config.allowPathParameters());
+        assertFalse(config.allowEncodedPathSeparators(), "the neighbouring policy keeps its own default");
+    }
 }

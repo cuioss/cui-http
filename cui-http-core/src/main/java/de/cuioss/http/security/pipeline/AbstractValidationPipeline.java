@@ -64,8 +64,10 @@ import java.util.Optional;
  * than diagnostic content about the pipeline itself.</p>
  *
  * <h3>Usage Example</h3>
- * <p>Concrete pipelines are used only through {@link #validate(String)}; each rejection is
- * counted into the shared {@link SecurityEventCounter} before it is rethrown:</p>
+ * <p>Concrete pipelines are used through {@link #validate(String)}; each rejection is
+ * counted into the shared {@link SecurityEventCounter} before it is rethrown. A pipeline may add
+ * entry points of its own that run the same stages, as {@code URLPathValidationPipeline} does
+ * for the two forms of a path:</p>
  * <pre>{@code
  * SecurityEventCounter counter = new SecurityEventCounter();
  * AbstractValidationPipeline pipeline =

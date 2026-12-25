@@ -107,6 +107,21 @@ import java.util.Set;
  *        not affected: an encoded separator is ordinary data there. A traversal spelled with an
  *        encoded separator ({@code ..%2F}) is rejected with {@code PATH_TRAVERSAL_DETECTED}
  *        whatever this flag is set to.
+ * @param allowPathParameters Whether a path parameter (matrix parameter) - a {@code ;} in a URL
+ *        path, written literally or as {@code %3B} / {@code %3b} - is tolerated.
+ *        <strong>{@code false} in {@link #defaults()}, {@link #strict()} and {@link #paranoid()},
+ *        {@code true} in {@link #lenient()}</strong> (ADR-0030);
+ *        {@link #withPathParameters(boolean)} changes it on any preset. A Servlet-style container
+ *        strips everything from the {@code ;} to the end of the segment before it matches the
+ *        path, so {@code /api;x=1/admin} is {@code /api/admin} to it while a proxy that matched
+ *        the path as written saw another route. When {@code false}, {@code PathParameterPolicyStage}
+ *        rejects the path for {@code URL_PATH} with {@code MATRIX_PARAMETER_DETECTED}, as Spring
+ *        Security's {@code StrictHttpFirewall} does by default. The literal and the encoded
+ *        spelling receive the same verdict under either setting (ADR-0017). Parameter names and
+ *        values are not affected. A {@code ..} segment that carries a path parameter
+ *        ({@code /..;/}) is rejected whatever this flag is set to (ADR-0028): with
+ *        {@code MATRIX_PARAMETER_DETECTED} when {@code false}, with
+ *        {@code PATH_TRAVERSAL_DETECTED} when {@code true}.
  * @param allowExtendedAscii Whether extended ASCII (128-255) and applicable Unicode characters are
  *        allowed. <strong>Defaults to {@code false}</strong> (fail-secure); {@link #lenient()} still
  *        enables it. The flag has two blast radii, and the second is easy to miss: for
@@ -187,6 +202,7 @@ boolean allowControlCharacters,
 boolean allowLineBreaksInParameterValues,
 boolean allowEncodedLineBreaksInHeadersAndCookies,
 boolean allowEncodedPathSeparators,
+boolean allowPathParameters,
 boolean allowExtendedAscii,
 boolean normalizeUnicode,
 boolean caseSensitiveComparison,
@@ -379,7 +395,7 @@ Set<String> blockedParameterNames
                 maxBodySize,
                 allowNullBytes, allowControlCharacters, allow,
                 allowEncodedLineBreaksInHeadersAndCookies, allowEncodedPathSeparators,
-                allowExtendedAscii, normalizeUnicode,
+                allowPathParameters, allowExtendedAscii, normalizeUnicode,
                 caseSensitiveComparison, failOnSuspiciousPatterns,
                 requireSecureCookies, requireHttpOnlyCookies,
                 maxParameterCount, maxHeaderCount, maxCookieCount,
@@ -422,7 +438,7 @@ Set<String> blockedParameterNames
                 maxBodySize,
                 allowNullBytes, allowControlCharacters, allowLineBreaksInParameterValues,
                 allow, allowEncodedPathSeparators,
-                allowExtendedAscii, normalizeUnicode,
+                allowPathParameters, allowExtendedAscii, normalizeUnicode,
                 caseSensitiveComparison, failOnSuspiciousPatterns,
                 requireSecureCookies, requireHttpOnlyCookies,
                 maxParameterCount, maxHeaderCount, maxCookieCount,
@@ -466,7 +482,51 @@ Set<String> blockedParameterNames
                 maxBodySize,
                 allowNullBytes, allowControlCharacters, allowLineBreaksInParameterValues,
                 allowEncodedLineBreaksInHeadersAndCookies, allow,
-                allowExtendedAscii, normalizeUnicode,
+                allowPathParameters, allowExtendedAscii, normalizeUnicode,
+                caseSensitiveComparison, failOnSuspiciousPatterns,
+                requireSecureCookies, requireHttpOnlyCookies,
+                maxParameterCount, maxHeaderCount, maxCookieCount,
+                allowedHeaderNames, blockedHeaderNames, allowedContentTypes, blockedContentTypes,
+                blockedPathPatterns, blockedParameterNames);
+    }
+
+    /**
+     * Returns a copy of this configuration with a different policy for a path parameter (matrix
+     * parameter) in a URL path: a {@code ;}, written literally or as {@code %3B} / {@code %3b}.
+     *
+     * <p>Every other setting is taken from {@code this}. {@link #defaults()}, {@link #strict()}
+     * and {@link #paranoid()} reject the path, {@link #lenient()} accepts it (ADR-0030). The
+     * method serves the application that wants one preset with the other answer - typically a
+     * hardened preset in front of an API that addresses resources with matrix parameters, such as
+     * {@code /cars;color=red}.</p>
+     *
+     * <pre>
+     * // strict(), for an API that uses matrix parameters. A Servlet-style back-end strips them
+     * // before it matches the path, so a route decision must not be taken on the path as written.
+     * SecurityConfiguration config = SecurityConfiguration.strict()
+     *         .withPathParameters(true);
+     *
+     * // lenient(), but still rejecting path parameters
+     * SecurityConfiguration guarded = SecurityConfiguration.lenient()
+     *         .withPathParameters(false);
+     * </pre>
+     *
+     * @param allow {@code true} to accept a {@code ;} in a URL path, {@code false} to reject it
+     *        with {@code MATRIX_PARAMETER_DETECTED}
+     * @return A new SecurityConfiguration identical to this one except for
+     *         {@code allowPathParameters}
+     * @since 3.4
+     */
+    public SecurityConfiguration withPathParameters(boolean allow) {
+        return new SecurityConfiguration(
+                maxPathLength, allowDoubleEncoding,
+                maxParameterNameLength, maxParameterValueLength,
+                maxHeaderNameLength, maxHeaderValueLength,
+                maxCookieNameLength, maxCookieValueLength,
+                maxBodySize,
+                allowNullBytes, allowControlCharacters, allowLineBreaksInParameterValues,
+                allowEncodedLineBreaksInHeadersAndCookies, allowEncodedPathSeparators,
+                allow, allowExtendedAscii, normalizeUnicode,
                 caseSensitiveComparison, failOnSuspiciousPatterns,
                 requireSecureCookies, requireHttpOnlyCookies,
                 maxParameterCount, maxHeaderCount, maxCookieCount,
@@ -504,7 +564,7 @@ Set<String> blockedParameterNames
                 maxBodySize,
                 allowNullBytes, allowControlCharacters, allowLineBreaksInParameterValues,
                 allowEncodedLineBreaksInHeadersAndCookies, allowEncodedPathSeparators,
-                allowExtendedAscii, normalizeUnicode,
+                allowPathParameters, allowExtendedAscii, normalizeUnicode,
                 caseSensitiveComparison, failOnSuspiciousPatterns,
                 requireSecureCookies, requireHttpOnlyCookies,
                 maxParameterCount, maxHeaderCount, maxCookieCount,

@@ -57,14 +57,16 @@ class UrlSecurityFailureTypeTest {
     }
 
     @Test
-    void shouldHave26FailureTypes() {
+    void shouldHave27FailureTypes() {
         // Verify we have the expected number of failure types
         // Original 22 (after removing SQL, Command, XSS) + 2 cookie security types
         // + TOO_MANY_ELEMENTS (F-12 collection count enforcement)
         // + ENCODED_PATH_SEPARATOR (ADR-0029)
+        // + MATRIX_PARAMETER_DETECTED (ADR-0030)
         UrlSecurityFailureType[] values = UrlSecurityFailureType.values();
-        assertEquals(26, values.length,
-                "Should have 26 failure types (22 + 2 cookie security + TOO_MANY_ELEMENTS + ENCODED_PATH_SEPARATOR)");
+        assertEquals(27, values.length,
+                "Should have 27 failure types (22 + 2 cookie security + TOO_MANY_ELEMENTS + ENCODED_PATH_SEPARATOR"
+                        + " + MATRIX_PARAMETER_DETECTED)");
     }
 
     @ParameterizedTest
@@ -153,6 +155,10 @@ class UrlSecurityFailureTypeTest {
     void shouldCorrectlyIdentifyStructuralIssues() {
         assertTrue(UrlSecurityFailureType.MALFORMED_INPUT.isStructuralIssue(), "MALFORMED_INPUT should be classified as structural issue");
         assertTrue(UrlSecurityFailureType.INVALID_STRUCTURE.isStructuralIssue(), "INVALID_STRUCTURE should be classified as structural issue");
+        assertTrue(UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED.isStructuralIssue(),
+                "MATRIX_PARAMETER_DETECTED should be classified as structural issue: a path parameter changes the segment a back-end matches");
+        assertFalse(UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED.isPathTraversalAttack(),
+                "MATRIX_PARAMETER_DETECTED is not a traversal: it is also raised where no dot-dot segment is involved");
 
         // Non-structural issues should return false
         assertFalse(UrlSecurityFailureType.PATH_TRAVERSAL_DETECTED.isStructuralIssue(), "PATH_TRAVERSAL_DETECTED should not be classified as structural issue");
@@ -245,6 +251,7 @@ class UrlSecurityFailureTypeTest {
         // A constant added later is appended, so that no existing ordinal moves
         assertEquals(24, UrlSecurityFailureType.INVALID_INPUT.ordinal());
         assertEquals(25, UrlSecurityFailureType.ENCODED_PATH_SEPARATOR.ordinal());
+        assertEquals(26, UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED.ordinal());
     }
 
     @Test

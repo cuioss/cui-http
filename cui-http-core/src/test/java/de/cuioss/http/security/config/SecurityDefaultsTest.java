@@ -158,6 +158,7 @@ class SecurityDefaultsTest {
                 config.allowLineBreaksInParameterValues(),
                 config.allowEncodedLineBreaksInHeadersAndCookies(),
                 config.allowEncodedPathSeparators(),
+                config.allowPathParameters(),
                 config.allowExtendedAscii(), config.normalizeUnicode(),
                 config.caseSensitiveComparison(), config.failOnSuspiciousPatterns(),
                 config.requireSecureCookies(), config.requireHttpOnlyCookies(),
