@@ -19,7 +19,9 @@ the API Sheriff epic `quality-report-2026-12` has been told so.
 The Token-Sheriff quality review of 2026-12 (Token-Sheriff `doc/quality-report/`, revision `ea244474`) traced two
 further gaps to this library, both in the HTTP client packages: a blocking call has no deadline for the whole
 exchange (findings VS-1, VS-33, CL-2 there), and the adapter logs the text of a failed exchange as it arrived
-(VS-10). They ride the same 3.4 as WS-02 / PLAN-03. Done therefore means all three plans landed.
+(VS-10). They ride the same 3.4 as WS-02 / PLAN-03. PLAN-03 landed on 2026-12-25 (pull request 327); the reading
+of its merged code left two major points that PLAN-04 closes. Done therefore means PLAN-01, PLAN-02 and PLAN-04
+landed as well.
 
 ## Queue annotations
 
@@ -27,9 +29,10 @@ exchange (findings VS-1, VS-33, CL-2 there), and the adapter logs the text of a 
   (QR-011, QR-012, QR-017, QR-047, QR-052, QR-188). Run first.
 - PLAN-02 — carries QR-035, QR-194, QR-073 and QR-130. Shares five files with PLAN-01; expect the overlap
   question when both are emitted in one round. Held back by the operator on 2026-12-25 until PLAN-01 landed.
-- PLAN-03 — carries the cui-http side of Token-Sheriff VS-1, VS-33, CL-2 (no deadline for an exchange) and VS-10
-  (unsanitised failure text in HTTP-114, HTTP-200 and the failure result). Shares only the two appended
-  documents with PLAN-01 and PLAN-02.
+- PLAN-03 — landed 2026-12-25, pull request 327, `e7f8093`; record in `landings/PLAN-03.md`, pair archived.
+- PLAN-04 — closes the two major points of the PLAN-03 landing: a cancellation of a future derived from
+  `sendAsync` no longer reaches the request, and the redirect-hop cancellation has no test. Depends on PLAN-03
+  (landed). Shares only `doc/upgrade-notes.adoc` (appended) with PLAN-01 and PLAN-02. Must land before 3.4 is cut.
 
 ## Decisions
 
@@ -47,14 +50,20 @@ exchange (findings VS-1, VS-33, CL-2 there), and the adapter logs the text of a 
   because the operator asked for it and because the library already has the sanitising function it does not use.
   The Token-Sheriff findings themselves stay there; only the statements about this library were removed from
   its report.
+- 2026-12-25 — `analyze`: PLAN-03 reconciled as shipped (pull request 327). Its two major findings are staged
+  as PLAN-04 in WS-02 on the operator's answer "Stage PLAN-04"; no open staged plan fits, PLAN-02 being the
+  header and forwarded surface of WS-01 (consolidating profile). The minors and infos stay in
+  `landings/PLAN-03.md`.
 
 ## Open Defects
 
-- none
+- Inbox message `rb-03-client-deadline-and-log-sanitising-001.md` (PLAN-03): landing incomplete,
+  `missing_keys: total_tokens` (the harness measured none, value `unknown`). Reconciled as far as it goes; a
+  paste from that run may still add the figure.
 
 ## Watches
 
-- After both plans landed: cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
+- After PLAN-01, PLAN-02 and PLAN-04 landed: cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
   PLAN-09 is re-grounded and un-parked.
 - After 3.4 is released: tell Token-Sheriff that the deadline and the sanitised failure text exist, so its
   findings VS-1, VS-33, CL-2 and VS-10 can use them.

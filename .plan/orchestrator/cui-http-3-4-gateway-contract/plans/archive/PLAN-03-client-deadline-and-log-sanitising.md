@@ -83,13 +83,21 @@ in cui-http 3.4.
 ## Claim Labels
 
 - HYPOTHESIS: the read timeout bounds the wait for the response headers only, so a body that stalls after them is not bounded — confirm/refute at `cui-http-core/src/main/java/de/cuioss/http/client/handler/HttpHandler.java` § `requestBuilder` and `sendAsync`, with the stalled-body test of deliverable 4 (verify-at-outline)
+  - verdict: corroborated | checked_at: e7f8093 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: holds up to Java 25 (HttpHandler.java:519, JDK 25 cancels the timer before the body); the lane measured the body covered from Java 26, not re-measured here
 - OBSERVED: every `*Blocking` call waits with `future.get()` and no time limit — read at `cui-http-core/src/main/java/de/cuioss/http/client/adapter/HttpAdapter.java` § `await` (line 434)
+  - verdict: corroborated | checked_at: e7f8093 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: base HttpAdapter.java:434 await uses future.get() with no limit
 - OBSERVED: the read timeout is applied as the request timeout of the JDK request builder and nowhere else — read at `cui-http-core/src/main/java/de/cuioss/http/client/handler/HttpHandler.java` § `requestBuilder` (line 484)
+  - verdict: corroborated | checked_at: e7f8093 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: requestBuilder is the only place the timeout is applied (HttpHandler.java:519 on main, 484 at base)
 - OBSERVED: HTTP-114 and HTTP-200 are written with `throwable.getMessage()` as it arrived, and the failure result carries the same text — read at `cui-http-core/src/main/java/de/cuioss/http/client/adapter/ETagAwareHttpAdapter.java` § the `exceptionally` handler (lines 743-749)
+  - verdict: corroborated | checked_at: e7f8093 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: base ETagAwareHttpAdapter.java:743-749 wrote throwable.getMessage() raw; re-read
 - OBSERVED: a function that bounds a value and replaces control characters exists and is package-private to the handler package — read at `cui-http-core/src/main/java/de/cuioss/http/client/handler/HttpHandler.java` § `sanitizeForMessage` (line 767)
+  - verdict: corroborated | checked_at: e7f8093 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: base HttpHandler.java:767 package-private; public since e7f8093 at line 864
 - OBSERVED: Token-Sheriff findings VS-1, VS-33 and CL-2 (a stalled body holds the caller, probe on Java 25) and VS-10 (control characters and a full redirect target in the log, also written by this library first) name these gaps — read at Token-Sheriff `doc/quality-report/code-review-validation.adoc` § `VS-1`, `VS-10`, `VS-33`, `doc/quality-report/code-review-client.adoc` § `CL-2` and `doc/quality-report/adversarial-verification.adoc` rows `VS-1`, `VS-10`, revision `ea244474`
+  - verdict: corroborated | checked_at: e7f8093 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: read by the orchestrator in Token-Sheriff doc/quality-report at ea244474 when the spec was staged; the cui-http statements were removed there by PR 1057
 - HYPOTHESIS: a failure message can carry a redirect or request target including its query string — confirm/refute at `cui-http-core/src/main/java/de/cuioss/http/client/handler/RedirectNotAllowedException.java` § constructor (line 97) (verify-at-outline)
+  - verdict: corroborated | checked_at: e7f8093 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: base RedirectNotAllowedException.java:97-98 embeds source and target with their query strings
 - HYPOTHESIS: `ResilientHttpAdapter` logs no remote failure text of its own, so the three places of deliverable 3 are all there are — confirm/refute at `cui-http-core/src/main/java/de/cuioss/http/client/adapter/ResilientHttpAdapter.java` § every `LOGGER` call (verify-at-outline)
+  - verdict: contradicted | checked_at: e7f8093 | by: cui-http-3-4-gateway-contract/analyze | rescoped: no | evidence: ResilientHttpAdapter logs no remote text, but the three places were not all: HTTP-108, HTTP-201, HTTP-106/107 also wrote exception text (ETagAwareHttpAdapter.java:708, 684); fixed in e7f8093
 
 ## Expected Surface
 

@@ -1,11 +1,11 @@
 {
-  "id": "PLAN-03",
-  "slug": "client-deadline-and-log-sanitising",
+  "id": "PLAN-04",
+  "slug": "client-cancellation-through-derived-futures",
   "workstream": "WS-02",
-  "status": "running",
+  "status": "staged",
   "lane": "runbook",
   "plan_marshall_plan_id": "",
   "pr": "",
   "landing": "",
-  "seq": 3
+  "seq": 4
 }
