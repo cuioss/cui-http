@@ -65,16 +65,20 @@ landed as well.
 - Inbox message `rb-03-client-deadline-and-log-sanitising-001.md` (PLAN-03): landing incomplete,
   `missing_keys: total_tokens` (the harness measured none, value `unknown`). Reconciled as far as it goes; a
   paste from that run may still add the figure.
+  [keep: open_item — the figure was never supplied; handle-open decides whether it is accepted as unknown]
 - Inbox message `rb-01-canonical-path-contract-001.md` (PLAN-01): landing incomplete, `missing_keys: total_tokens`
   (value `unknown`). Reconciled as far as it goes.
+  [keep: open_item — the figure was never supplied; handle-open decides whether it is accepted as unknown]
 - Inbox message `rb-04-client-cancellation-through-derived-futures-001.md` (PLAN-04): landing incomplete,
   `missing_keys: total_tokens` (value `unknown`). Reconciled as far as it goes.
+  [keep: open_item — the figure was never supplied; handle-open decides whether it is accepted as unknown]
 
 ## Watches
 
 - After PLAN-02 landed (PLAN-01, PLAN-03 and PLAN-04 have): cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
   PLAN-09 is re-grounded and un-parked.
+  [keep: owed_outside — PLAN-09 is a plan of the API Sheriff repository; the release and the notice are still owed]
 - After 3.4 is released: tell Token-Sheriff that the deadline and the sanitised failure text exist, so its
   findings VS-1, VS-33, CL-2 and VS-10 can use them.
-- Both landings report 0 review-body findings from `review-gate` beside 8 and 9 counted by hand: the gate does
+- All three landings report 0 review-body findings from `review-gate` beside 8, 9 and 4 counted by hand: the gate does
   not parse CodeRabbit's review body in this repository. A `land-spec` matter, outside this ledger.
