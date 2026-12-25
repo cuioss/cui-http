@@ -166,6 +166,37 @@ class HttpHandlerFailureTextTest {
                 () -> assertNoRecordContains(OWN_SECRET));
     }
 
+    @Test
+    @DisplayName("HTTP-107 names the pinged URI without its query string")
+    void interruptedPingIsLoggedWithoutQueryString() throws Exception {
+        HttpStatusFamily family;
+        // Accepts the connection in its backlog and never answers, so the ping is still waiting
+        // when it meets the interrupt.
+        try (ServerSocket silent = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+             HttpHandler handler = HttpHandler.builder()
+                     .url("http://127.0.0.1:" + silent.getLocalPort() + "/ping?api_key=" + OWN_SECRET)
+                     .allowInsecureHttp(true)
+                     .build()) {
+            family = pingWhileInterrupted(handler);
+        }
+
+        String logged = singleLogMessage("HTTP-107");
+        assertAll("HTTP-107",
+                () -> assertEquals(HttpStatusFamily.UNKNOWN, family),
+                () -> assertTrue(logged.contains("/ping: "), logged),
+                () -> assertNoRecordContains(OWN_SECRET));
+    }
+
+    /** Pings with the interrupt flag set, and clears the flag again so it does not reach the next test. */
+    private static HttpStatusFamily pingWhileInterrupted(HttpHandler handler) {
+        Thread.currentThread().interrupt();
+        try {
+            return handler.pingHead();
+        } finally {
+            assertTrue(Thread.interrupted(), "the ping restores the interrupt flag");
+        }
+    }
+
     private static void assertNoRecordContains(String secret) {
         List<String> leaking = TestLoggerFactory.getTestHandler().getRecords().stream()
                 .map(LogRecord::getMessage)

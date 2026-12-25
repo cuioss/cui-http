@@ -37,7 +37,7 @@ LogMessages Classes:
 |HTTP-107
 |Handler
 |Interrupted while pinging URI %s: %s
-|Logged when thread is interrupted during HTTP ping operation. Parameters: URI being pinged, as a target; error message, sanitised (see <<failure-text>>). Note: Not tested due to complexity of reliably triggering InterruptedException.
+|Logged when thread is interrupted during HTTP ping operation. Parameters: URI being pinged, as a target; error message, sanitised (see <<failure-text>>).
 
 |HTTP-108
 |Adapter

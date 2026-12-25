@@ -16,6 +16,7 @@
 package de.cuioss.http.client.adapter;
 
 import de.cuioss.http.client.ContentType;
+import de.cuioss.http.client.converter.HttpRequestConverter;
 import de.cuioss.http.client.converter.HttpResponseConverter;
 import de.cuioss.http.client.handler.HttpHandler;
 import de.cuioss.http.client.result.HttpErrorCategory;
@@ -43,9 +44,11 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -172,6 +175,64 @@ class ETagAwareHttpAdapterFailureTextTest {
                 .httpHandler(handler)
                 .responseConverter(converter)
                 .build();
+    }
+
+    @Test
+    @DisplayName("HTTP-201 and the failure result carry the neutralised text of a request that cannot be built")
+    @ModuleDispatcher
+    void requestBuildFailureIsNeutralised(URIBuilder uriBuilder) {
+        HttpAdapter<String> adapter = adapterFor(uriBuilder.addPathSegments("api", "data").build().toString(),
+                new FailingBodyConverter(new IOException()));
+
+        // The JDK rejects the header name and repeats it in the message of its exception.
+        HttpResult<String> result = adapter.getBlocking(Map.of("boom" + CONTROL_CHARACTERS + FORGED_LINE, "value"));
+
+        assertNeutralised(result, singleLogMessage(TestLogLevel.ERROR, "HTTP-201"));
+    }
+
+    @Test
+    @DisplayName("HTTP-108 and the failure result carry the neutralised text of a body that cannot be serialised")
+    @ModuleDispatcher
+    void serializationFailureIsNeutralised(URIBuilder uriBuilder) {
+        handler = HttpHandler.builder()
+                .url(uriBuilder.addPathSegments("api", "data").build().toString())
+                .allowInsecureHttp(true)
+                .build();
+        HttpAdapter<String> adapter = ETagAwareHttpAdapter.<String>builder()
+                .httpHandler(handler)
+                .responseConverter(new FailingBodyConverter(new IOException()))
+                .requestConverter(new FailingRequestConverter("boom" + CONTROL_CHARACTERS + FORGED_LINE))
+                .build();
+
+        HttpResult<String> result = adapter.postBlocking(Generators.nonBlankStrings().next());
+
+        assertAll("HTTP-108",
+                () -> assertEquals(Optional.of(HttpErrorCategory.INVALID_CONTENT), result.getErrorCategory()),
+                () -> assertNeutralised(result, singleLogMessage(TestLogLevel.WARN, "HTTP-108")));
+    }
+
+    private static void assertNeutralised(HttpResult<String> result, String logged) {
+        String resultMessage = result.getErrorMessage().orElseThrow();
+        assertAll("failure text",
+                () -> assertFalse(result.isSuccess(), "the call fails"),
+                () -> assertFreeOfControlCharacters(resultMessage),
+                () -> assertFreeOfControlCharacters(logged),
+                () -> assertTrue(resultMessage.contains("boom"), "the readable part is kept: " + resultMessage),
+                () -> assertTrue(logged.contains("boom"), "the readable part is kept: " + logged));
+    }
+
+    /** A request converter that refuses every body with the given text. */
+    private record FailingRequestConverter(String failureText) implements HttpRequestConverter<String> {
+
+        @Override
+        public HttpRequest.BodyPublisher toBodyPublisher(@Nullable String content) {
+            throw new IllegalArgumentException(failureText);
+        }
+
+        @Override
+        public ContentType contentType() {
+            return ContentType.TEXT_PLAIN;
+        }
     }
 
     private static String singleLogMessage(TestLogLevel level, String identifier) {

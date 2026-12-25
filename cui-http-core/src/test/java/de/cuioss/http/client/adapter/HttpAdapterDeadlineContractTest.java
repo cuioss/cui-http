@@ -142,6 +142,26 @@ class HttpAdapterDeadlineContractTest {
     }
 
     @Test
+    @DisplayName("An exchange that fails by itself as the deadline passes is reported with its failure")
+    void failureAsTheDeadlinePassesIsReported() {
+        IllegalStateException failure = new IllegalStateException(Generators.nonBlankStrings().next());
+        // Answers the cancellation of the deadline with a failure of its own, as an exchange does
+        // that fails at the moment the deadline passes.
+        CompletableFuture<HttpResult<String>> exchange = new CompletableFuture<>() {
+            @Override
+            public boolean cancel(boolean mayInterruptIfRunning) {
+                return completeExceptionally(failure);
+            }
+        };
+        CompletableFuture<HttpResult<String>> bounded = HttpAdapter.withDeadline(exchange, SHORT);
+
+        ExecutionException thrown = assertThrows(ExecutionException.class,
+                () -> bounded.get(5, TimeUnit.SECONDS));
+
+        assertSame(failure, thrown.getCause());
+    }
+
+    @Test
     @DisplayName("An exchange that fails with an exception in time is reported with that exception")
     void failedExchangeIsReportedWithItsException() {
         IOException failure = new IOException(Generators.nonBlankStrings().next());

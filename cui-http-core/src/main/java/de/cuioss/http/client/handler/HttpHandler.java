@@ -41,7 +41,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiPredicate;
 import java.util.regex.Pattern;
@@ -648,15 +647,12 @@ public final class HttpHandler implements AutoCloseable {
      */
     public <R> CompletableFuture<HttpResponse<R>> sendAsync(HttpRequest request, HttpResponse.BodyHandler<R> bodyHandler) {
         CompletableFuture<HttpResponse<R>> exchange = new CompletableFuture<>();
-        AtomicReference<@Nullable CompletableFuture<?>> inFlight = new AtomicReference<>();
+        // Holds a finished future until the first hop is published, so there is always one to cancel.
+        AtomicReference<CompletableFuture<?>> inFlight = new AtomicReference<>(
+                CompletableFuture.completedFuture(null));
         // Completing the exchange in any way, a cancellation included, tears down the hop that is
         // still running. After a normal completion that hop is done and the cancel changes nothing.
-        exchange.whenComplete((_, _) -> {
-            CompletableFuture<?> hop = inFlight.getAndSet(null);
-            if (hop != null) {
-                hop.cancel(true);
-            }
-        });
+        exchange.whenComplete((_, _) -> inFlight.get().cancel(true));
         sendAsyncHop(new AsyncExchange<>(exchange, inFlight, discardingIntermediateBodies(bodyHandler)), request, 0);
         return exchange;
     }
@@ -671,13 +667,7 @@ public final class HttpHandler implements AutoCloseable {
      *                   {@link #discardingIntermediateBodies(HttpResponse.BodyHandler)}
      */
     private record AsyncExchange<R>(CompletableFuture<HttpResponse<R>> result,
-    AtomicReference<@Nullable CompletableFuture<?>> inFlight, HttpResponse.BodyHandler<R> hopHandler) {
-
-        /** Completes the caller-facing future with a failure, in the shape a derived stage reports. */
-        void fail(Throwable throwable) {
-            result.completeExceptionally(
-                    throwable instanceof CompletionException ? throwable : new CompletionException(throwable));
-        }
+    AtomicReference<CompletableFuture<?>> inFlight, HttpResponse.BodyHandler<R> hopHandler) {
     }
 
     /**
@@ -702,9 +692,11 @@ public final class HttpHandler implements AutoCloseable {
         // The stage thenAccept returns fails both when the hop failed and when continueAfterHop
         // threw - a refusal raised by nextHop, or a next hop that could not be started - so every
         // failure reaches the exchange and none is lost in a callback whose result nobody reads.
+        // A dependent stage reports each of them as a CompletionException around the cause, which
+        // is the shape the caller-facing future has always had.
         hop.thenAccept(response -> continueAfterHop(exchange, request, response, hopsFollowed))
                 .exceptionally(throwable -> {
-                    exchange.fail(throwable);
+                    exchange.result().completeExceptionally(throwable);
                     return null;
                 });
     }
