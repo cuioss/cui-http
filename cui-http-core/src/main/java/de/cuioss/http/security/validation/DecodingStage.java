@@ -52,24 +52,17 @@ import java.util.regex.Pattern;
  *   <li><strong>Unicode Normalization</strong> - Always inspects the canonical form and rejects a
  *       fold that introduces a structural separator; {@code normalizeUnicode} decides only
  *       whether the canonical form or the input form is the value returned</li>
- *   <li><strong>Path Parameter Policy</strong> - For {@code URL_PATH}, rejects a {@code ;} in the
- *       decoded path - a path parameter (matrix parameter), written literally or as {@code %3B} -
- *       with {@code MATRIX_PARAMETER_DETECTED} unless
- *       {@link SecurityConfiguration#allowPathParameters()} admits it (ADR-0030). It runs behind
- *       every detection above, so that each keeps its own, more specific verdict</li>
  *   <li><strong>Encoded Path Separator Policy</strong> - For {@code URL_PATH}, rejects a
  *       percent-encoded {@code /} or {@code \} ({@code %2F}, {@code %5C}) with
  *       {@code ENCODED_PATH_SEPARATOR} unless
  *       {@link SecurityConfiguration#allowEncodedPathSeparators()} admits it (ADR-0029). It is
- *       the last check</li>
+ *       the last check, so that every detection above keeps its own, more specific verdict</li>
  * </ol>
  *
  * <h3>Raw and encoded spellings receive the same verdict</h3>
  * <p>Every detection gate above is unconditional, so a value cannot buy a softer verdict by being
- * spelled in encoded form. (Two steps are configurable, and neither softens a verdict for the
- * encoded spelling. The path-parameter policy reads the decoded value, so it gives the literal
- * and the encoded semicolon one verdict. The encoded-path-separator policy works in the opposite
- * direction: it gives the encoded spelling of a separator a
+ * spelled in encoded form. (The encoded-path-separator policy is the one configurable step and
+ * works in the opposite direction: it gives the encoded spelling of a separator a
  * <em>harsher</em> verdict than the raw one, because the two are not equivalent under RFC 3986,
  * and a configuration that admits it gives up segment structure, not a detection.) The two gates that were previously configuration-dependent - the double-encoding
  * pair and the Unicode structural-fold check - are the ones that made the encoded spelling of a
@@ -97,9 +90,6 @@ import java.util.regex.Pattern;
  *   <li><strong>Malformed UTF-8</strong> - Rejects every byte sequence a reporting UTF-8 decoder
  *       refuses, which subsumes the overlong encodings a fixed denylist could only enumerate</li>
  *   <li><strong>Invalid Encoding</strong> - Catches malformed percent-encoded sequences</li>
- *   <li><strong>Path Parameters</strong> - Rejects a {@code ;} in a decoded URL path under
- *       every preset but {@code lenient()}, so a back-end that strips path parameters reads the
- *       path that was validated</li>
  *   <li><strong>Encoded Path Separators</strong> - Rejects {@code %2F} and {@code %5C} in a URL
  *       path under every preset but {@code lenient()}, so the decoded path never holds more
  *       segments than the request named</li>
@@ -210,8 +200,6 @@ ValidationType validationType) implements HttpSecurityValidator {
      *       rejected when it introduces a structural separator. Only the returned value depends
      *       on {@code normalizeUnicode}: the canonical form when it is enabled, the decoded input
      *       form when it is not</li>
-     *   <li>Path-parameter policy and encoded-path-separator policy, in this order and for
-     *       {@code URL_PATH} only - the two configurable steps described on the class</li>
      * </ol>
      *
      * @param value The input string to validate and decode
@@ -231,10 +219,6 @@ ValidationType validationType) implements HttpSecurityValidator {
      *                                    parameter name</li>
      *                                <li>UNICODE_NORMALIZATION_CHANGED - if normalization introduces a
      *                                    structurally significant separator character</li>
-     *                                <li>MATRIX_PARAMETER_DETECTED - if a URL path holds a {@code ;}
-     *                                    and the configuration does not admit path parameters</li>
-     *                                <li>ENCODED_PATH_SEPARATOR - if a URL path holds a percent-encoded
-     *                                    separator and the configuration does not admit it</li>
      *                              </ul>
      */
     @Override
@@ -376,12 +360,7 @@ ValidationType validationType) implements HttpSecurityValidator {
                     .build();
         }
 
-        // Step 5: Apply the path-parameter policy (ADR-0030). Like step 6 it is a policy and not a
-        // detection, so it stands behind every unconditional check above: a path that also holds
-        // a null byte, a line break or a second encoding layer keeps that verdict.
-        rejectPathParameter(value, decoded);
-
-        // Step 6: Apply the encoded-path-separator policy (ADR-0029). It is the last check of
+        // Step 5: Apply the encoded-path-separator policy (ADR-0029). It is the last check of
         // this stage on purpose: every detection above is unconditional and more specific, so a
         // null byte, a line break, a homoglyph separator or a second encoding layer next to the
         // encoded separator keeps its own verdict under every configuration, and only a path
@@ -592,47 +571,6 @@ ValidationType validationType) implements HttpSecurityValidator {
                     .originalInput(value)
                     .detail("Percent-encoded path separator (%2F or %5C) in URL path: decoding would add "
                             + hidden + " separator(s) to the path")
-                    .build();
-        }
-    }
-
-    /**
-     * Rejects a path parameter (matrix parameter) in a URL path unless the configuration admits it
-     * (ADR-0030).
-     *
-     * <p>A {@code ;} ends the name of a path segment and starts its parameters. A Servlet-style
-     * container strips everything from the {@code ;} to the end of the segment before it matches
-     * the path, so {@code /api;x=1/admin} is {@code /api/admin} to it. A caller that routed or
-     * authorised on the path as written decided about another path than the one the back-end
-     * serves.</p>
-     *
-     * <p>The check reads the decoded path, so the literal {@code ;} and its escape {@code %3B}, in
-     * either hex-digit case, receive the same verdict under either setting of the flag (ADR-0017).
-     * No other spelling reaches this point: a second encoding layer ({@code %253B}) and a
-     * compatibility character that folds to {@code ;} are rejected above under every
-     * configuration.</p>
-     *
-     * <p>A {@code ..} segment that carries a path parameter never arrives here in the path
-     * pipeline: the wire-form pattern stage rejects it under every configuration (ADR-0028), and
-     * reports it with this failure type where path parameters are refused.</p>
-     *
-     * @param value the wire form of the component
-     * @param decoded the percent-decoded form of {@code value}
-     * @throws UrlSecurityException with {@link UrlSecurityFailureType#MATRIX_PARAMETER_DETECTED}
-     *         if this stage validates a URL path, the configuration does not admit path
-     *         parameters, and the decoded path holds a {@code ;}
-     */
-    private void rejectPathParameter(String value, String decoded) throws UrlSecurityException {
-        if (validationType != ValidationType.URL_PATH || config.allowPathParameters()) {
-            return;
-        }
-        int position = decoded.indexOf(';');
-        if (position >= 0) {
-            throw UrlSecurityException.builder()
-                    .failureType(UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED)
-                    .validationType(validationType)
-                    .originalInput(value)
-                    .detail("Path parameter separator ';' at position " + position + " of the decoded URL path")
                     .build();
         }
     }

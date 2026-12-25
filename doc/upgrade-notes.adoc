@@ -79,7 +79,8 @@ that admits path parameters still does. A consumer that counts or alerts on
 `PATH_TRAVERSAL_DETECTED` or on `UrlSecurityFailureType.isPathTraversalAttack()` sees this case
 under the new type, which that predicate does not cover.
 
-*Reference.* xref:adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0030],
+*Reference.* https://github.com/cuioss/cui-http/pull/326[#326],
+xref:adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0030],
 xref:http-security/configuration.adoc#path-parameters-per-preset[Path parameters per preset].
 
 [#u34-api]
@@ -99,7 +100,8 @@ over the enum that has no `default` branch.
 source-compatible. Add the argument where the constructor must be used. Add a branch for the new
 constant, or a `default`.
 
-*Reference.* xref:adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0030].
+*Reference.* https://github.com/cuioss/cui-http/pull/326[#326],
+xref:adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0030].
 
 [#u34-test-artifact]
 === Published test artifact (classifier `generators`)
@@ -118,7 +120,8 @@ constant, or a `default`.
 the failure type of a `PathParameterTraversalAttackDatabase` entry against a configuration that
 admits path parameters expects `PATH_TRAVERSAL_DETECTED`.
 
-*Reference.* xref:adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0030].
+*Reference.* https://github.com/cuioss/cui-http/pull/326[#326],
+xref:adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0030].
 
 == 3.3
 

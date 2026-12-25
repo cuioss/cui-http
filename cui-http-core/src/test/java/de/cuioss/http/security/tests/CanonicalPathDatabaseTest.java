@@ -106,7 +106,7 @@ class CanonicalPathDatabaseTest {
     }
 
     @ParameterizedTest
-    @ArgumentsSource(CanonicalPathDatabase.ArgumentsProvider.class)
+    @ArgumentsSource(CanonicalPathDatabase.CaseProvider.class)
     @DisplayName("Every case is consistent in itself: both wire forms decode to the decoded form")
     void everyCaseIsConsistentInItself(CanonicalPathTestCase testCase) {
         String canonicalWithoutEscapes = ESCAPE.matcher(testCase.canonicalWirePath()).replaceAll("");
@@ -130,7 +130,7 @@ class CanonicalPathDatabaseTest {
     }
 
     @ParameterizedTest
-    @ArgumentsSource(CanonicalPathDatabase.ArgumentsProvider.class)
+    @ArgumentsSource(CanonicalPathDatabase.CaseProvider.class)
     @DisplayName("Every case holds nothing a configuration refuses")
     void everyCaseHoldsNothingAConfigurationRefuses(CanonicalPathTestCase testCase) {
         String decoded = testCase.decodedPath();

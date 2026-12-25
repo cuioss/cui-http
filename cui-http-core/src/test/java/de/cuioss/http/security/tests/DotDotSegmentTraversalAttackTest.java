@@ -252,8 +252,8 @@ class DotDotSegmentTraversalAttackTest {
             // preset that refuses path parameters (ADR-0030); it is rejected either way (ADR-0028).
             // With both dots and the separator before them percent-encoded, the value is a fully
             // encoded traversal sequence first, which keeps its own, more specific verdict.
-            boolean fullyEncodedSequence = separator != Separator.SLASH
-                    && (dotSpelling == DotSpelling.ENCODED_LOWER || dotSpelling == DotSpelling.ENCODED_UPPER);
+            boolean fullyEncodedSequence = separator.spelling().startsWith("%")
+                    && dotSpelling.spelling().indexOf('.') < 0;
             UrlSecurityFailureType expected = shape == Shape.PATH_PARAMETER && !fullyEncodedSequence
                     && !preset.configuration().allowPathParameters()
                     ? UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED

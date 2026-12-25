@@ -54,6 +54,12 @@ import java.util.Optional;
  *       decoded and normalized value</li>
  * </ol>
  *
+ * <p>Behind the six stages the pipeline applies the <strong>path-parameter policy</strong>
+ * ({@code PathParameterPolicyStage}, ADR-0030) to their result: a {@code ;} in the decoded path
+ * is rejected with {@code MATRIX_PARAMETER_DETECTED} unless the configuration admits path
+ * parameters. It runs last, so that every detection of the stages keeps its own verdict, and it
+ * is not an element of {@link #getStages()}.</p>
+ *
  * <p>Pattern matching runs on both sides of decoding by design. The pre-decode pass catches raw
  * attack literals that decoding would otherwise consume or rewrite before they could be seen; the
  * post-normalization pass catches the patterns that only become visible once percent-decoding and
@@ -140,6 +146,9 @@ public final class URLPathValidationPipeline extends AbstractValidationPipeline 
     @ToString.Exclude
     private final SecurityConfiguration config;
 
+    /** Applied to the result of the stages; see {@link #validate(String)}. */
+    private final PathParameterPolicyStage pathParameterPolicy;
+
     /**
      * Creates a new URL path validation pipeline with the specified configuration.
      *
@@ -166,6 +175,39 @@ public final class URLPathValidationPipeline extends AbstractValidationPipeline 
             List<HttpSecurityValidator> stages) {
         super(stages, Objects.requireNonNull(eventCounter, "EventCounter must not be null"));
         this.config = config;
+        this.pathParameterPolicy = new PathParameterPolicyStage(config, VALIDATION_TYPE);
+    }
+
+    /**
+     * Runs the stages and then applies the path-parameter policy to their result.
+     *
+     * <p>The policy stands behind the stages, on the decoded and normalised path: the literal
+     * {@code ;} and its escapes receive one verdict, and no detection of a stage is overtaken by
+     * it (ADR-0030). Its rejection is counted and shaped like a stage's.</p>
+     *
+     * @param value the percent-encoded path component, or {@code null}
+     * @return the decoded, normalised path, or an empty {@code Optional} if {@code value} is
+     *         {@code null}
+     * @throws UrlSecurityException if a stage or the path-parameter policy rejects the path
+     */
+    @Override
+    public Optional<String> validate(@Nullable String value) throws UrlSecurityException {
+        Optional<String> validated = super.validate(value);
+        if (value == null || validated.isEmpty()) {
+            return validated;
+        }
+        try {
+            return pathParameterPolicy.validate(validated.get());
+        } catch (UrlSecurityException e) {
+            eventCounter.increment(e.getFailureType());
+            throw UrlSecurityException.builder()
+                    .failureType(e.getFailureType())
+                    .validationType(VALIDATION_TYPE)
+                    .originalInput(value)
+                    .detail(e.getDetail().orElse("Validation failed"))
+                    .cause(e)
+                    .build();
+        }
     }
 
     private static List<HttpSecurityValidator> createStages(SecurityConfiguration config) {
@@ -255,7 +297,10 @@ public final class URLPathValidationPipeline extends AbstractValidationPipeline 
      *
      * <p>Consequences of validating the wire form:</p>
      * <ul>
-     *   <li>The length limit applies to the wire form, as it does for a request.</li>
+     *   <li>The length limit applies to the wire form, as it does for a request. A decoded path
+     *       that is itself longer than {@code maxPathLength} is rejected with
+     *       {@code PATH_TOO_LONG} before any wire form is built: each of its characters needs at
+     *       least one character on the wire.</li>
      *   <li>A literal {@code %} followed by two hex digits ({@code /a%2Fb} as decoded text) is
      *       rejected with {@code DOUBLE_ENCODING}: its wire form is {@code /a%252Fb}, which no
      *       configuration accepts.</li>
@@ -287,6 +332,12 @@ public final class URLPathValidationPipeline extends AbstractValidationPipeline 
         if (decodedPath == null) {
             return Optional.empty();
         }
+        if (decodedPath.length() > config.maxPathLength()) {
+            // The wire form is at least as long as the decoded form, so it would be rejected for
+            // its length. Rejecting here keeps the work for an overlong value bounded.
+            throw reject(decodedPath, UrlSecurityFailureType.PATH_TOO_LONG,
+                    "Decoded path length %d exceeds maximum %d".formatted(decodedPath.length(), config.maxPathLength()));
+        }
         return Optional.of(canonicalize(decodedPath, toWireForm(decodedPath, decodedPath)));
     }
 
@@ -302,7 +353,8 @@ public final class URLPathValidationPipeline extends AbstractValidationPipeline 
         String decoded = runStages(callerInput, wireInput);
         String wire = toWireForm(callerInput, decoded);
         if (!wire.equals(wireInput) && !runStages(callerInput, wire).equals(decoded)) {
-            throw reject(callerInput, "Wire form of the path does not validate to the path it was built from");
+            throw reject(callerInput, UrlSecurityFailureType.INVALID_ENCODING,
+                    "Wire form of the path does not validate to the path it was built from");
         }
         return new CanonicalPath(decoded, wire);
     }
@@ -350,8 +402,9 @@ public final class URLPathValidationPipeline extends AbstractValidationPipeline 
             if (CharacterValidationConstants.RFC3986_PATH_CHARS.test(codePoint)) {
                 wire.append((char) codePoint);
             } else if (codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE) {
-                throw reject(callerInput, "Unpaired surrogate (U+%04X) at position %d has no UTF-8 encoding"
-                        .formatted(codePoint, i));
+                throw reject(callerInput, UrlSecurityFailureType.INVALID_ENCODING,
+                        "Unpaired surrogate (U+%04X) at position %d has no UTF-8 encoding"
+                                .formatted(codePoint, i));
             } else {
                 for (byte octet : Character.toString(codePoint).getBytes(StandardCharsets.UTF_8)) {
                     wire.append('%').append(HEX_DIGITS.charAt((octet >> 4) & 0x0F)).append(HEX_DIGITS.charAt(octet & 0x0F));
@@ -366,10 +419,10 @@ public final class URLPathValidationPipeline extends AbstractValidationPipeline 
      * Counts and builds a rejection this class raises itself, in the shape the stages' rejections
      * leave {@link #validate(String)} in.
      */
-    private UrlSecurityException reject(String callerInput, String detail) {
-        eventCounter.increment(UrlSecurityFailureType.INVALID_ENCODING);
+    private UrlSecurityException reject(String callerInput, UrlSecurityFailureType failureType, String detail) {
+        eventCounter.increment(failureType);
         return UrlSecurityException.builder()
-                .failureType(UrlSecurityFailureType.INVALID_ENCODING)
+                .failureType(failureType)
                 .validationType(VALIDATION_TYPE)
                 .originalInput(callerInput)
                 .detail(detail)

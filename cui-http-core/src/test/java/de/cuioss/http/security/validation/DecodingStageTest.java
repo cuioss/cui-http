@@ -47,19 +47,11 @@ class DecodingStageTest {
     private SecurityConfiguration strictConfig;
     private DecodingStage pathDecoder;
     /**
-     * A path decoder whose configuration admits a percent-encoded path separator (ADR-0029) and,
-     * for the HTML entities some of these inputs carry, a path parameter (ADR-0030). The
+     * A path decoder whose configuration admits a percent-encoded path separator (ADR-0029). The
      * tests that are about decoding mechanics and happen to use {@code %2F} as their escape run
      * against it; the policy itself is the subject of {@link EncodedPathSeparatorPolicy}.
      */
     private DecodingStage separatorAdmittingPathDecoder;
-    /**
-     * A path decoder whose configuration admits a path parameter (ADR-0030). The tests that show
-     * that an HTML entity such as {@code &lt;} is not decoded run against it: an entity ends in
-     * {@code ;}, which the default configuration rejects in a URL path. The policy itself is the
-     * subject of {@link PathParameterPolicy}.
-     */
-    private DecodingStage entityPathDecoder;
     private DecodingStage parameterDecoder;
 
     @BeforeEach
@@ -68,9 +60,8 @@ class DecodingStageTest {
         strictConfig = SecurityConfiguration.strict();
 
         pathDecoder = new DecodingStage(defaultConfig, ValidationType.URL_PATH);
-        separatorAdmittingPathDecoder = new DecodingStage(
-                defaultConfig.withEncodedPathSeparators(true).withPathParameters(true), ValidationType.URL_PATH);
-        entityPathDecoder = new DecodingStage(defaultConfig.withPathParameters(true), ValidationType.URL_PATH);
+        separatorAdmittingPathDecoder = new DecodingStage(defaultConfig.withEncodedPathSeparators(true),
+                ValidationType.URL_PATH);
         parameterDecoder = new DecodingStage(defaultConfig, ValidationType.PARAMETER_VALUE);
     }
 
@@ -692,24 +683,24 @@ class DecodingStageTest {
     @SuppressWarnings("java:S5961")
     void shouldNotDecodeHtmlEntities() {
         // HTML entities should pass through unchanged - they are application-layer encodings
-        assertEquals("&lt;/script&gt;", entityPathDecoder.validate("&lt;/script&gt;").orElse(null));
-        assertEquals("path&sol;..&sol;admin", entityPathDecoder.validate("path&sol;..&sol;admin").orElse(null));
-        assertEquals("alert(&apos;xss&apos;)", entityPathDecoder.validate("alert(&apos;xss&apos;)").orElse(null));
-        assertEquals("data=&quot;value&quot;", entityPathDecoder.validate("data=&quot;value&quot;").orElse(null));
-        assertEquals("user &amp; admin", entityPathDecoder.validate("user &amp; admin").orElse(null));
+        assertEquals("&lt;/script&gt;", pathDecoder.validate("&lt;/script&gt;").orElse(null));
+        assertEquals("path&sol;..&sol;admin", pathDecoder.validate("path&sol;..&sol;admin").orElse(null));
+        assertEquals("alert(&apos;xss&apos;)", pathDecoder.validate("alert(&apos;xss&apos;)").orElse(null));
+        assertEquals("data=&quot;value&quot;", pathDecoder.validate("data=&quot;value&quot;").orElse(null));
+        assertEquals("user &amp; admin", pathDecoder.validate("user &amp; admin").orElse(null));
 
         // Decimal numeric entities should pass through unchanged
-        assertEquals("&#47;admin", entityPathDecoder.validate("&#47;admin").orElse(null));
-        assertEquals("&#60;script&#62;", entityPathDecoder.validate("&#60;script&#62;").orElse(null));
-        assertEquals("&#39;attack&#39;", entityPathDecoder.validate("&#39;attack&#39;").orElse(null));
-        assertEquals("&#34;injection&#34;", entityPathDecoder.validate("&#34;injection&#34;").orElse(null));
+        assertEquals("&#47;admin", pathDecoder.validate("&#47;admin").orElse(null));
+        assertEquals("&#60;script&#62;", pathDecoder.validate("&#60;script&#62;").orElse(null));
+        assertEquals("&#39;attack&#39;", pathDecoder.validate("&#39;attack&#39;").orElse(null));
+        assertEquals("&#34;injection&#34;", pathDecoder.validate("&#34;injection&#34;").orElse(null));
 
         // Hexadecimal numeric entities should pass through unchanged
-        assertEquals("&#x2F;", entityPathDecoder.validate("&#x2F;").orElse(null));
-        assertEquals("&#x3C;", entityPathDecoder.validate("&#x3C;").orElse(null));
-        assertEquals("&#x3E;", entityPathDecoder.validate("&#x3E;").orElse(null));
-        assertEquals("&#x27;", entityPathDecoder.validate("&#x27;").orElse(null));
-        assertEquals("&#x22;", entityPathDecoder.validate("&#x22;").orElse(null));
+        assertEquals("&#x2F;", pathDecoder.validate("&#x2F;").orElse(null));
+        assertEquals("&#x3C;", pathDecoder.validate("&#x3C;").orElse(null));
+        assertEquals("&#x3E;", pathDecoder.validate("&#x3E;").orElse(null));
+        assertEquals("&#x27;", pathDecoder.validate("&#x27;").orElse(null));
+        assertEquals("&#x22;", pathDecoder.validate("&#x22;").orElse(null));
     }
 
     @Test
@@ -750,19 +741,19 @@ class DecodingStageTest {
         assertEquals("\\x2Fadmin", pathDecoder.validate("\\x2F%61dmin").orElse(null)); // %61 = 'a'
 
         // HTML entities and JavaScript escapes should both pass through unchanged
-        assertEquals("&lt;script&gt;alert(\\x27xss\\x27)&lt;/script&gt;", entityPathDecoder.validate("&lt;script&gt;alert(\\x27xss\\x27)&lt;/script&gt;").orElse(null));
+        assertEquals("&lt;script&gt;alert(\\x27xss\\x27)&lt;/script&gt;", pathDecoder.validate("&lt;script&gt;alert(\\x27xss\\x27)&lt;/script&gt;").orElse(null));
 
         // Only URL encoding should be decoded from mixed input
-        assertEquals("path&sol;..\\x2Fadmin", entityPathDecoder.validate("path&sol;..\\x2F%61dmin").orElse(null));
+        assertEquals("path&sol;..\\x2Fadmin", pathDecoder.validate("path&sol;..\\x2F%61dmin").orElse(null));
     }
 
     @Test
     @DisplayName("Should pass through all application-layer encodings unchanged")
     void shouldPassThroughApplicationLayerEncodingsUnchanged() {
         // HTML entities should remain unchanged (application layer responsibility)
-        assertEquals("&invalid;", entityPathDecoder.validate("&invalid;").orElse(null));
-        assertEquals("&#9999999;", entityPathDecoder.validate("&#9999999;").orElse(null)); // Invalid codepoint (too large)
-        assertEquals("&#xZZZZ;", entityPathDecoder.validate("&#xZZZZ;").orElse(null)); // Invalid hex
+        assertEquals("&invalid;", pathDecoder.validate("&invalid;").orElse(null));
+        assertEquals("&#9999999;", pathDecoder.validate("&#9999999;").orElse(null)); // Invalid codepoint (too large)
+        assertEquals("&#xZZZZ;", pathDecoder.validate("&#xZZZZ;").orElse(null)); // Invalid hex
 
         // JavaScript escapes should remain unchanged (application layer responsibility)
         assertEquals("\\xZZ", pathDecoder.validate("\\xZZ").orElse(null)); // Invalid hex
@@ -770,7 +761,7 @@ class DecodingStageTest {
         assertEquals("\\999", pathDecoder.validate("\\999").orElse(null)); // Invalid octal (> 255)
 
         // Mixed with valid URL encoding (only URL encoding should be processed)
-        assertEquals("valid&sol;&invalid;", entityPathDecoder.validate("valid&sol;&invalid;").orElse(null));
+        assertEquals("valid&sol;&invalid;", pathDecoder.validate("valid&sol;&invalid;").orElse(null));
     }
 
     @Test
@@ -778,7 +769,7 @@ class DecodingStageTest {
     void shouldProcessOnlyHttpProtocolLayerDecoding() {
         // HTML entities should NOT be decoded - application layer responsibility
         String htmlEntities = "&lt;script&gt;"; // Should remain unchanged
-        assertEquals("&lt;script&gt;", entityPathDecoder.validate(htmlEntities).orElse(null));
+        assertEquals("&lt;script&gt;", pathDecoder.validate(htmlEntities).orElse(null));
 
         // JavaScript escapes should NOT be decoded - application layer responsibility
         String jsEscapes = "\\x3cscript\\x3e"; // Should remain unchanged
@@ -1669,7 +1660,7 @@ class DecodingStageTest {
         }
 
         @ParameterizedTest
-        @ValueSource(strings = {"/files/a/b", "/files/a%20b", "/files/a%2Eb", "/files/a%3Db", "/files/2F5C"})
+        @ValueSource(strings = {"/files/a/b", "/files/a%20b", "/files/a%2Eb", "/files/a%3Bb", "/files/2F5C"})
         @DisplayName("a path whose escapes decode to no separator is not affected")
         void shouldLeavePathsWithoutEncodedSeparatorAlone(String path) {
             assertTrue(pathDecoder.validate(path).isPresent());
@@ -1717,89 +1708,6 @@ class DecodingStageTest {
                     () -> assertEquals(UrlSecurityFailureType.NULL_BYTE_INJECTION, nullByte.getFailureType()),
                     () -> assertEquals(UrlSecurityFailureType.DOUBLE_ENCODING, doubleEncoding.getFailureType()),
                     () -> assertEquals(UrlSecurityFailureType.INVALID_ENCODING, invalidEncoding.getFailureType()));
-        }
-    }
-
-    /**
-     * The path-parameter policy (ADR-0030): a {@code ;} in the decoded URL path is rejected unless
-     * the configuration admits path parameters. It runs on the decoded value, so the literal and
-     * the encoded spelling cannot receive different verdicts (ADR-0017).
-     */
-    @Nested
-    @DisplayName("Path parameter policy")
-    class PathParameterPolicy {
-
-        @ParameterizedTest
-        @ValueSource(strings = {"/api;x=1/admin", "/api%3Bx=1/admin", "/api%3bx=1/admin", "/a;jsessionid=1/b", "/api;",
-                ";"})
-        @DisplayName("a semicolon in the decoded path is rejected as a matrix parameter, in either spelling")
-        void shouldRejectAPathParameterInEitherSpelling(String path) {
-            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
-                    () -> pathDecoder.validate(path));
-
-            assertAll(
-                    () -> assertEquals(UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED, exception.getFailureType()),
-                    () -> assertEquals(ValidationType.URL_PATH, exception.getValidationType()),
-                    () -> assertEquals(path, exception.getOriginalInput()),
-                    () -> assertTrue(exception.getDetail().orElse("").startsWith("Path parameter separator ';' at position "),
-                            "the detail names the position in the decoded path: " + exception.getDetail()));
-        }
-
-        @Test
-        @DisplayName("the reported position is that of the semicolon in the decoded path")
-        void shouldReportThePositionInTheDecodedPath() {
-            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
-                    () -> pathDecoder.validate("/a%20b%3Bx"));
-
-            assertEquals(Optional.of("Path parameter separator ';' at position 4 of the decoded URL path"),
-                    exception.getDetail());
-        }
-
-        @Test
-        @DisplayName("a configuration that admits path parameters returns the path with the semicolon decoded")
-        void shouldAdmitAPathParameterWhenConfigured() {
-            assertAll(
-                    () -> assertEquals(Optional.of("/api;x=1/admin"), entityPathDecoder.validate("/api;x=1/admin")),
-                    () -> assertEquals(Optional.of("/api;x=1/admin"), entityPathDecoder.validate("/api%3Bx=1/admin")),
-                    () -> assertEquals(Optional.of("/api;x=1/admin"), entityPathDecoder.validate("/api%3bx=1/admin")));
-        }
-
-        @Test
-        @DisplayName("the policy applies to a URL path only")
-        void shouldLeaveOtherValidationTypesAlone() {
-            DecodingStage parameterDecoder = new DecodingStage(defaultConfig, ValidationType.PARAMETER_VALUE);
-            DecodingStage headerDecoder = new DecodingStage(defaultConfig, ValidationType.HEADER_VALUE);
-
-            assertAll(
-                    () -> assertEquals(Optional.of("a;b"), parameterDecoder.validate("a%3Bb")),
-                    () -> assertEquals(Optional.of("a;b"), parameterDecoder.validate("a;b")),
-                    () -> assertEquals(Optional.of("text/html; charset=utf-8"),
-                            headerDecoder.validate("text/html; charset=utf-8")));
-        }
-
-        @Test
-        @DisplayName("a more specific verdict next to the path parameter stays authoritative")
-        void shouldKeepMoreSpecificVerdicts() {
-            UrlSecurityException nullByte = assertThrows(UrlSecurityException.class,
-                    () -> pathDecoder.validate("/api;x=1/admin%00"));
-            UrlSecurityException doubleEncoding = assertThrows(UrlSecurityException.class,
-                    () -> pathDecoder.validate("/api%253Bx=1/admin"));
-            UrlSecurityException invalidEncoding = assertThrows(UrlSecurityException.class,
-                    () -> pathDecoder.validate("/api;x=1/admin%zz"));
-
-            assertAll(
-                    () -> assertEquals(UrlSecurityFailureType.NULL_BYTE_INJECTION, nullByte.getFailureType()),
-                    () -> assertEquals(UrlSecurityFailureType.DOUBLE_ENCODING, doubleEncoding.getFailureType()),
-                    () -> assertEquals(UrlSecurityFailureType.INVALID_ENCODING, invalidEncoding.getFailureType()));
-        }
-
-        @Test
-        @DisplayName("the path-parameter verdict precedes the encoded-separator verdict")
-        void shouldReportThePathParameterBeforeTheEncodedSeparator() {
-            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
-                    () -> pathDecoder.validate("/api;x=1%2Fadmin"));
-
-            assertEquals(UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED, exception.getFailureType());
         }
     }
 }

@@ -17,6 +17,7 @@ package de.cuioss.http.security.database;
 
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.ArgumentsProvider;
 
 import java.util.List;
 import java.util.stream.Stream;
@@ -169,7 +170,7 @@ public class CanonicalPathDatabase {
      *
      * @since 3.4
      */
-    public static class ArgumentsProvider implements org.junit.jupiter.params.provider.ArgumentsProvider {
+    public static class CaseProvider implements ArgumentsProvider {
 
         @Override
         public Stream<? extends Arguments> provideArguments(ExtensionContext context) {

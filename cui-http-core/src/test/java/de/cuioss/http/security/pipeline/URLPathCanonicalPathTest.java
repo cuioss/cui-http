@@ -303,6 +303,37 @@ class URLPathCanonicalPathTest {
                     rejection(() -> pipeline.validateDecodedPath(decodedPath)).getFailureType());
         }
 
+        /**
+         * A decoded path longer than the limit cannot have a wire form within it, so it is
+         * rejected before a wire form is built - also where the oversized value holds something
+         * that has no wire form at all.
+         */
+        @Test
+        @DisplayName("rejects a decoded path longer than the limit before it builds a wire form")
+        void shouldRejectAnOverlongDecodedPathBeforeEncodingIt() {
+            String overlong = "/" + "a".repeat(SecurityConfiguration.strict().maxPathLength());
+            String overlongWithSurrogate = overlong + "\uD800";
+
+            UrlSecurityException exception = rejection(() -> pipeline.validateDecodedPath(overlong));
+
+            assertAll(
+                    () -> assertEquals(UrlSecurityFailureType.PATH_TOO_LONG, exception.getFailureType()),
+                    () -> assertEquals(ValidationType.URL_PATH, exception.getValidationType()),
+                    () -> assertEquals(overlong, exception.getOriginalInput()),
+                    () -> assertEquals(1, eventCounter.getCount(UrlSecurityFailureType.PATH_TOO_LONG)),
+                    () -> assertEquals(UrlSecurityFailureType.PATH_TOO_LONG,
+                            rejection(() -> pipeline.validateDecodedPath(overlongWithSurrogate)).getFailureType()),
+                    () -> assertEquals(0, eventCounter.getCount(UrlSecurityFailureType.INVALID_ENCODING)));
+        }
+
+        @Test
+        @DisplayName("accepts a decoded path of exactly the maximum length")
+        void shouldAcceptADecodedPathOfExactlyTheMaximumLength() {
+            String atLimit = "/" + "a".repeat(SecurityConfiguration.strict().maxPathLength() - 1);
+
+            assertEquals(Optional.of(new CanonicalPath(atLimit, atLimit)), pipeline.validateDecodedPath(atLimit));
+        }
+
         @ParameterizedTest
         @ValueSource(strings = {"/files/a\uD800b", "/files/a\uDC00", "\uDBFF"})
         @DisplayName("rejects an unpaired surrogate, which has no UTF-8 encoding and so no wire form")

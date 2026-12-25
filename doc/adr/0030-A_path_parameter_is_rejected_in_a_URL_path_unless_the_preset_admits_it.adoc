@@ -82,10 +82,12 @@ presets answer it as follows.**
   `%3b`, with or without a name and a value behind it.
 * The scope is `URL_PATH`. In a parameter name or value, a header or a cookie a semicolon keeps
   the rules it had.
-* `DecodingStage` enforces the rule on the *decoded* path, behind its detections and before the
-  encoded-separator policy of ADR-0029. Decoding turns each spelling of the escape into the
+* `PathParameterPolicyStage` enforces the rule. The URL-path pipeline applies it behind its
+  stages, to the *decoded*, normalized path. Decoding turns each spelling of the escape into the
   character, so the literal and the encoded spelling cannot receive different verdicts
-  (ADR-0017), and a check on the decoded path cannot miss a spelling the decoder accepts.
+  (ADR-0017), and a check on the decoded path cannot miss a spelling the decoder accepts. Being
+  last, it overtakes no detection of the stages before it, whichever way the semicolon is
+  spelled.
 * The failure type is new: `UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED`, reported by
   `isStructuralIssue()`. It is appended to the enum, so no existing ordinal moves.
 
@@ -114,8 +116,9 @@ stage.
 * A double-encoded semicolon (`%253B`) is rejected with `DOUBLE_ENCODING` under every
   configuration (ADR-0017).
 * A traversal that needs no path parameter to be one (`/admin;x=1/../../etc`), a null byte, a
-  line break, a malformed escape or a protocol-handler scheme next to a path parameter keeps
-  its own, more specific failure type. So does a traversal sequence whose dots and separator are
+  line break, a malformed escape, a percent-encoded path separator, a protocol-handler scheme
+  or a configured block-list entry next to a path parameter keeps its own, more specific
+  failure type. So does a traversal sequence whose dots and separator are
   both percent-encoded (`%2F%2E%2E;`).
 * A compatibility character that folds to a semicolon under NFKC (U+FF1B) is rejected with
   `UNICODE_NORMALIZATION_CHANGED`, as every fold to a structural character is.
@@ -184,6 +187,12 @@ structure of a path, and the stripped path would no longer be the one the next h
 complete. It was not taken because the back-end's reading of that segment is a parent-directory
 reference, which no configuration of the library accepts (ADR-0028).
 
+**Enforce the rule in `DecodingStage`, next to the encoded-separator policy.** It reads the
+decoded path as well. It was not taken because the second pattern pass runs behind that stage:
+with an encoded semicolon, a protocol-handler scheme (`data%3Atext/html;base64`) or a
+configured block-list entry that holds a semicolon would be reported as a path parameter, while
+the literal spelling is reported by the first pattern pass under its own type.
+
 **Enforce the rule on the wire form, before the pattern stage.** It would report the position in
 the request line. It was not taken because a check that runs first overtakes more specific
 verdicts - a line break, a protocol-handler scheme or a plain traversal next to a semicolon
@@ -199,7 +208,7 @@ recognizable in a log after an upgrade.
 * `SecurityConfiguration.allowPathParameters`, `withPathParameters(boolean)`,
   `SecurityConfigurationBuilder.allowPathParameters(boolean)` and the preset constants of
   `SecurityDefaults`.
-* `DecodingStage` and `PatternMatchingStage` - the enforcement;
+* `PathParameterPolicyStage` and `PatternMatchingStage` - the enforcement;
   `UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED`.
 * `MatrixParameterGenerator`, `MatrixParameterAttackDatabase` and `MatrixParameterAttackTest` -
   the generator, the database and the tests that pin the decision under every preset and derived

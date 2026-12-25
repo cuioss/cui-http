@@ -169,7 +169,7 @@ so it takes effect only through a directly constructed `LengthValidationStage` f
 | `allowLineBreaksInParameterValues` | true | false | false | true | `DecodingStage`
 | `allowEncodedLineBreaksInHeadersAndCookies` | false | false | false | true | `CharacterValidationStage`
 | `allowEncodedPathSeparators` | false | false | false | true | `DecodingStage` (`URL_PATH` only)
-| `allowPathParameters` | false | false | false | true | `DecodingStage`, `PatternMatchingStage` (`URL_PATH` only)
+| `allowPathParameters` | false | false | false | true | `PathParameterPolicyStage`, `PatternMatchingStage` (`URL_PATH` only)
 | `allowExtendedAscii`      | false | false | false | true  | `CharacterValidationStage`
 | `normalizeUnicode`        | true  | true  | true  | false | `DecodingStage`
 |===

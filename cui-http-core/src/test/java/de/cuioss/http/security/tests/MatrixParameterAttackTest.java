@@ -38,6 +38,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -119,8 +120,12 @@ class MatrixParameterAttackTest {
     @DisplayName("The three paths of the contract")
     class ContractPaths {
 
+        static Stream<Preset> refusingPresets() {
+            return Stream.of(Preset.values()).filter(preset -> !preset.admitsPathParameters);
+        }
+
         @ParameterizedTest
-        @EnumSource(value = Preset.class, names = {"STRICT", "PARANOID", "DEFAULT"})
+        @MethodSource("refusingPresets")
         @DisplayName("strict(), paranoid() and defaults() reject each of them as a matrix parameter")
         void refusingPresetsRejectAsMatrixParameter(Preset preset) {
             URLPathValidationPipeline pipeline = preset.pathPipeline();
@@ -288,9 +293,41 @@ class MatrixParameterAttackTest {
                             rejectionOf(pipeline, "/api;x=1/admin%00")),
                     () -> assertEquals(UrlSecurityFailureType.CONTROL_CHARACTERS,
                             rejectionOf(pipeline, "/api;x=1/admin%0d%0aSet-Cookie:a=b")),
+                    () -> assertEquals(UrlSecurityFailureType.ENCODED_PATH_SEPARATOR,
+                            rejectionOf(pipeline, "/api;x=1%2Fadmin")),
                     () -> assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED,
                             rejectionOf(pipeline, "data:text/html;base64,AAAA"),
-                            "strict() rejects a protocol handler scheme before the path is decoded"));
+                            "strict() rejects a protocol handler scheme before the path is decoded"),
+                    () -> assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED,
+                            rejectionOf(pipeline, "data%3Atext/html;base64,AAAA"),
+                            "and after it, when the colon of the scheme is percent-encoded"),
+                    () -> assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED,
+                            rejectionOf(pipeline, "data%3Atext/html%3Bbase64,AAAA"),
+                            "whichever way the semicolon behind it is spelled"));
+        }
+
+        /**
+         * A configured block-list entry is an independent control. Its verdict must not depend on
+         * how a semicolon in the matched text is spelled: the literal spelling is matched before
+         * decoding, the encoded one after it, and the path-parameter policy stands behind both.
+         */
+        @Test
+        @DisplayName("a block-list entry that holds a semicolon keeps its verdict in both spellings")
+        void blockListEntryKeepsItsVerdictInBothSpellings() {
+            URLPathValidationPipeline pipeline = PipelineFactory.createCanonicalUrlPathPipeline(
+                    SecurityConfiguration.builder().blockedPathPatterns(Set.of("internal;debug")).build(),
+                    new SecurityEventCounter());
+
+            assertAll(
+                    () -> assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED,
+                            rejectionOf(pipeline, "/api/internal;debug/dump")),
+                    () -> assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED,
+                            rejectionOf(pipeline, "/api/internal%3Bdebug/dump")),
+                    () -> assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED,
+                            rejectionOf(pipeline, "/api/internal%3bdebug/dump")),
+                    () -> assertEquals(UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED,
+                            rejectionOf(pipeline, "/api/internal;other/dump"),
+                            "a semicolon outside the block-list entry is the path parameter it is"));
         }
 
         @Test

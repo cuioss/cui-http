@@ -594,7 +594,7 @@ class PatternMatchingStageTest {
 
     /** The general policy is not this stage's: a path parameter on an ordinary segment passes it. */
     @Test
-    void shouldLeaveAnOrdinaryPathParameterToTheDecodingStage() {
+    void shouldLeaveAnOrdinaryPathParameterToThePolicyStage() {
         PatternMatchingStage stage = new PatternMatchingStage(SecurityConfiguration.defaults(), ValidationType.URL_PATH);
 
         assertEquals(Optional.of("/api;x=1/admin"), stage.validate("/api;x=1/admin"));

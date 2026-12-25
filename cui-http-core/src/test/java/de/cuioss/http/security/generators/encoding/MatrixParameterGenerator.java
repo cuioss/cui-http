@@ -18,7 +18,6 @@ package de.cuioss.http.security.generators.encoding;
 import de.cuioss.test.generator.Generators;
 import de.cuioss.test.generator.TypedGenerator;
 
-import java.util.Locale;
 import java.util.Objects;
 
 /**
@@ -181,7 +180,7 @@ public class MatrixParameterGenerator implements TypedGenerator<String> {
         Objects.requireNonNull(payload, "payload");
         String found = null;
         for (String segment : payload.split("/", -1)) {
-            if (segment.contains(";") || segment.toLowerCase(Locale.ROOT).contains("%3b")) {
+            if (carriesSeparator(segment)) {
                 if (found != null) {
                     throw new IllegalArgumentException(
                             "Not a payload of this generator, path parameter in more than one segment: " + payload);
@@ -193,6 +192,15 @@ public class MatrixParameterGenerator implements TypedGenerator<String> {
             throw new IllegalArgumentException("Not a payload of this generator, no path parameter: " + payload);
         }
         return found;
+    }
+
+    private static boolean carriesSeparator(String segment) {
+        for (Spelling spelling : Spelling.values()) {
+            if (segment.contains(spelling.text())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private <T> T pick(T[] choices) {

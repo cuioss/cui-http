@@ -114,7 +114,7 @@ import java.util.Set;
  *        {@link #withPathParameters(boolean)} changes it on any preset. A Servlet-style container
  *        strips everything from the {@code ;} to the end of the segment before it matches the
  *        path, so {@code /api;x=1/admin} is {@code /api/admin} to it while a proxy that matched
- *        the path as written saw another route. When {@code false}, {@code DecodingStage}
+ *        the path as written saw another route. When {@code false}, {@code PathParameterPolicyStage}
  *        rejects the path for {@code URL_PATH} with {@code MATRIX_PARAMETER_DETECTED}, as Spring
  *        Security's {@code StrictHttpFirewall} does by default. The literal and the encoded
  *        spelling receive the same verdict under either setting (ADR-0017). Parameter names and

@@ -59,6 +59,7 @@ The authoritative Git workflow is defined in the "Git Workflow" section below.
    - `CharacterValidationStage`: Invalid character detection
    - `LengthValidationStage`: Length limits enforcement
    - `PatternMatchingStage`: Attack pattern detection
+   - `PathParameterPolicyStage`: Rejects a path parameter (`;`) in a decoded URL path unless `allowPathParameters` admits it; applied by the URL-path pipeline behind its stages
    - `AllowBlockListStage`: Case-insensitive header-name / content-type allow and block lists
    - `CookiePrefixValidationStage`: RFC 6265bis cookie prefix rules; standalone, invoked via `validateCookie(Cookie)` rather than as part of a factory-built pipeline
    - `RequestCollectionValidator`: Request-level limits that need collection or attribute context

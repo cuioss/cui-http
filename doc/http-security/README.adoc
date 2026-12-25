@@ -121,7 +121,7 @@ xref:specification/specification.adoc#_validation_stages[the specification]; the
 
 `URLPathValidationPipeline`::
 `LengthValidationStage` → `CharacterValidationStage` → `PatternMatchingStage` → `DecodingStage` → `NormalizationStage` → `PatternMatchingStage`.
-Pattern matching runs xref:specification/specification.adoc#_two_pass_pattern_matching[twice by design] — once on the raw input and once after normalization — so this pipeline performs six stage invocations, not five.
+Pattern matching runs xref:specification/specification.adoc#_two_pass_pattern_matching[twice by design] — once on the raw input and once after normalization — so this pipeline performs six stage invocations, not five. Behind them it applies `PathParameterPolicyStage` to the result, so that every detection before it keeps its own verdict.
 
 `URLParameterValidationPipeline` (parameter *values*)::
 `LengthValidationStage` → `CharacterValidationStage` → `DecodingStage` → `NormalizationStage` → `PatternMatchingStage`.

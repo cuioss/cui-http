@@ -47,9 +47,9 @@ import java.util.List;
  */
 public class MatrixParameterAttackDatabase implements AttackDatabase {
 
-    private static final String RATIONALE_LITERAL = "MATRIX_PARAMETER_DETECTED is expected because the decoded path holds a ';' and the configuration refuses path parameters: DecodingStage applies that policy to the decoded path, behind its unconditional detections.";
+    private static final String RATIONALE_LITERAL = "MATRIX_PARAMETER_DETECTED is expected because the decoded path holds a ';' and the configuration refuses path parameters: the path pipeline applies PathParameterPolicyStage to the result of its stages, behind every detection.";
 
-    private static final String RATIONALE_ENCODED = "MATRIX_PARAMETER_DETECTED is expected because DecodingStage applies the path-parameter policy to the decoded path, in which the escape has become the ';' it stands for: the encoded spelling receives the verdict of the literal one.";
+    private static final String RATIONALE_ENCODED = "MATRIX_PARAMETER_DETECTED is expected because PathParameterPolicyStage reads the decoded path, in which the escape has become the ';' it stands for: the encoded spelling receives the verdict of the literal one.";
 
     /** The route escape through a dot-dot segment: the proxy sees a path below /public. */
     public static final AttackTestCase DOT_DOT_SEGMENT_ROUTE_ESCAPE = new AttackTestCase(
