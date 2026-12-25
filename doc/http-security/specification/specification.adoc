@@ -170,6 +170,7 @@ The following classes implement the validation stages:
 
 [#_patternmatchingstage]
 * link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/PatternMatchingStage.java[PatternMatchingStage] - Attack pattern detection for URL_PATH, PARAMETER_NAME and PARAMETER_VALUE; an intentional pass-through for header and cookie types
+* link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/PathParameterPolicyStage.java[PathParameterPolicyStage] - Path-parameter policy for URL_PATH: a `;` in the decoded path is rejected with `MATRIX_PARAMETER_DETECTED` unless `allowPathParameters` admits it (xref:../../adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0030]); applied by the path pipeline behind its stages
 * link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/AllowBlockListStage.java[AllowBlockListStage] - Case-insensitive header-name / content-type allow/block lists
 * link:../../../cui-http-core/src/main/java/de/cuioss/http/security/validation/CharacterValidationConstants.java[CharacterValidationConstants] - RFC-compliant character sets
 
@@ -221,7 +222,8 @@ character validation instead, which rejects CR/LF unconditionally.
 NOTE: `URLPathValidationPipeline` runs `PatternMatchingStage` *twice* by design — once before
 decoding/normalization (to catch raw traversal patterns) and again after normalization (to
 catch canonicalization attacks). This intentional two-pass, defense-in-depth arrangement means
-the path pipeline performs six stage invocations, not five.
+the path pipeline performs six stage invocations, not five. Behind them it applies
+`PathParameterPolicyStage` to the result.
 
 [#_security_event_tracking]
 == Security Event Tracking
@@ -331,6 +333,7 @@ For usage examples, see the JavaDoc of link:../../../cui-http-core/src/main/java
 - Path traversal: ../, ..\, a `..` segment that ends the value, `..;` with a path parameter, encoded variants
 - HTTP protocol encoding attacks: Double/triple URL encoding, UTF-8 overlong encoding, mixed case hex encoding
 - Segment-structure attacks: a percent-encoded path separator (`%2F`, `%5C`) in a URL path, rejected under every preset but `lenient()`
+- Route-confusion attacks: a path parameter (`;`, `%3B`, `%3b`) in a URL path, rejected under every preset but `lenient()`
 - Unicode attacks: Normalization, control characters (NFKC folds compatibility homoglyphs of separators; note NFKC is not confusable/homograph defense)
 - Protocol attacks: Header injection (CRLF), request smuggling patterns
 - DoS: Size limits, algorithmic complexity

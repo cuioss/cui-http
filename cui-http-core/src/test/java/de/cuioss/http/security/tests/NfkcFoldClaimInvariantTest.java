@@ -117,6 +117,8 @@ class NfkcFoldClaimInvariantTest {
                             + "PathTraversalGenerator UNICODE_SIGNATURES"),
             new FoldClaim(chars(0xFF1C), Normalizer.Form.NFKC, "<", "FULLWIDTH LESS-THAN SIGN",
                     "UnicodeNormalizationAttackTest 'Fullwidth <script>'"),
+            new FoldClaim(chars(0xFF1B), Normalizer.Form.NFKC, ";", "FULLWIDTH SEMICOLON",
+                    "MatrixParameterAttackTest compatibility-semicolon case"),
             new FoldClaim(chars(0xFF53), Normalizer.Form.NFKC, "s", "FULLWIDTH LATIN SMALL LETTER S",
                     "UnicodeNormalizationAttackTest 'Fullwidth <script>'"),
             new FoldClaim(chars(0xFF41), Normalizer.Form.NFKC, "a", "FULLWIDTH LATIN SMALL LETTER A",

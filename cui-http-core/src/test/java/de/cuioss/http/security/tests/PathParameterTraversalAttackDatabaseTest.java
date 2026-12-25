@@ -16,6 +16,7 @@
 package de.cuioss.http.security.tests;
 
 import de.cuioss.http.security.config.SecurityConfiguration;
+import de.cuioss.http.security.core.UrlSecurityFailureType;
 import de.cuioss.http.security.database.AttackTestCase;
 import de.cuioss.http.security.database.PathParameterTraversalAttackDatabase;
 import de.cuioss.http.security.exceptions.UrlSecurityException;
@@ -36,8 +37,11 @@ import static org.junit.jupiter.api.Assertions.*;
  * <p>Every entry of {@link PathParameterTraversalAttackDatabase} is a payload that a Servlet-style
  * container resolves to a parent-directory traversal once it strips the {@code ;}-introduced path
  * parameter, while the raw request line carries no literal {@code ../}. The pipeline must reject
- * each one with exactly {@link de.cuioss.http.security.core.UrlSecurityFailureType#PATH_TRAVERSAL_DETECTED}
- * — asserting merely that <em>some</em> exception was thrown would let an unrelated verdict
+ * each one with exactly the failure type the entry declares -
+ * {@link de.cuioss.http.security.core.UrlSecurityFailureType#MATRIX_PARAMETER_DETECTED} under a
+ * configuration that refuses path parameters,
+ * {@link de.cuioss.http.security.core.UrlSecurityFailureType#PATH_TRAVERSAL_DETECTED} under one
+ * that admits them - asserting merely that <em>some</em> exception was thrown would let an unrelated verdict
  * (a character rejection, a length rejection) pass as coverage of this family.</p>
  *
  * @since 1.0
@@ -71,7 +75,7 @@ class PathParameterTraversalAttackDatabaseTest {
      */
     @ParameterizedTest
     @ArgumentsSource(PathParameterTraversalAttackDatabase.ArgumentsProvider.class)
-    @DisplayName("Path-parameter dot-segment attacks should be rejected with PATH_TRAVERSAL_DETECTED")
+    @DisplayName("Path-parameter dot-segment attacks should be rejected with the declared failure type")
     void shouldRejectPathParameterTraversalWithCorrectFailureTypes(AttackTestCase testCase) {
         // Arrange
         long initialEventCount = eventCounter.getTotalCount();
@@ -95,6 +99,27 @@ class PathParameterTraversalAttackDatabaseTest {
         assertTrue(eventCounter.getTotalCount() > initialEventCount,
                 "Security event should be recorded for path-parameter traversal: %s".formatted(
                         testCase.getCompactSummary()));
+    }
+
+    /**
+     * ADR-0028: a {@code ..} segment with a path parameter is rejected under every configuration.
+     * One that admits path parameters (ADR-0030) reports it as the traversal it is to a container
+     * that strips them, so admitting path parameters never admits this family.
+     *
+     * @param testCase the attack case supplied by the database's ArgumentsProvider
+     */
+    @ParameterizedTest
+    @ArgumentsSource(PathParameterTraversalAttackDatabase.ArgumentsProvider.class)
+    @DisplayName("A configuration that admits path parameters rejects every entry as a traversal")
+    void shouldRejectAsTraversalWhenPathParametersAreAdmitted(AttackTestCase testCase) {
+        String attackString = testCase.attackString();
+        URLPathValidationPipeline admitting = new URLPathValidationPipeline(
+                SecurityConfiguration.defaults().withPathParameters(true), eventCounter);
+
+        var exception = assertThrows(UrlSecurityException.class, () -> admitting.validate(attackString));
+
+        assertEquals(UrlSecurityFailureType.PATH_TRAVERSAL_DETECTED, exception.getFailureType(),
+                "Expected PATH_TRAVERSAL_DETECTED with path parameters admitted for: " + attackString);
     }
 
     /**

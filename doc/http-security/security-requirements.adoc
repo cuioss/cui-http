@@ -272,6 +272,10 @@ These requirements are derived from:
      (`allowEncodedPathSeparators=false`, which only `lenient()` switches on), so that
      percent-decoding adds no separator to the path the pipeline returns; see
      xref:configuration.adoc#encoded-path-separators-per-preset[Encoded path separators per preset]
+  ** A path parameter (`;`, `%3B`, `%3b`) rejected in a URL path (`allowPathParameters=false`,
+     which only `lenient()` switches on), so that a back-end that strips path parameters reads
+     the route that was validated; see
+     xref:configuration.adoc#path-parameters-per-preset[Path parameters per preset]
   ** Extended ASCII blocked (`allowExtendedAscii=false`)
   ** Double encoding rejected and Unicode normalization enabled
   ** Conservative length and count limits taken from `SecurityDefaults`

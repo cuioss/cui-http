@@ -17,7 +17,9 @@ package de.cuioss.http.security.pipeline;
 
 import de.cuioss.http.security.config.SecurityConfiguration;
 import de.cuioss.http.security.core.HttpSecurityValidator;
+import de.cuioss.http.security.core.UrlSecurityFailureType;
 import de.cuioss.http.security.core.ValidationType;
+import de.cuioss.http.security.data.CanonicalPath;
 import de.cuioss.http.security.exceptions.UrlSecurityException;
 import de.cuioss.http.security.generators.SupportedValidationTypeGenerator;
 import de.cuioss.http.security.generators.encoding.PathTraversalGenerator;
@@ -371,6 +373,42 @@ class PipelineFactoryTest {
                     assertNotSame(results[i], results[j]);
                 }
             }
+        }
+    }
+
+    @Nested
+    class CanonicalUrlPathPipeline {
+
+        @Test
+        void shouldCreateAPathPipelineThatReturnsBothForms() {
+            URLPathValidationPipeline pipeline = PipelineFactory.createCanonicalUrlPathPipeline(config, eventCounter);
+
+            assertEquals(Optional.of(new CanonicalPath("/files/a b", "/files/a%20b")),
+                    pipeline.validateWirePath("/files/a%20b"));
+            assertEquals(Optional.of(new CanonicalPath("/files/a b", "/files/a%20b")),
+                    pipeline.validateDecodedPath("/files/a b"));
+        }
+
+        @Test
+        void shouldUseTheGivenConfigurationAndCounter() {
+            URLPathValidationPipeline pipeline = PipelineFactory.createCanonicalUrlPathPipeline(config, eventCounter);
+
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                    () -> pipeline.validateWirePath("/api;x=1/admin"));
+
+            assertEquals(UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED, exception.getFailureType());
+            assertEquals(1, eventCounter.getCount(UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED));
+            assertEquals(Optional.of("/api;x=1/admin"), PipelineFactory
+                    .createCanonicalUrlPathPipeline(config.withPathParameters(true), eventCounter)
+                    .validate("/api;x=1/admin"));
+        }
+
+        @Test
+        void shouldRejectNullArguments() {
+            assertThrows(NullPointerException.class,
+                    () -> PipelineFactory.createCanonicalUrlPathPipeline(null, eventCounter));
+            assertThrows(NullPointerException.class,
+                    () -> PipelineFactory.createCanonicalUrlPathPipeline(config, null));
         }
     }
 }

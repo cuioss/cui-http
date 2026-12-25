@@ -113,6 +113,7 @@ public class SecurityConfigurationBuilder {
     private boolean allowLineBreaksInParameterValues = true;
     private boolean allowEncodedLineBreaksInHeadersAndCookies = false;
     private boolean allowEncodedPathSeparators = false;
+    private boolean allowPathParameters = false;
     private boolean allowExtendedAscii = false;
     private boolean normalizeUnicode = true;
 
@@ -415,6 +416,40 @@ public class SecurityConfigurationBuilder {
     }
 
     /**
+     * Sets whether a path parameter (matrix parameter) - a {@code ;} in a URL path, written
+     * literally or as {@code %3B} / {@code %3b} - is tolerated.
+     *
+     * <p>A Servlet-style container strips everything from the {@code ;} to the end of the segment
+     * before it matches the path. A proxy that matches the path as written and a back-end that
+     * strips the parameter therefore disagree about the route: {@code /api;x=1/admin} is
+     * {@code /api/admin} to the back-end. Consulted by {@code DecodingStage} for
+     * {@code URL_PATH} only; a {@code ;} in a parameter value is ordinary data and is not
+     * affected. The literal and the encoded spelling receive the same verdict under either
+     * setting. A {@code ..} segment that carries a path parameter ({@code /..;/}) is rejected
+     * whatever this flag is set to.</p>
+     *
+     * <p>Default: {@code false}, as in {@code defaults()}, {@code strict()} and {@code paranoid()}
+     * (ADR-0030); the path is then rejected with {@code MATRIX_PARAMETER_DETECTED}, as Spring
+     * Security's {@code StrictHttpFirewall} does by default. Set it to {@code true}, as
+     * {@code lenient()} does, only for an API that addresses resources with matrix parameters,
+     * and then take no route or access decision on the path as written.</p>
+     *
+     * <pre>
+     * SecurityConfiguration config = SecurityConfiguration.builder()
+     *         .allowPathParameters(true)
+     *         .build();
+     * </pre>
+     *
+     * @param allow true to tolerate a {@code ;} in a URL path, false to reject it
+     * @return This builder for method chaining
+     * @since 3.4
+     */
+    public SecurityConfigurationBuilder allowPathParameters(boolean allow) {
+        this.allowPathParameters = allow;
+        return this;
+    }
+
+    /**
      * Sets whether extended ASCII characters (160-255) are allowed in content.
      * For URL paths and parameters, this only affects characters 160-255.
      * For {@code HEADER_VALUE} and {@code BODY} it additionally gates <em>all</em> Unicode above
@@ -709,7 +744,7 @@ public class SecurityConfigurationBuilder {
                 maxBodySize,
                 allowNullBytes, allowControlCharacters, allowLineBreaksInParameterValues,
                 allowEncodedLineBreaksInHeadersAndCookies, allowEncodedPathSeparators,
-                allowExtendedAscii, normalizeUnicode,
+                allowPathParameters, allowExtendedAscii, normalizeUnicode,
                 caseSensitiveComparison, failOnSuspiciousPatterns,
                 requireSecureCookies, requireHttpOnlyCookies,
                 maxParameterCount, maxHeaderCount, maxCookieCount,

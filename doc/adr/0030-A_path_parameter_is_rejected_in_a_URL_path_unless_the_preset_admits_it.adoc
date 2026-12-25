@@ -1,0 +1,222 @@
+= ADR-0030: A path parameter is rejected in a URL path unless the preset admits it
+:toc: left
+:toclevels: 2
+:sectnums:
+
+// adr-metadata
+// summary: A path parameter (matrix parameter) - a ";" in a URL path, literal or as %3B / %3b - is a policy bound to the preset. defaults(), strict() and paranoid() reject it with the new failure type MATRIX_PARAMETER_DETECTED, because a Servlet-style back-end strips the parameter before it matches the path and so reads another route than a proxy that matched the path as written; lenient() admits it and returns it decoded. The setting allowPathParameters and withPathParameters(boolean) derive the other answer on any base. A ".." segment that carries a path parameter stays rejected under every configuration (ADR-0028); only the failure type that names it follows the setting. Parameter names and values are not affected.
+// tags: security, url-path, path-parameters, configuration, presets, rfc-3986
+// affects: cui-http-core
+// end-adr-metadata
+
+== Status
+
+Accepted
+
+== Context
+
+RFC 3986 Section 3.3 lets a path segment carry parameters behind a `;`: `/cars;color=red/list`.
+The RFC assigns them no meaning; the meaning comes from the component that reads the path.
+
+A Servlet-style container removes everything from the `;` to the end of the segment before it
+matches the path against its mappings. Other components compare the path as it is written. One
+request is therefore read as two different paths:
+
+[source,text]
+----
+request path          as written                  after the parameter is stripped
+/api;x=1/admin        segment "api;x=1"           /api/admin
+/a;jsessionid=1/b     segment "a;jsessionid=1"    /a/b
+/public/..;/admin     below /public               /public/../admin, that is /admin
+----
+
+For a library that validates the path on which a reverse proxy routes and authorizes, this is
+the parser differential of ADR-0029 in another spelling: a rule the proxy holds for `/api/admin`
+does not fire for `/api;x=1/admin`, and the back-end serves `/api/admin`.
+
+The `;` can also be written as `%3B` or `%3b`. A component that decodes the path before it
+strips path parameters treats the escape as the character, so a check for the literal character
+on the request line is passed with the escape.
+
+Before this decision the URL-path pipeline accepted a `;` under every preset and returned it
+unchanged. The one exception was the `..` segment with a path parameter, which ADR-0028 rejects
+as a traversal.
+
+Against rejection stands legitimate use. Matrix parameters are part of JAX-RS (`@MatrixParam`)
+and of Spring MVC (`@MatrixVariable`), and a Servlet container that tracks sessions by URL
+rewriting writes `;jsessionid=` into links. Spring Security's `StrictHttpFirewall` nevertheless
+rejects `;`, `%3b` and `%3B` by default and offers `setAllowSemicolon(true)` to admit them.
+
+So the question has two defensible answers that depend on the deployment, which is what the
+library calls a policy (ADR-0017, ADR-0026, ADR-0029).
+
+== Decision
+
+**A path parameter in a URL path is governed by a setting, `allowPathParameters`, and the
+presets answer it as follows.**
+
+[cols="2,1,3",options="header"]
+|===
+|Preset |`;`, `%3B`, `%3b` in a URL path |Result
+
+|`defaults()`, and every builder-made configuration that does not name the setting
+|rejected
+|`UrlSecurityException` with `MATRIX_PARAMETER_DETECTED`
+
+|`strict()`
+|rejected
+|the same
+
+|`paranoid()`
+|rejected
+|the same
+
+|`lenient()`
+|accepted
+|the decoded path, in which the parameter stands with a literal `;`
+|===
+
+* `SecurityConfiguration.withPathParameters(boolean)` derives the other answer on any base, and
+  `SecurityConfigurationBuilder.allowPathParameters(boolean)` sets it on a builder.
+* The subject is the semicolon in any segment of the path, written literally or as `%3B` or
+  `%3b`, with or without a name and a value behind it.
+* The scope is `URL_PATH`. In a parameter name or value, a header or a cookie a semicolon keeps
+  the rules it had.
+* `PathParameterPolicyStage` enforces the rule. The URL-path pipeline applies it behind its
+  stages, to the *decoded*, normalized path. Decoding turns each spelling of the escape into the
+  character, so the literal and the encoded spelling cannot receive different verdicts
+  (ADR-0017), and a check on the decoded path cannot miss a spelling the decoder accepts. Being
+  last, it overtakes no detection of the stages before it, whichever way the semicolon is
+  spelled.
+* The failure type is new: `UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED`, reported by
+  `isStructuralIssue()`. It is appended to the enum, so no existing ordinal moves.
+
+**A `..` segment with a path parameter is rejected under every configuration.**
+
+ADR-0028 stands: `/public/..;/admin` is rejected whether the configuration admits path
+parameters or not, because a container that strips the parameter resolves the segment as `..`.
+The setting decides only the name of the rejection.
+
+[cols="2,3",options="header"]
+|===
+|Configuration |Failure type for `/public/..;/admin`
+
+|refuses path parameters
+|`MATRIX_PARAMETER_DETECTED`
+
+|admits path parameters
+|`PATH_TRAVERSAL_DETECTED`
+|===
+
+The wire-form `PatternMatchingStage` reports this case, since it runs before the decoding
+stage.
+
+**Other verdicts are not changed by the setting.**
+
+* A double-encoded semicolon (`%253B`) is rejected with `DOUBLE_ENCODING` under every
+  configuration (ADR-0017).
+* A traversal that needs no path parameter to be one (`/admin;x=1/../../etc`), a null byte, a
+  line break, a malformed escape, a percent-encoded path separator, a protocol-handler scheme
+  or a configured block-list entry next to a path parameter keeps its own, more specific
+  failure type. So does a traversal sequence whose dots and separator are
+  both percent-encoded (`%2F%2E%2E;`).
+* A compatibility character that folds to a semicolon under NFKC (U+FF1B) is rejected with
+  `UNICODE_NORMALIZATION_CHANGED`, as every fold to a structural character is.
+
+== Consequences
+
+=== Positive
+
+* Under three of four presets an accepted path holds no path parameter, so a component that
+  matches the returned path and a back-end that strips path parameters read the same segments.
+* A consumer that hands the pipeline the path as the client sent it no longer needs a denylist
+  of its own for `;` and its escapes in front of the pipeline. The pipeline's check also covers
+  the lower-case escape, which a list of literal spellings tends to omit.
+* The decision is visible and reversible per application: one setting, one `with` method, one
+  failure type.
+
+=== Negative
+
+* **This is a breaking change.** A request whose path carries a `;` was accepted under every
+  preset and is now rejected under `defaults()`, `strict()`, `paranoid()` and every builder-made
+  configuration. An application that uses matrix parameters or URL-rewritten session ids must
+  derive its configuration with `withPathParameters(true)`. So must one whose paths hold a
+  semicolon for any other reason, such as HTML-entity text (`+&amp;+`) in a segment.
+* A `..` segment with a path parameter is reported as `MATRIX_PARAMETER_DETECTED` instead of
+  `PATH_TRAVERSAL_DETECTED` under a configuration that refuses path parameters. A consumer that
+  counts or alerts on the traversal type, or on
+  `UrlSecurityFailureType.isPathTraversalAttack()`, sees this case under the new type.
+* The `SecurityConfiguration` record gains a component. Code that calls its canonical
+  constructor directly must pass the additional argument; the presets, the builder and the
+  `with` methods are unaffected.
+* `UrlSecurityFailureType` gains a constant. A `switch` over the enum without a `default`
+  branch no longer covers every value.
+* One entry leaves the published test artifact (classifier `generators`):
+  `EdgeCaseValidURLsDatabase.SEMICOLON_PARAMS`. The database lists paths that every default
+  configuration accepts, which this one no longer is. The entries of
+  `PathParameterTraversalAttackDatabase` declare the new failure type.
+
+=== Risks
+
+* A configuration that admits path parameters returns them inside the path. The library does not
+  strip them, so the returned path is the path as written, and a caller that routes on it must
+  know how its back-end reads a `;`.
+* Under a configuration that admits path parameters, the wire form that
+  `URLPathValidationPipeline.validateWirePath` returns holds a literal `;` where the request held
+  `%3B`: it is built from the decoded path, which does not record the spelling. A next hop that
+  strips path parameters before it decodes reads the forwarded path differently from the request.
+  A caller that forwards to such a back-end keeps the default.
+* The rule is decided from one component. A front end that already stripped path parameters
+  before handing the path to the library has removed the evidence.
+
+== Alternatives Considered
+
+**Leave the semicolon accepted and document it.** It keeps every existing request working, and
+it leaves each consumer that sits in front of a Servlet-style back-end to write the check
+itself, including the encoded spellings.
+
+**Reject under every preset.** It is the simplest rule. It was not taken because matrix
+parameters are a documented feature of the frameworks behind the library, and a permissive
+preset should offer an escape (ADR-0029 decided the same for the encoded separator).
+
+**Strip the path parameter and return the path without it**, as a Servlet container does for
+matching. It was not taken because the pipeline validates and decodes; it does not rewrite the
+structure of a path, and the stripped path would no longer be the one the next hop receives.
+
+**Admit `..;` under a configuration that admits path parameters.** It would make the setting
+complete. It was not taken because the back-end's reading of that segment is a parent-directory
+reference, which no configuration of the library accepts (ADR-0028).
+
+**Enforce the rule in `DecodingStage`, next to the encoded-separator policy.** It reads the
+decoded path as well. It was not taken because the second pattern pass runs behind that stage:
+with an encoded semicolon, a protocol-handler scheme (`data%3Atext/html;base64`) or a
+configured block-list entry that holds a semicolon would be reported as a path parameter, while
+the literal spelling is reported by the first pattern pass under its own type.
+
+**Enforce the rule on the wire form, before the pattern stage.** It would report the position in
+the request line. It was not taken because a check that runs first overtakes more specific
+verdicts - a line break, a protocol-handler scheme or a plain traversal next to a semicolon
+would all be reported as a path parameter - and because it would have to list the spellings of
+the escape.
+
+**Reuse `PATH_TRAVERSAL_DETECTED` or `INVALID_CHARACTER`.** It was not taken because a semicolon
+is a valid path character and most path parameters are no traversal; the cause must be
+recognizable in a log after an upgrade.
+
+== References
+
+* `SecurityConfiguration.allowPathParameters`, `withPathParameters(boolean)`,
+  `SecurityConfigurationBuilder.allowPathParameters(boolean)` and the preset constants of
+  `SecurityDefaults`.
+* `PathParameterPolicyStage` and `PatternMatchingStage` - the enforcement;
+  `UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED`.
+* `MatrixParameterGenerator`, `MatrixParameterAttackDatabase` and `MatrixParameterAttackTest` -
+  the generator, the database and the tests that pin the decision under every preset and derived
+  configuration.
+* xref:../upgrade-notes.adoc[Upgrade notes] - what an application has to do.
+* ADR-0017 - why the literal and the encoded spelling receive one verdict.
+* ADR-0028 - the dot-dot segment with a path parameter.
+* ADR-0029 - the encoded path separator policy this one follows in form.
+* RFC 3986 Section 3.3 "Path".
+* Spring Security reference, `StrictHttpFirewall`, `setAllowSemicolon`.
+* Jakarta RESTful Web Services, `@MatrixParam`; Spring Framework, `@MatrixVariable`.

@@ -202,7 +202,7 @@ class SecurityConfigurationTest {
         assertThrows(IllegalArgumentException.class, () -> new SecurityConfiguration(
                 pathLength, false, paramNameLength, paramValueLength,
                 headerNameLength, headerValueLength, cookieNameLength, cookieValueLength,
-                bodySize, false, false, false, false, false, true, false, false, false,
+                bodySize, false, false, false, false, false, false, true, false, false, false,
                 false, false, 100, 50, 20,
                 Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of()));
     }
@@ -379,5 +379,37 @@ class SecurityConfigurationTest {
         assertNotNull(result);
         assertTrue(result.contains("maxPathLength"));
         assertTrue(result.contains("4096"));
+    }
+
+    /**
+     * A {@code ;} in a path segment introduces a path parameter (RFC 3986 Section 3.3), which a
+     * Servlet-style container strips before it matches the path. Every preset but the permissive
+     * one rejects it in a URL path (ADR-0030).
+     */
+    @Test
+    void presetsShouldRejectPathParametersExceptLenient() {
+        assertFalse(SecurityConfiguration.defaults().allowPathParameters());
+        assertFalse(SecurityConfiguration.strict().allowPathParameters());
+        assertFalse(SecurityConfiguration.paranoid().allowPathParameters());
+        assertTrue(SecurityConfiguration.lenient().allowPathParameters());
+    }
+
+    @Test
+    void shouldDeriveAConfigurationThatDiffersOnlyInThePathParameterPolicy() {
+        SecurityConfiguration strict = SecurityConfiguration.strict();
+
+        SecurityConfiguration admitting = strict.withPathParameters(true);
+
+        assertTrue(admitting.allowPathParameters());
+        assertNotEquals(strict, admitting);
+        assertEquals(strict, admitting.withPathParameters(false));
+        assertEquals(strict, strict.withPathParameters(false));
+        assertEquals(SecurityConfiguration.lenient(),
+                SecurityConfiguration.lenient().withPathParameters(false).withPathParameters(true));
+        // Independent of the encoded-separator policy, in both directions
+        assertFalse(admitting.allowEncodedPathSeparators());
+        assertFalse(strict.withEncodedPathSeparators(true).allowPathParameters());
+        assertTrue(admitting.withEncodedPathSeparators(true).allowPathParameters());
+        assertTrue(admitting.withEncodedLineBreaksInHeadersAndCookies(true).allowPathParameters());
     }
 }

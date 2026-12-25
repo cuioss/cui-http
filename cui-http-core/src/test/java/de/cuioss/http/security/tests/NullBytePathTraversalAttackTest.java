@@ -159,8 +159,9 @@ class NullBytePathTraversalAttackTest {
 
     /**
      * Boundary family: patterns that probe a boundary without crossing it. A long path below
-     * the path limit, nesting below the depth limit, and the path sub-delimiters {@code ;} and
-     * {@code $} are legitimate and are returned unchanged.
+     * the path limit, nesting below the depth limit, and the path sub-delimiter {@code $} are
+     * legitimate and are returned unchanged. The sub-delimiter {@code ;} is not a member: it starts
+     * a path parameter, which the default configuration rejects (ADR-0030).
      *
      * @param boundaryPattern a legitimate boundary pattern
      */
@@ -179,7 +180,6 @@ class NullBytePathTraversalAttackTest {
         return Stream.of(
                 "/" + "verylongpathsegment/".repeat(60),
                 "dir/".repeat(50),
-                "/file;command",
                 "/file$variable");
     }
 
