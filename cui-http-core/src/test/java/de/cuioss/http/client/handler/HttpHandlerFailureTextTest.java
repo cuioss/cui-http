@@ -124,10 +124,10 @@ class HttpHandlerFailureTextTest {
     void refusedPingIsLoggedWithoutQueryStrings(URIBuilder uriBuilder) {
         HttpStatusFamily family;
         try (HttpHandler handler = HttpHandler.builder()
-                .url(uriBuilder.addPathSegments("handler-failure-text", "start")
-                        .addQueryParameter("session", OWN_SECRET).build().toString())
-                .allowInsecureHttp(true)
-                .build()) {
+                     .url(uriBuilder.addPathSegments("handler-failure-text", "start")
+                             .addQueryParameter("session", OWN_SECRET).build().toString())
+                     .allowInsecureHttp(true)
+                     .build()) {
             family = handler.pingGet();
         }
 
@@ -149,10 +149,10 @@ class HttpHandlerFailureTextTest {
         }
         HttpStatusFamily family;
         try (HttpHandler handler = HttpHandler.builder()
-                .url("http://user:" + OWN_SECRET + "@127.0.0.1:" + closedPort + "/ping?api_key=" + OWN_SECRET)
-                .allowInsecureHttp(true)
-                .connectionTimeoutSeconds(2)
-                .build()) {
+                     .url("http://user:" + OWN_SECRET + "@127.0.0.1:" + closedPort + "/ping?api_key=" + OWN_SECRET)
+                     .allowInsecureHttp(true)
+                     .connectionTimeoutSeconds(2)
+                     .build()) {
             family = handler.pingHead();
         }
 
