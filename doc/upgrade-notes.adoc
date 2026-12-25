@@ -80,8 +80,8 @@ of a refused redirect from `RedirectNotAllowedException.getFrom()` and `getTo()`
 === Cancelling the future of an exchange also cancels a redirect hop
 
 *Change.* The future that `HttpHandler.sendAsync(...)` returns is now completed by the handler
-itself, and cancelling it cancels the JDK request in flight on whichever hop the exchange is. No
-further redirect hop is issued. Cancelling the future of an `ETagAwareHttpAdapter` call, and
+itself, and cancelling it cancels the JDK request in flight on whichever hop the exchange is. A
+redirect whose hop has ended is not followed any more. Cancelling the future of an `ETagAwareHttpAdapter` call, and
 interrupting a `*Blocking()` call, cancel the exchange behind it in the same way. Before, these
 futures were derived from the future the JDK client returned for the first request, and a
 cancellation reached that request only: once a redirect had been followed, cancelling left the

@@ -466,7 +466,9 @@ public interface HttpAdapter<T> {
      *   <li>{@code exchange} is cancelled. The adapters of this library pass a cancellation on to
      *       the JDK request in flight, and a pending retry is abandoned. For that request the JDK
      *       client closes the connection (HTTP/1.1) or resets the stream (HTTP/2); it gives no
-     *       guarantee about the moment.</li>
+     *       guarantee about the moment. A redirect hop or a retry attempt that is being started at
+     *       the very moment of the cancellation may still go out; it is cancelled as soon as it has
+     *       been started.</li>
      *   <li>the returned future then completes <em>normally</em> with a failure result whose
      *       message names the timeout and the deadline, whose cause is a
      *       {@link HttpTimeoutException} and whose category is
@@ -496,7 +498,13 @@ public interface HttpAdapter<T> {
      * }</pre>
      *
      * <p>The exchange passed in is already running, so a deadline this method rejects does not
-     * stop it. The {@code *Blocking} variants that take a deadline check it before they send.
+     * stop it. The {@code *Blocking} variants that take a deadline check it before they send. They
+     * start the deadline once the asynchronous method has returned the exchange: what that method
+     * does on the calling thread, serialising the request body above all, is not counted.
+     *
+     * <p>A timeout failure is not a statement about the server: the request may have arrived and
+     * taken effect. And after a timeout, what is chained to the returned future runs on the thread
+     * on which the JDK fires its timers; keep it short, or chain it with an {@code *Async} method.
      *
      * @param <T>      Response body type
      * @param exchange the future of a call of this interface, such as {@code adapter.get()};
@@ -529,18 +537,16 @@ public interface HttpAdapter<T> {
         CompletableFuture<Void> timer = new CompletableFuture<Void>()
                 .orTimeout(timerNanos(deadline), TimeUnit.NANOSECONDS);
         // The timer ends with a TimeoutException when the deadline passes, and with a cancellation
-        // when the bounded future ended first. Only the first is the deadline. Its work, and
-        // whatever a caller chained to the returned future, runs on the pool for asynchronous
-        // tasks and not on the thread that runs the timers of the JDK.
+        // when the bounded future ended first. Only the first is the deadline. It is enforced
+        // right here, where the timer fires, and not handed to an executor whose backlog would
+        // delay it.
         timer.whenComplete((_, timerEnd) -> {
             if (timerEnd instanceof TimeoutException) {
-                CompletableFuture.runAsync(() -> {
-                    // Cancel first: the completion of the exchange is what completes the bounded
-                    // future, so a caller is released only once the exchange has been cancelled.
-                    deadlinePassed.set(true);
-                    exchange.cancel(true);
-                    bounded.complete(deadlineExceeded(deadline));
-                });
+                // Cancel first: the completion of the exchange is what completes the bounded
+                // future, so a caller is released only once the exchange has been cancelled.
+                deadlinePassed.set(true);
+                exchange.cancel(true);
+                bounded.complete(deadlineExceeded(deadline));
             }
         });
         // However the bounded future ends, nothing may be left running: after an outcome in time

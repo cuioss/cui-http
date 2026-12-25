@@ -213,10 +213,21 @@ that exception in a bounded and neutralised form:
 * a redirect refusal names its source and target without query string, fragment and user
   information.
 
-`getErrorMessage()` is therefore safe to log. `getCause()` returns the exception itself, unchanged:
-its own `getMessage()` is not sanitised, and a `RedirectNotAllowedException` returns the complete
-URIs from `getFrom()` and `getTo()`. Code that logs the cause applies its own neutralising, for
-example with `HttpHandler.sanitizeForMessage(String)`.
+`getErrorMessage()` is therefore safe to log. `getCause()` returns the throwable the call failed
+with, unchanged:
+
+* For a failure of the exchange itself — a network error, a refused redirect — it is a
+  `java.util.concurrent.CompletionException` around the original exception. Call `getCause()` on it
+  once before a type check: the `RedirectNotAllowedException` of a refused redirect is the cause of
+  that wrapper.
+* Its `getMessage()` is not sanitised, and a `RedirectNotAllowedException` returns the complete
+  URIs from `getFrom()` and `getTo()`.
+
+Code that writes the text of a cause into a log line applies its own neutralising, for example with
+`HttpHandler.sanitizeForMessage(String)`. The examples on this page pass the cause to the logger as
+the throwable of the call instead; the logger then writes its message and stack trace as they are,
+which is the place to neutralise in a logging configuration when a log must not carry text a remote
+peer chose.
 
 == Creating Results
 

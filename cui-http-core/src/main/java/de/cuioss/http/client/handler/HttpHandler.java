@@ -624,8 +624,9 @@ public final class HttpHandler implements AutoCloseable {
      * </p>
      * <p>
      * The returned future is cancellable, and cancelling it reaches the exchange on every hop: the
-     * JDK request of the hop in flight is cancelled and no further hop is issued. For a cancelled
-     * request the JDK client closes the connection (HTTP/1.1) or resets the stream (HTTP/2), without
+     * JDK request of the hop in flight is cancelled, and a redirect whose hop has ended is not
+     * followed any more. A hop that is being submitted at the very moment of the cancellation may
+     * still go out; it is cancelled as soon as it has been submitted. For a cancelled request the JDK client closes the connection (HTTP/1.1) or resets the stream (HTTP/2), without
      * a guarantee about the moment. This holds while the body handler is still receiving the
      * response body, so it is what lets a caller give up on a body that stalls after the headers. A
      * body handler that hands out a stream, such as
@@ -707,7 +708,8 @@ public final class HttpHandler implements AutoCloseable {
         HttpRequest next = nextHop(request, response, hopsFollowed);
         if (next == null) {
             exchange.result().complete(response);
-        } else {
+        } else if (!exchange.result().isDone()) {
+            // An exchange that has ended meanwhile, by a cancellation above all, follows no redirect.
             sendAsyncHop(exchange, next, hopsFollowed + 1);
         }
     }

@@ -31,6 +31,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.io.IOException;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -117,6 +118,21 @@ class HttpAdapterDeadlineContractTest {
                         result.getErrorMessage()),
                 () -> assertInstanceOf(HttpTimeoutException.class, result.getCause().orElseThrow()),
                 () -> assertTrue(adapter.exchange.isCancelled(), "the abandoned exchange is cancelled"));
+    }
+
+    @Test
+    @DisplayName("Every *Blocking method of HttpAdapter that takes a deadline is in the list above")
+    void everyBlockingVariantWithDeadlineIsListed() {
+        long declared = Arrays.stream(HttpAdapter.class.getMethods())
+                .filter(method -> method.getName().endsWith("Blocking"))
+                .filter(method -> method.getParameterCount() > 0
+                        && method.getParameterTypes()[method.getParameterCount() - 1] == Duration.class)
+                .count();
+
+        assertAll("deadline variants",
+                () -> assertEquals(14, declared, "variants declared by HttpAdapter"),
+                () -> assertEquals(declared, blockingCallsWithDeadline().count(),
+                        "each declared variant has one entry in blockingCallsWithDeadline()"));
     }
 
     @ParameterizedTest(name = "{0} rejects a deadline of zero before it sends anything")

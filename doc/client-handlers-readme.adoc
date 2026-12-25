@@ -253,8 +253,10 @@ holds. What a caller observes depends on the entry point.
 * `pingGet()` / `pingHead()` never throw it: they restore the thread's interrupt flag, log a WARN
   (`HTTP-107`) and return `HttpStatusFamily.UNKNOWN`.
 * `sendAsync(...)` returns a `CompletableFuture` that the handler completes itself. Cancelling it
-  cancels the JDK request of the hop in flight, on the first hop and on every redirect hop, and no
-  further hop is issued. For a cancelled request the JDK client closes the connection (HTTP/1.1) or
+  cancels the JDK request of the hop in flight, on the first hop and on every redirect hop, and a
+  redirect whose hop has ended is not followed any more. A hop that is being submitted at the very
+  moment of the cancellation may still go out; it is cancelled as soon as it has been submitted.
+  For a cancelled request the JDK client closes the connection (HTTP/1.1) or
   resets the stream (HTTP/2); its documentation gives no guarantee about the moment. This holds
   while the body handler is still receiving the response body.
 * Cancelling the future an `ETagAwareHttpAdapter` operation returned cancels the exchange behind it
@@ -326,7 +328,9 @@ When the deadline passes:
 
 * The request in flight is cancelled. Over HTTP/1.1 the JDK client closes the connection, which
   `HttpAdapterDeadlineTest` observes on the server side; over HTTP/2 it resets the stream. A retry
-  that was pending on a `ResilientHttpAdapter` is abandoned, and no further attempt starts.
+  that was pending on a `ResilientHttpAdapter` is abandoned. An attempt that is being started at
+  the very moment the deadline passes may still go out; it is cancelled as soon as it has been
+  started.
 * The caller gets a failure result, not an exception. Its message is
   `Request timed out: no complete response within the deadline of PT5S`, its cause is a
   `java.net.http.HttpTimeoutException` and its category is `NETWORK_ERROR`, so `isRetryable()`
@@ -335,7 +339,12 @@ When the deadline passes:
 The deadline is given per call and is not a setting of the adapter. A `ResilientHttpAdapter` does
 not apply one to its single attempts: a deadline on its call bounds the whole retry chain. A
 `*Blocking` method rejects a zero or negative deadline with an `IllegalArgumentException` before it
-sends anything.
+sends anything. It starts the deadline once the asynchronous method has returned the exchange: what
+that method does on the calling thread, serialising the request body above all, is not counted.
+
+A timeout failure says that no complete response arrived in time. It does not say that the request
+had no effect on the server: before repeating a call that changes state, check its outcome or use
+an idempotency mechanism of the service.
 
 The body is covered as far as the exchange receives it. A response converter whose body handler
 collects the body (`BodyHandlers.ofString()`, `ofByteArray()`, `discarding()`) ends the exchange
