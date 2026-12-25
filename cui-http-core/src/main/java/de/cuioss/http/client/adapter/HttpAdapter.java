@@ -165,6 +165,17 @@ import java.util.function.Supplier;
  *       Bound such a chain with a deadline, or keep the returned future and complete that.</li>
  * </ul>
  *
+ * <p>A derived stage is one the returned future, or a stage derived from it, created: the result
+ * of a method called on it. A stage that only takes the future as an argument, such as
+ * {@code other.thenCombine(future, ..)}, {@code CompletableFuture.allOf(future)} or
+ * {@code anyOf(future)}, and the future of {@code minimalCompletionStage().toCompletableFuture()}
+ * do not pass a cancellation on.
+ *
+ * <p>The future of an {@link ETagAwareHttpAdapter} call whose exchange was ended through a derived
+ * stage completes exceptionally with the {@link CancellationException}, wrapped in a
+ * {@link CompletionException}, like every other stage derived from that exchange. A cancellation
+ * is a decision of the caller, so it is neither logged nor turned into a failure result.
+ *
  * <pre>{@code
  * CompletableFuture<Optional<User>> user = adapter.get().thenApply(HttpResult::getContent);
  * // Ends the request in flight, although only the derived stage is held

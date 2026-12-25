@@ -36,6 +36,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -739,6 +740,11 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
      * otherwise - a caller that gave up, a deadline that passed - it is what cancels the request
      * in flight on whichever redirect hop it is.
      * </p>
+     * <p>
+     * An exchange that was cancelled - from here, or by {@code cancel(true)} on a stage a caller
+     * derived - is not a failed exchange: the returned future then ends exceptionally with the
+     * cancellation, without a log record and without a failure result.
+     * </p>
      *
      * @param request HTTP request to execute
      * @param method HTTP method for logging
@@ -757,6 +763,11 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
         CompletableFuture<HttpResult<T>> result = exchange
                 .<HttpResult<T>>thenApply(response -> handleHttpResponse(response, method, cachedEntry, cacheKey))
                 .exceptionally(throwable -> {
+                    if (exchange.isCancelled()) {
+                        // The caller gave up, on this future or on a stage derived from the
+                        // exchange: that is no failure of the exchange to classify and log.
+                        throw new CancellationException("Request cancelled");
+                    }
                     // Classify via the single source of truth in client.result
                     HttpErrorCategory category = HttpErrorCategory.fromException(throwable);
                     String failureText = HttpHandler.sanitizeForMessage(throwable.getMessage());

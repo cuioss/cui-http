@@ -21,6 +21,7 @@ import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -30,12 +31,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * A server on a plain socket that answers every connection with response headers and no body, and
- * then reads until the client closes the connection or the wait runs out.
+ * then reads until the client ends the connection or the wait runs out.
  * <p>
- * It is what a test observes the end of a request on: the client's close arrives as the end of the
- * stream, which MockWebServer gives a test no way to read. A write to the connection is no
- * substitute, because the JDK client closes a channel in two steps and a write still succeeds for
- * a moment after the peer has read the end.
+ * It is what a test observes the end of a request on, which MockWebServer gives a test no way to
+ * do. The client's close arrives as the end of the stream, or as a reset when the client closed
+ * while response bytes were still unread: the headers are released here as soon as they are
+ * written, which can be before the client has read them. Both say that the client gave the
+ * request up. A write to the connection is no substitute, because the JDK client closes a channel
+ * in two steps and a write still succeeds for a moment after the peer has read the end.
  */
 public final class StalledBodyServer implements AutoCloseable {
 
@@ -46,14 +49,11 @@ public final class StalledBodyServer implements AutoCloseable {
 
     private static final String HEADERS = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 100\r\n\r\n";
 
-    /** Released when the first connection has received its response headers. */
-    public final CountDownLatch headersSent = new CountDownLatch(1);
+    private final CountDownLatch headersSent = new CountDownLatch(1);
 
-    /** Completes with {@code true} when the first connection was closed by the client. */
-    public final CompletableFuture<Boolean> closedByClient = new CompletableFuture<>();
+    private final CompletableFuture<Boolean> endedByClient = new CompletableFuture<>();
 
-    /** The number of connections accepted so far. */
-    public final AtomicInteger connections = new AtomicInteger();
+    private final AtomicInteger connections = new AtomicInteger();
 
     private final ServerSocket serverSocket;
 
@@ -62,6 +62,24 @@ public final class StalledBodyServer implements AutoCloseable {
     public StalledBodyServer() throws IOException {
         serverSocket = new ServerSocket(0, 10, InetAddress.getLoopbackAddress());
         executor.execute(this::acceptConnections);
+    }
+
+    /** Released when the response headers of the first connection have been written. */
+    public CountDownLatch headersSent() {
+        return headersSent;
+    }
+
+    /**
+     * Completes with {@code true} when the client ended the first connection, and with
+     * {@code false} when it was still open after the longest wait.
+     */
+    public CompletableFuture<Boolean> endedByClient() {
+        return endedByClient;
+    }
+
+    /** The number of connections accepted so far. */
+    public int connections() {
+        return connections.get();
     }
 
     /** The URL whose response stalls after the headers. */
@@ -90,10 +108,12 @@ public final class StalledBodyServer implements AutoCloseable {
             connection.getOutputStream().write(HEADERS.getBytes(StandardCharsets.US_ASCII));
             connection.getOutputStream().flush();
             headersSent.countDown();
-            closedByClient.complete(requestStream.read() == -1);
+            endedByClient.complete(requestStream.read() == -1);
+        } catch (SocketTimeoutException _) {
+            endedByClient.complete(false);
         } catch (IOException _) {
-            // A timeout of the read, or a reset: the client did not close the stream in time.
-            closedByClient.complete(false);
+            // A reset: the client closed the connection with response bytes still unread.
+            endedByClient.complete(true);
         }
     }
 

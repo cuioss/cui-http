@@ -265,7 +265,9 @@ holds. What a caller observes depends on the entry point.
   `cancel(true)` on to the exchange, on whichever hop it is, and so ends it for every other stage
   derived from the same future. `cancel(false)` and every other completion of a derived stage
   complete that stage only, and the request runs on; `future.copy().orTimeout(..)` is how a caller
-  stops waiting without ending the request.
+  stops waiting without ending the request. A stage that only takes the future as an argument
+  (`other.thenCombine(future, ..)`, `CompletableFuture.allOf(future)`, `anyOf(future)`) is not
+  derived from it and passes no cancellation on.
 * Cancelling the future an `ETagAwareHttpAdapter` operation returned cancels the exchange behind it
   in the same way, and so do every other completion of it and `cancel(true)` on a stage derived
   from it. A deadline (<<read-timeout-and-deadline>>) relies on this.

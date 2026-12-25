@@ -648,6 +648,14 @@ public final class HttpHandler implements AutoCloseable {
      *       from the same future too. {@code cancel(false)} and every other completion of a derived
      *       stage complete that stage only, and the request runs on.</li>
      * </ul>
+     * <p>
+     * A derived stage is one this future, or a stage derived from it, created: the result of a
+     * method called on it. A stage that only takes this future as an argument, such as
+     * {@code other.thenCombine(future, ..)}, {@code CompletableFuture.allOf(future)} or
+     * {@code anyOf(future)}, is derived from the other future, and so is the future of
+     * {@code minimalCompletionStage().toCompletableFuture()}; none of them passes a cancellation
+     * on. Once the exchange is done, a cancellation of a derived stage has nothing left to end.
+     * </p>
      * <pre>{@code
      * CompletableFuture<String> body = handler
      *     .sendAsync(handler.requestBuilder().GET().build(), HttpResponse.BodyHandlers.ofString())
@@ -669,7 +677,7 @@ public final class HttpHandler implements AutoCloseable {
      * @since 2.2
      */
     public <R> CompletableFuture<HttpResponse<R>> sendAsync(HttpRequest request, HttpResponse.BodyHandler<R> bodyHandler) {
-        CompletableFuture<HttpResponse<R>> exchange = new ExchangeFuture<>(null);
+        CompletableFuture<HttpResponse<R>> exchange = ExchangeFuture.ofExchange();
         // Holds a finished future until the first hop is published, so there is always one to cancel.
         AtomicReference<CompletableFuture<?>> inFlight = new AtomicReference<>(
                 CompletableFuture.completedFuture(null));
@@ -686,25 +694,38 @@ public final class HttpHandler implements AutoCloseable {
      * A stage derived from a plain {@link CompletableFuture} does not pass a cancellation on to the
      * future it came from. The future the JDK client returns does, for {@code cancel(true)}, and a
      * caller of {@link #sendAsync(HttpRequest, HttpResponse.BodyHandler)} may hold a derived stage
-     * only. So every stage created from this future is of this class and knows the future of the
-     * exchange: its {@code cancel(true)} cancels that future, whose completion in turn cancels the
-     * hop in flight. {@code cancel(false)} and any other completion of a derived stage stay with
-     * that stage, as they do for the JDK client.
+     * only. So every stage created from this future is of this class and can reach the future of
+     * the exchange: its {@code cancel(true)} cancels that future, whose completion in turn cancels
+     * the hop in flight. {@code cancel(false)} and any other completion of a derived stage stay
+     * with that stage, as they do for the JDK client.
+     * <p>
+     * The stages reach the exchange through one shared reference, which the exchange empties when
+     * it is done. A derived stage that outlives the exchange therefore does not keep the response
+     * reachable, and its cancellation has nothing left to cancel.
      *
      * @param <T> the result type of the stage
      */
     private static final class ExchangeFuture<T> extends CompletableFuture<T> {
 
-        /** The future of the exchange; {@code null} on that future itself. */
-        private final @Nullable CompletableFuture<?> exchange;
+        /** Holds the future of the exchange until that is done; shared with every derived stage. */
+        private final AtomicReference<@Nullable CompletableFuture<?>> exchange;
 
-        private ExchangeFuture(@Nullable CompletableFuture<?> exchange) {
+        private ExchangeFuture(AtomicReference<@Nullable CompletableFuture<?>> exchange) {
             this.exchange = exchange;
+        }
+
+        /** Creates the future of an exchange, which empties the shared reference when it is done. */
+        private static <T> CompletableFuture<T> ofExchange() {
+            AtomicReference<@Nullable CompletableFuture<?>> reference = new AtomicReference<>();
+            ExchangeFuture<T> root = new ExchangeFuture<>(reference);
+            reference.set(root);
+            root.whenComplete((_, _) -> reference.set(null));
+            return root;
         }
 
         @Override
         public <U> CompletableFuture<U> newIncompleteFuture() {
-            return new ExchangeFuture<>(exchange == null ? this : exchange);
+            return new ExchangeFuture<>(exchange);
         }
 
         @Override
@@ -712,9 +733,9 @@ public final class HttpHandler implements AutoCloseable {
             // This stage first: cancelling the exchange completes its dependents, and a stage the
             // exchange completed before its own cancellation would not report itself as cancelled.
             boolean cancelled = super.cancel(mayInterruptIfRunning);
-            CompletableFuture<?> root = exchange;
-            if (cancelled && mayInterruptIfRunning && root != null) {
-                root.cancel(true);
+            CompletableFuture<?> running = exchange.get();
+            if (cancelled && mayInterruptIfRunning && running != null && running != this) {
+                running.cancel(true);
             }
             return cancelled;
         }

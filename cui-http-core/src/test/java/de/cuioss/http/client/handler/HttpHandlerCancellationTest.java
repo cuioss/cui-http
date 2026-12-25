@@ -52,6 +52,18 @@ class HttpHandlerCancellationTest {
     /** The "Done when" bound: a request that was given up ends within three seconds. */
     private static final long ENDED_WITHIN_SECONDS = 3;
 
+    private static final String BODY_IS_STALLING = "the body is stalling";
+
+    private static final String SERVER_SAW_THE_END = "the server sees the client end the connection";
+
+    private static final String SECOND_HOP_SAW_THE_END = "the server of the second hop sees the client end the connection";
+
+    private static final String ROOT_STILL_ENDS_IT = "the returned future itself still ends the request";
+
+    private static final String REDIRECT_WAS_FOLLOWED = "the redirect was followed and the second hop is stalling";
+
+    private static final String DERIVED_REPORTS_CANCELLATION = "the derived stage reports its cancellation";
+
     /** Long enough for a cancellation that reached the request to have closed the connection. */
     private static final Duration STILL_RUNNING_FOR = Duration.ofMillis(500);
 
@@ -108,16 +120,16 @@ class HttpHandlerCancellationTest {
         try (StalledBodyServer server = new StalledBodyServer()) {
             CompletableFuture<HttpResponse<String>> exchange = sendAsync(server.url());
             CompletableFuture<HttpResponse<String>> derived = derivation.derive.apply(exchange);
-            assertTrue(server.headersSent.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the body is stalling");
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
 
             boolean cancelled = derived.cancel(true);
 
             assertAll("derived cancellation",
-                    () -> assertTrue(cancelled, "the derived stage reports its cancellation"),
+                    () -> assertTrue(cancelled, DERIVED_REPORTS_CANCELLATION),
                     () -> assertTrue(derived.isCancelled(), "the derived stage is cancelled"),
                     () -> assertTrue(exchange.isCancelled(), "the exchange is cancelled with it"),
-                    () -> assertTrue(server.closedByClient.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
-                            "the server reads the end of the stream"));
+                    () -> assertTrue(server.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                            SERVER_SAW_THE_END));
         }
     }
 
@@ -127,15 +139,15 @@ class HttpHandlerCancellationTest {
         try (StalledBodyServer server = new StalledBodyServer()) {
             CompletableFuture<HttpResponse<String>> exchange = sendAsync(server.url());
             CompletableFuture<Integer> derived = exchange.thenApply(HttpResponse::statusCode);
-            assertTrue(server.headersSent.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the body is stalling");
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
 
-            assertTrue(derived.cancel(false), "the derived stage reports its cancellation");
+            assertTrue(derived.cancel(false), DERIVED_REPORTS_CANCELLATION);
 
             await().during(STILL_RUNNING_FOR).atMost(Duration.ofSeconds(2))
-                    .until(() -> !exchange.isDone() && !server.closedByClient.isDone());
+                    .until(() -> !exchange.isDone() && !server.endedByClient().isDone());
             exchange.cancel(true);
-            assertTrue(server.closedByClient.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
-                    "the exchange itself still ends the request");
+            assertTrue(server.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                    ROOT_STILL_ENDS_IT);
         }
     }
 
@@ -145,16 +157,16 @@ class HttpHandlerCancellationTest {
         try (StalledBodyServer server = new StalledBodyServer()) {
             CompletableFuture<HttpResponse<String>> exchange = sendAsync(server.url());
             CompletableFuture<Integer> derived = exchange.thenApply(HttpResponse::statusCode);
-            assertTrue(server.headersSent.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the body is stalling");
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
             derived.complete(200);
 
             assertFalse(derived.cancel(true), "a completed stage is not cancelled");
 
             await().during(STILL_RUNNING_FOR).atMost(Duration.ofSeconds(2))
-                    .until(() -> !exchange.isDone() && !server.closedByClient.isDone());
+                    .until(() -> !exchange.isDone() && !server.endedByClient().isDone());
             exchange.cancel(true);
-            assertTrue(server.closedByClient.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
-                    "the exchange itself still ends the request");
+            assertTrue(server.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                    ROOT_STILL_ENDS_IT);
         }
     }
 
@@ -164,17 +176,17 @@ class HttpHandlerCancellationTest {
         try (StalledBodyServer server = new StalledBodyServer()) {
             CompletableFuture<HttpResponse<String>> exchange = sendAsync(server.url());
             CompletableFuture<HttpResponse<String>> waiting = exchange.copy().orTimeout(100, TimeUnit.MILLISECONDS);
-            assertTrue(server.headersSent.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the body is stalling");
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
 
             ExecutionException timedOut = assertThrows(ExecutionException.class,
                     () -> waiting.get(2, TimeUnit.SECONDS));
 
             assertInstanceOf(TimeoutException.class, timedOut.getCause(), "the copy ends with its timeout");
             await().during(STILL_RUNNING_FOR).atMost(Duration.ofSeconds(2))
-                    .until(() -> !exchange.isDone() && !server.closedByClient.isDone());
+                    .until(() -> !exchange.isDone() && !server.endedByClient().isDone());
             exchange.cancel(true);
-            assertTrue(server.closedByClient.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
-                    "the exchange itself still ends the request");
+            assertTrue(server.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                    ROOT_STILL_ENDS_IT);
         }
     }
 
@@ -183,12 +195,12 @@ class HttpHandlerCancellationTest {
     void completingTheReturnedFutureEndsTheRequest(Completion completion) throws Exception {
         try (StalledBodyServer server = new StalledBodyServer()) {
             CompletableFuture<HttpResponse<String>> exchange = sendAsync(server.url());
-            assertTrue(server.headersSent.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the body is stalling");
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
 
             completion.end.accept(exchange);
 
-            assertTrue(server.closedByClient.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
-                    "the server reads the end of the stream");
+            assertTrue(server.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                    SERVER_SAW_THE_END);
         }
     }
 
@@ -202,18 +214,23 @@ class HttpHandlerCancellationTest {
             CompletableFuture<HttpResponse<String>> exchange = sendAsync(
                     redirectingUrl(uriBuilder, RedirectToTargetDispatcher.PATH_AT_ONCE));
             CompletableFuture<?> held = throughDerivedStage ? exchange.thenApply(HttpResponse::body) : exchange;
-            assertTrue(target.headersSent.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
-                    "the redirect was followed and the second hop is stalling");
+            assertTrue(target.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                    REDIRECT_WAS_FOLLOWED);
 
             held.cancel(true);
 
             assertAll("second hop",
                     () -> assertTrue(exchange.isCancelled(), "the exchange is cancelled"),
-                    () -> assertTrue(target.closedByClient.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
-                            "the server of the second hop reads the end of the stream"));
+                    () -> assertTrue(target.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                            SECOND_HOP_SAW_THE_END));
         }
     }
 
+    /**
+     * Two things keep the redirect from being followed, and either alone would: the cancellation
+     * reaches the first hop, whose response then never arrives, and an exchange that has ended
+     * issues no further hop. The test holds for the pair and tells neither from the other.
+     */
     @ParameterizedTest(name = "An exchange cancelled before the redirect response arrives follows no redirect (through a derived stage: {0})")
     @ValueSource(booleans = {false, true})
     @ModuleDispatcher
@@ -224,15 +241,15 @@ class HttpHandlerCancellationTest {
             CompletableFuture<HttpResponse<String>> exchange = sendAsync(
                     redirectingUrl(uriBuilder, RedirectToTargetDispatcher.PATH_HELD));
             CompletableFuture<?> held = throughDerivedStage ? exchange.thenApply(HttpResponse::body) : exchange;
-            assertTrue(dispatcher.heldRequestArrived.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+            assertTrue(dispatcher.heldRequestArrived().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
                     "the first hop is waiting for its response");
 
             held.cancel(true);
-            dispatcher.releaseHeld.countDown();
+            dispatcher.releaseHeld();
 
             assertTrue(exchange.isCancelled(), "the exchange is cancelled");
             await().during(STILL_RUNNING_FOR).atMost(Duration.ofSeconds(2))
-                    .until(() -> target.connections.get() == 0);
+                    .until(() -> target.connections() == 0);
         }
     }
 

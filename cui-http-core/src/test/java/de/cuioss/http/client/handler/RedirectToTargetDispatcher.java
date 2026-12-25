@@ -43,13 +43,21 @@ public final class RedirectToTargetDispatcher implements ModuleDispatcherElement
     /** The longest a held redirect waits when the test never releases it. */
     private static final long MAX_HOLD_SECONDS = 5;
 
-    /** Released when a request for the held redirect has arrived. */
-    public final CountDownLatch heldRequestArrived = new CountDownLatch(1);
+    private final CountDownLatch heldRequestArrived = new CountDownLatch(1);
 
-    /** Counted down by the test to let the held redirect response go out. */
-    public final CountDownLatch releaseHeld = new CountDownLatch(1);
+    private final CountDownLatch releaseHeld = new CountDownLatch(1);
 
     private volatile String target = "";
+
+    /** Released when a request for the held redirect has arrived. */
+    public CountDownLatch heldRequestArrived() {
+        return heldRequestArrived;
+    }
+
+    /** Lets the held redirect response go out. */
+    public void releaseHeld() {
+        releaseHeld.countDown();
+    }
 
     /** Names the absolute URL every redirect of this dispatcher points to. */
     public void redirectTo(String targetUrl) {
