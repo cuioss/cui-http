@@ -207,7 +207,7 @@ class HeaderAndContentTypeEnforcementRegressionTest {
 
             assertAll("normalization is a pass-through for header types; the pattern stage checks the script schemes",
                     () -> assertEquals(new PatternMatchingStage(SecurityConfiguration.defaults(),
-                            ValidationType.HEADER_VALUE), stages.getLast(),
+                                    ValidationType.HEADER_VALUE), stages.getLast(),
                             "Header-value pipeline must run the PatternMatchingStage last"),
                     () -> assertEquals(3, stages.size()),
                     () -> assertTrue(stages.stream().noneMatch(NormalizationStage.class::isInstance),

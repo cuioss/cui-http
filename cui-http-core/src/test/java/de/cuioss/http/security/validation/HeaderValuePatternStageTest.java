@@ -45,7 +45,7 @@ class HeaderValuePatternStageTest {
     @Test
     @DisplayName("the enforced set is the two script schemes")
     void theSetIsTheScriptSchemes() {
-        assertEquals(Set.of("javascript:", "vbscript:"), SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES);
+        assertEquals(SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES, Set.of("javascript:", "vbscript:"));
     }
 
     @ParameterizedTest(name = "refuses {0}")

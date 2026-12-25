@@ -32,8 +32,8 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.ArgumentsSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import java.util.Map;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -131,7 +131,7 @@ class HeaderValuePatternAttackDatabaseTest {
                         () -> "Entry must start with one of " + SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES
                                 + " but was: " + payload),
                 () -> assertTrue(payload.chars()
-                        .allMatch(character -> character == '\t' || character >= ' ' && character < 0x7F),
+                                .allMatch(character -> character == '\t' || character >= ' ' && character < 0x7F),
                         () -> "Entry must carry visible ASCII, spaces and tabs only: " + payload));
     }
 

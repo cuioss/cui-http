@@ -70,7 +70,7 @@ class HeaderValueScriptSchemeAttackGeneratorTest {
                 () -> assertNotEquals("", schemeOf(generatedValue),
                         "A value must start with one of " + SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES),
                 () -> assertTrue(generatedValue.chars()
-                        .allMatch(character -> character == '\t' || character >= ' ' && character < 0x7F),
+                                .allMatch(character -> character == '\t' || character >= ' ' && character < 0x7F),
                         "A value must carry visible ASCII, spaces and tabs only"));
     }
 
