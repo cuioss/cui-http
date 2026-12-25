@@ -70,7 +70,10 @@ although every step succeeded, and the command after it is then not run: read th
 
 ## Setup
 
-1. Read `<spec>` fully. Ignore its Hand-Off Command; translate "verify-at-outline" to "before you build on it". Count
+1. Read `<spec>` fully. When the path of the call does not exist in the main checkout, the spec is in the ledger
+   worktree, at `.plan/local/worktrees/_orchestrator/<the same path>`; `resolve` (3.) confirms it with
+   `spec_source: ledger_worktree`. Ignore its Hand-Off Command; translate "verify-at-outline" to "before you build on
+   it". Count
    the files its surface and citations touch: a reviewer refuses a pull request above 100 files, so when the estimate
    passes it, plan the split now (code, tests and every document with new text first; the files whose only change is a
    version or a citation second). A split runs like this:
@@ -117,6 +120,9 @@ although every step succeeded, and the command after it is then not run: read th
 - `running` or `queued` with a `job_id` is the normal answer for a build longer than 300 s, not a failure: the call is
   a bounded wait. Re-attach with `plan-marshall:build-server-client:build_server wait --job-id <id> --bound 540`, again
   until the status is terminal. Never background a routed build and never start it a second time.
+- Keep the line `job_id` in what you print of a build call. A filter (`grep`, `tail`) that drops it leaves a queued
+  build you can neither wait for nor start a second time. One run lost the id that way; it is then the newest file in
+  `~/.plan-marshall/marshalld/journal/` whose content names the worktree.
 - A terminal `timeout` means the build ran past its bound. That happens for a command the project has not measured (the
   default is 300 s), for a measured one the plan has made longer, as a new module does, and for any command while other
   builds load the machine, as a second session does: the bound comes from a measured duration, which a loaded machine
@@ -168,6 +174,16 @@ although every step succeeded, and the command after it is then not run: read th
 - Meet every "Done when" as written. Do not merge, narrow or reword one.
 - Confirm or refute every HYPOTHESIS by reading code, and record `file:line`. A premise of the spec that is false is
   corrected in your work and named in the landing; it is not a reason to stop.
+- A hypothesis about what the JDK or a library does is confirmed by a run, not by reading, and by a run on every Java
+  version the CI builds (`maven-build.java-versions` in `.github/project.yml`), not on the local one alone. The same
+  holds for a test that asserts such behaviour. A probe is one source file run with `java Probe.java` of a JDK kept in
+  the scratchpad. The request timeout of the JDK client bounds a stalled response body from Java 26 and not on Java 25,
+  and from Java 26 the client wraps a failure of a body subscriber in an `IOException`: the first was found by a probe
+  before the test was written, the second only by the Java 27 build of CI, which cost a push and a round of the gates.
+- Whether a client has released its connection is asserted on a raw `ServerSocket` that reads the end of the stream,
+  not by a write through MockWebServer: the JDK client closes a channel in two steps, and a write to it still succeeds
+  for a moment after the peer has read the end. Such a write probe passed alone and failed beside other test classes,
+  which cost two runs of the tests and a probe.
 - Evidence is something you ran and read. Where a fix needs a test, see the test fail without it first: write the test
   and run it before the fix. When the fix is there already and you disable it for that run, note in the progress file
   which files you are about to put in that state before you change them, and remove the note when they are restored:
