@@ -32,7 +32,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
-import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
@@ -41,10 +40,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.logging.LogRecord;
 
-import static org.junit.jupiter.api.Assertions.assertAll;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * The text the handler package writes about a request or redirect target: no query string, no
@@ -137,7 +133,7 @@ class HttpHandlerFailureTextTest {
 
     @Test
     @DisplayName("HTTP-106 names the pinged URI without its query string")
-    void failedPingIsLoggedWithoutQueryString() throws IOException {
+    void failedPingIsLoggedWithoutQueryString() throws Exception {
         int closedPort;
         try (ServerSocket reserved = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             closedPort = reserved.getLocalPort();

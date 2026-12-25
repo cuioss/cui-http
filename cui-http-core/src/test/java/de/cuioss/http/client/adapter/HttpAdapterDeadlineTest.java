@@ -50,20 +50,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.jupiter.api.Assertions.assertAll;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * A response whose body stalls after the headers: a call with a deadline gives up within the limit
@@ -100,7 +90,7 @@ class HttpAdapterDeadlineTest {
     @Test
     @DisplayName("A blocking GET with a deadline returns a timeout failure within the limit")
     @ModuleDispatcher
-    void blockingGetWithDeadlineGivesUp(URIBuilder uriBuilder) throws InterruptedException {
+    void blockingGetWithDeadlineGivesUp(URIBuilder uriBuilder) throws Exception {
         HttpAdapter<String> adapter = adapterFor(stalledUrl(uriBuilder), HttpHandler.DEFAULT_READ_TIMEOUT_SECONDS);
 
         long started = System.nanoTime();

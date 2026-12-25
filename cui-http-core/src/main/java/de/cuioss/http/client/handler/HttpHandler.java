@@ -659,7 +659,7 @@ public final class HttpHandler implements AutoCloseable {
      *                   {@link #discardingIntermediateBodies(HttpResponse.BodyHandler)}
      */
     private record AsyncExchange<R>(CompletableFuture<HttpResponse<R>> result,
-            AtomicReference<@Nullable CompletableFuture<?>> inFlight, HttpResponse.BodyHandler<R> hopHandler) {
+    AtomicReference<@Nullable CompletableFuture<?>> inFlight, HttpResponse.BodyHandler<R> hopHandler) {
 
         /** Completes the caller-facing future with a failure, in the shape a derived stage reports. */
         void fail(Throwable throwable) {

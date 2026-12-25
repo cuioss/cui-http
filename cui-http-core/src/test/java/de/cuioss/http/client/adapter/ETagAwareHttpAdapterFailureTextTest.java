@@ -53,10 +53,7 @@ import java.util.concurrent.Flow;
 import java.util.logging.LogRecord;
 import java.util.stream.Stream;
 
-import static org.junit.jupiter.api.Assertions.assertAll;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * The text of a failed exchange reaches the log records HTTP-114 and HTTP-200 and the message of
