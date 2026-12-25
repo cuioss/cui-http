@@ -106,20 +106,20 @@ class ETagAwareHttpAdapterFailureTextTest {
         String hostileText = "boom" + CONTROL_CHARACTERS + FORGED_LINE
                 + Generators.letterStrings(400, 500).next();
         return Stream.of(
-                Arguments.of(new IOException(hostileText), TestLogLevel.WARN, "HTTP-114",
+                Arguments.of(new FailingBodyConverter(new IOException(hostileText)), TestLogLevel.WARN, "HTTP-114",
                         HttpErrorCategory.NETWORK_ERROR),
-                Arguments.of(new IllegalStateException(hostileText), TestLogLevel.ERROR, "HTTP-200",
+                Arguments.of(new FailingConversion(hostileText), TestLogLevel.ERROR, "HTTP-200",
                         HttpErrorCategory.CONFIGURATION_ERROR));
     }
 
     @ParameterizedTest(name = "{2} and the failure result carry the neutralised, bounded text")
     @MethodSource("hostileFailures")
     @ModuleDispatcher
-    void failureTextIsNeutralisedAndBounded(Throwable failure, TestLogLevel level, String identifier,
-            HttpErrorCategory category, URIBuilder uriBuilder) {
+    void failureTextIsNeutralisedAndBounded(HttpResponseConverter<String> converter, TestLogLevel level,
+            String identifier, HttpErrorCategory category, URIBuilder uriBuilder) {
         dispatcher.withSuccessAndETag("{}", "\"etag-failure-text\"");
         HttpAdapter<String> adapter = adapterFor(uriBuilder.addPathSegments("api", "data").build().toString(),
-                new FailingBodyConverter(failure));
+                converter);
 
         HttpResult<String> result = adapter.getBlocking();
 
@@ -263,6 +263,30 @@ class ETagAwareHttpAdapterFailureTextTest {
         @Override
         public HttpResponse.BodyHandler<String> getBodyHandler() {
             return _ -> new FailingBodySubscriber(failure);
+        }
+
+        @Override
+        public ContentType contentType() {
+            return ContentType.APPLICATION_JSON;
+        }
+    }
+
+    /**
+     * A converter that receives the body and then refuses it with the given text. The failure is no
+     * {@link IOException}, so the adapter reports it as HTTP-200. A body subscriber that fails with
+     * such an exception would not do on every Java version: from Java 26 the JDK client wraps it in
+     * an {@link IOException}, which the adapter reports as HTTP-114.
+     */
+    private record FailingConversion(String failureText) implements HttpResponseConverter<String> {
+
+        @Override
+        public Optional<String> convert(@Nullable Object rawContent) {
+            throw new IllegalStateException(failureText);
+        }
+
+        @Override
+        public HttpResponse.BodyHandler<String> getBodyHandler() {
+            return HttpResponse.BodyHandlers.ofString();
         }
 
         @Override

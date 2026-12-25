@@ -777,14 +777,15 @@ public final class HttpHandler implements AutoCloseable {
         if (!FOLLOWABLE_STATUS_CODES.contains(response.statusCode())) {
             return null;
         }
-        String location = response.headers().firstValue(HEADER_LOCATION).orElse(null);
-        if (MoreStrings.isBlank(location)) {
+        Optional<String> location = response.headers().firstValue(HEADER_LOCATION)
+                .filter(value -> !MoreStrings.isBlank(value));
+        if (location.isEmpty()) {
             // A followable status is not required to carry a usable Location; without one there is
             // no target to validate, so the response surfaces verbatim.
             return null;
         }
         URI currentUri = request.uri();
-        URI target = resolveTarget(currentUri, location);
+        URI target = resolveTarget(currentUri, location.get());
 
         // The policy is consulted before the hop counter: a refused target is reported as the
         // refusal it is, never masked as an exhausted budget.
