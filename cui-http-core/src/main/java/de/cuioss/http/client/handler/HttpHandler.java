@@ -284,7 +284,7 @@ public final class HttpHandler implements AutoCloseable {
      * an IPv4 address or a bracketed IP literal, and a port of digits.
      */
     private static final Pattern HOST_AND_PORT = Pattern.compile(
-            "(?:\\[[0-9A-Za-z:.%_~-]*]|[A-Za-z0-9._~%!$&'()*+,;=-]+)(?::[0-9]*)?");
+            "(?:\\[[\\w:.%~-]*]|[\\w.~%!$&'()*+,;=-]+)(?::\\d*)?");
 
     /** Placeholder substituted for each neutralized character. */
     private static final char NEUTRALIZED_CHARACTER_PLACEHOLDER = '?';
