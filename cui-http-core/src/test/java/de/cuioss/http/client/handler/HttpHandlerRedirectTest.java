@@ -338,8 +338,7 @@ class HttpHandlerRedirectTest {
                     "the refusal must name the hop that produced the malformed Location");
             assertTrue(thrown.getMessage().contains(RedirectDispatcher.MALFORMED_LOCATION),
                     "the refusal must quote the offending Location value");
-            assertInstanceOf(IllegalArgumentException.class, thrown.getCause(),
-                    "the underlying parse failure must be retained as the cause");
+            assertNull(thrown.getCause(), "the parse failure quotes the whole value, so it is not kept as the cause");
         }
     }
 
