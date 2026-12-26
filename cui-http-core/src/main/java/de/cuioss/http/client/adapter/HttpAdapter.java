@@ -546,6 +546,11 @@ public interface HttpAdapter<T> {
      *       {@code true}.</li>
      * </ul>
      *
+     * <p>That order holds for the future passed in. Where it is a stage derived from a call, such
+     * as {@code adapter.get().thenApply(..)}, the stage is cancelled first, the timeout failure is
+     * reported, and the call the stage was derived from is cancelled right after that, as the
+     * section on cancellation says for every derived stage.
+     *
      * <p>The body is covered as far as the exchange receives it. A response converter whose body
      * handler collects the body ({@code BodyHandlers.ofString()}, {@code ofByteArray()},
      * {@code discarding()}) completes the exchange only with the complete body, so the deadline
@@ -622,7 +627,8 @@ public interface HttpAdapter<T> {
         timer.whenComplete((_, timerEnd) -> {
             if (timerEnd instanceof TimeoutException) {
                 // Cancel first: the completion of the exchange is what completes the bounded
-                // future, so a caller is released only once the exchange has been cancelled.
+                // future, so a caller is released only once the exchange has been cancelled. That
+                // is the future passed in: a call behind a derived stage is cancelled after it.
                 deadlinePassed.set(true);
                 exchange.cancel(true);
                 // An exchange that is done and not cancelled finished by itself at this very

@@ -258,9 +258,12 @@ class HttpAdapterDeadlineContractTest {
 
         HttpResult<String> result = bounded.get(5, TimeUnit.SECONDS);
 
+        // The thread that reports the timeout cancels the derived stage first and the call after
+        // it, so the call is waited for and not read at once.
         assertAll("deadline on a derived stage",
                 () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()),
-                () -> assertTrue(call.isCancelled(), "the call is cancelled"));
+                () -> assertThrows(CancellationException.class, () -> call.get(5, TimeUnit.SECONDS),
+                        "the call is cancelled"));
     }
 
     @Test
