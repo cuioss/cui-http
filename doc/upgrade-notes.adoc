@@ -437,7 +437,8 @@ break, or a query string in a named target. A message of up to 256 characters wi
 characters, without one of the other replaced characters and without a target is unchanged. Code
 that reads the rejected header value from the message of a failed request build. Code that reads
 the cause of one of the three exceptions named above, or the complete URI from the text of a
-handler or a builder.
+handler or a builder. Code that catches the `IllegalArgumentException` around `pingGet()` or
+`pingHead()`.
 
 *What to do.* Match the stable part of the text: the identifier, the HTTP method, the start of the
 message. Read the complete, unchanged exception from `HttpResult.getCause()`, and the complete URIs

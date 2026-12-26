@@ -1262,7 +1262,8 @@ public final class HttpHandler implements AutoCloseable {
         } catch (IllegalArgumentException _) {
             // Caught around requestBuilder() alone, which throws it for a URI the JDK client cannot
             // send to: an IllegalArgumentException from the exchange below is a programming error
-            // and still shows. Its message names the same target, so it is not logged with it.
+            // and still shows. The message of the caught exception names the same target and adds
+            // nothing, so the record carries neither that message nor the exception.
             LOGGER.warn(HttpLogMessages.WARN.HTTP_PING_UNSUPPORTED_URI, targetForMessage(uri.toString()));
             return HttpStatusFamily.UNKNOWN;
         }
