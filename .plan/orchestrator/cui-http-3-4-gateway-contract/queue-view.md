@@ -4,14 +4,14 @@
 
 ## START HERE
 
-**Resume anchor**: 2026-12-26: PLAN-01 to PLAN-06 LANDED and archived (PLAN-06: pull request 342, 872dcec, record landings/PLAN-06.md); the queue is empty. OPERATOR DECISIONS open, from handle-open, one per turn: P1 (pingHead and pingGet throw for a host the JDK refuses; presented, recommended: fix before 3.4), then P2 (blocking test calls without a limit), then P3 (one cell of the upgrade notes). NEXT: record the answers; stage a last small plan only if the operator words it; then /plan-orchestrator land (the ledger is unlanded since pull request 341). Then the operator dismisses code-scanning alerts 98 and 103 and cuts 3.4 with the release skill; tell the API Sheriff epic quality-report-2026-12 to un-park its PLAN-09, tell Token-Sheriff, then close the epic.
+**Resume anchor**: 2026-12-26: PLAN-01 to PLAN-06 LANDED and archived. PLAN-07 (ping answers UNKNOWN for a host the JDK refuses, a limit for the blocking test calls, two passages of the upgrade notes) is STAGED, not emitted. No Open Defect, no open question. The ledger is unlanded since pull request 341. NEXT: /plan-orchestrator land, then next emits PLAN-07. After PLAN-07 landed: analyze, land; the operator dismisses code-scanning alerts 98 and 103 and cuts 3.4 with the release skill; tell the API Sheriff epic quality-report-2026-12 to un-park its PLAN-09, tell Token-Sheriff, then close the epic.
 **Phase**: orchestrating
-**Archived**: 6 rows in queue/archive/, 6 files in plans/archive/ and 2 charters in workstreams/archive/
+**Archived**: 6 rows in queue/archive/, 6 files in plans/archive/ and 1 charters in workstreams/archive/
 **Queue** (staged, in order):
-- (empty)
+1. PLAN-07 (WS-01)
 
 ## Ordered Queue
 
 | # | Plan | Workstream | Status | Surface (expected) | Lane |
 |---|------|------------|--------|--------------------|------|
-| — | (empty) | — | — | — | — |
+| 1 | PLAN-07 | WS-01 | staged | cui-http-core/src/main/java/de/cuioss/http/client/HttpLogMessages.java; cui-http-core/src/main/java/de/cuioss/http/client/handler/HttpHandler.java; cui-http-core/src/test/java/de/cuioss/http/client/; doc/LogMessages.adoc; doc/client-handlers-readme.adoc; doc/upgrade-notes.adoc | runbook |

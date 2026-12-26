@@ -36,7 +36,9 @@ first. Done therefore means PLAN-06 landed as well, before 3.4 is cut.
   `landings/`.
 - Landed and archived: PLAN-05 (pull request 339, `365bc92`), record `landings/PLAN-05.md`. Its follow-up pull
   request 340 (two deadline tests wait for the call to end) is merged as `b2cb4c5`.
-- Landed and archived: PLAN-06 (pull request 342, `872dcec`), record `landings/PLAN-06.md`. The queue is empty.
+- Landed and archived: PLAN-06 (pull request 342, `872dcec`), record `landings/PLAN-06.md`.
+- PLAN-07 — ping answers `UNKNOWN` for a host the JDK client refuses, plus a limit for the blocking test calls and
+  two passages of the upgrade notes. Three small deliverables. The only staged plan.
 
 ## Decisions
 
@@ -134,25 +136,25 @@ first. Done therefore means PLAN-06 landed as well, before 3.4 is cut.
   notice to API Sheriff. The Token-Sheriff watch stays armed until the release. The alert watch stays open until
   the operator has dismissed 98 and 103. Decided by the orchestrator, confidence 95. P1, P2 and P3 are below the
   threshold and go to the operator one by one.
+- 2026-12-26 — `handle-open`, P1: the operator answered "1", fix before 3.4 in one more small plan. Decided by the
+  operator; staged as PLAN-07.
+- 2026-12-26 — `handle-open`, P2 and P3: re-analysed after that answer, since a plan now exists and both cost next
+  to nothing in it; the operator's rule is that nothing worth fixing stays in the ledger. Both are deliverables of
+  PLAN-07. Decided by the orchestrator, confidence 95, for the operator to overrule.
+- 2026-12-26 — The 3.4 release waits for PLAN-07.
 
 ## Open Defects
 
-- P1 (minor, older than 3.4): `HttpHandler.pingHead()` and `pingGet()` throw `IllegalArgumentException` for a
-  host the JDK client refuses (`http://my_host/`), where their Javadoc promises `UNKNOWN`
-  (`HttpHandler.java:1250-1275`).
-- P2 (minor): 67 `*Blocking()` calls in five adapter test classes wait without a limit; a regression would hang
-  the build instead of failing it.
-- P3 (info): `doc/upgrade-notes.adoc:34-35` omits that the `Unsupported URI` failure has no complete text on
-  `getCause()` either.
+- none (P1, P2 and P3 are carried by PLAN-07, see Decisions)
 
 ## Watches
 
 Three entries are live, the first two from history.md:78-82; the third (history.md:83-84) was retired by `handle-open`, see Decisions.
 
-- Fired, all six plans have landed: cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
+- After PLAN-07 landed (PLAN-01 to PLAN-06 have landed): cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
   PLAN-09 is re-grounded and un-parked.
   [keep: owed_outside — PLAN-09 is a plan of the API Sheriff repository; the release and the notice are still owed]
-  [decided 2026-12-26: fired, open until 3.4 is released — see Decisions, `handle-open` after PLAN-06]
+  [decided 2026-12-26: armed until PLAN-07 landed — see Decisions, `handle-open`]
 - After 3.4 is released: tell Token-Sheriff that the deadline and the sanitised failure text exist, so its
   findings VS-1, VS-33, CL-2 and VS-10 can use them.
   [decided 2026-12-26: stays armed until 3.4 is released — see Decisions, `handle-open`]
