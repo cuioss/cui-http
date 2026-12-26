@@ -35,11 +35,11 @@ first. Done therefore means PLAN-06 landed as well, before 3.4 is cut.
   `e7f8093`, history.md:34) and PLAN-04 (pull request 333, `162c935`, history.md:35). Each has its record under
   `landings/`.
 - Landed and archived: PLAN-05 (pull request 339, `365bc92`), record `landings/PLAN-05.md`. Its follow-up pull
-  request 340 (two deadline tests wait for the call to end) was open on 2026-12-26.
-- PLAN-06 — final cleanup: the 21 timing-dependent places in the client tests (C1 to C21), the target text
-  that still prints part of a password, the strip recipe in three more places, and the residue of the
-  closeout (code-scanning alerts 98 to 102, the full `verify`). Four deliverables. The only staged plan. Not
-  to be emitted while pull request 340 is open: both touch the same two test files.
+  request 340 (two deadline tests wait for the call to end) is merged as `b2cb4c5`.
+- PLAN-06 — final cleanup: the 19 timing-dependent places left in the client tests (C3 to C21), the target
+  text that still prints part of a password, the strip recipe in two class Javadocs, and the residue of the
+  closeout (code-scanning alerts 98 and 103, the full `verify`). Four deliverables. The only staged plan;
+  emitted on 2026-12-26, not started.
 
 ## Decisions
 
@@ -121,6 +121,13 @@ first. Done therefore means PLAN-06 landed as well, before 3.4 is cut.
   RFC 3986), a deterministic test of the guard `pending != this` (not observable), a change of the order in
   which `withDeadline` cancels a derived stage and the call.
 - 2026-12-26 — The 3.4 release now waits for PLAN-06 and for pull request 340.
+- 2026-12-26 — `analyze` of pull request 340 (`b2cb4c5`), the follow-up to PLAN-05: F2 and F7 of
+  `landings/PLAN-05.md` are closed. The staged PLAN-06 is re-cut to that base: C1, C2 and the precondition are
+  out, the alerts are 98 and 103, lines are those of `b2cb4c5`. F6 holds for two of its three places: the
+  document already links to the section with the full recipe. The 3.4 release waits for PLAN-06 alone.
+- 2026-12-26 — `cleanup`, `condense` and `handle-open` (threshold 90, knob) after pull request 340: nothing
+  relocated, no new snapshot (generation 1 stands); no open defect, no open question; both watches carry a
+  decision that still holds, so nothing was decided anew.
 
 ## Open Defects
 
@@ -130,7 +137,7 @@ first. Done therefore means PLAN-06 landed as well, before 3.4 is cut.
 
 Two entries are live, verbatim from history.md:78-82; the third (history.md:83-84) was retired by `handle-open`, see Decisions.
 
-- After PLAN-06 landed and pull request 340 is merged (PLAN-01 to PLAN-05 have landed): cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
+- After PLAN-06 landed (PLAN-01 to PLAN-05 have landed): cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
   PLAN-09 is re-grounded and un-parked.
   [keep: owed_outside — PLAN-09 is a plan of the API Sheriff repository; the release and the notice are still owed]
   [decided 2026-12-26: armed until PLAN-06 landed — see Decisions, final cleanup]

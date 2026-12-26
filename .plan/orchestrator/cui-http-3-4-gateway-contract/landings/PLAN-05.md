@@ -88,3 +88,21 @@ the worktree `05-closeout` exists again until it is merged.
 PLAN-06 (`final-cleanup`) carries F1, F3 to F6, the test races C3 to C21, and the open residue (code-scanning
 alerts, the full `verify`). F2 and F7 are carried by pull request #340; PLAN-06 names it as its precondition
 and takes the two repairs over if it is closed without a merge.
+
+## Addendum: pull request 340 (2026-12-26)
+
+Written by `analyze` from the message `rb-05-closeout-003.md`. The follow-up pull request #340 is merged through
+the merge queue as `b2cb4c5eeee9086c011de05403841f5347bbf500` (merge-group run 51987121301, success;
+`review-gate`: `merge_allowed: true`, 0 threads, 0 body findings). The diff was read in full by the
+orchestrator: three files, two assertions changed, no change of behaviour.
+
+- **F2 closed**: both tests wait for the call to end with a `CancellationException`; the first one starts its
+  deadline after the server has sent its headers.
+- **F7 closed**: the Javadoc of `withDeadline` states the order for a derived stage.
+- **Corrected**: the open code-scanning alerts are 98 and 103 (`managedHeaderNames()` and
+  `unmanagedHeaderNames()`), not 98 to 102; 99 to 102 never reached `main`. The code was read (both sets are
+  unmodifiable); the state of the alerts is the run's statement.
+- **Corrected**: the model was `claude-fable-5-2` and, after #340 waited for its review, `claude-opus-5-6`.
+- **Corrected**: F6 holds for the two class Javadocs only; `doc/forwarded-header-resolution.adoc:228-229` links
+  to the section that has the full recipe.
+- Nothing of PLAN-05 is owed: worktree and branch are removed.
