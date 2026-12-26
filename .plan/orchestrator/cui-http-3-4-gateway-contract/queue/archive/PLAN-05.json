@@ -1,0 +1,11 @@
+{
+  "id": "PLAN-05",
+  "slug": "closeout",
+  "workstream": "WS-01",
+  "status": "shipped",
+  "lane": "runbook",
+  "plan_marshall_plan_id": "05-closeout",
+  "pr": "339",
+  "landing": "landings/PLAN-05.md",
+  "seq": 5
+}

@@ -1,11 +1,11 @@
 {
-  "id": "PLAN-05",
-  "slug": "closeout",
+  "id": "PLAN-06",
+  "slug": "final-cleanup",
   "workstream": "WS-01",
   "status": "staged",
   "lane": "runbook",
   "plan_marshall_plan_id": "",
   "pr": "",
   "landing": "",
-  "seq": 5
+  "seq": 6
 }
