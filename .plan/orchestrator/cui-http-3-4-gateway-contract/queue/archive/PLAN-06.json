@@ -1,0 +1,11 @@
+{
+  "id": "PLAN-06",
+  "slug": "final-cleanup",
+  "workstream": "WS-01",
+  "status": "shipped",
+  "lane": "runbook",
+  "plan_marshall_plan_id": "06-final-cleanup",
+  "pr": "342",
+  "landing": "landings/PLAN-06.md",
+  "seq": 6
+}

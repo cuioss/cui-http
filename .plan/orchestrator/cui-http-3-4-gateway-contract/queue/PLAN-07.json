@@ -1,11 +1,11 @@
 {
-  "id": "PLAN-06",
-  "slug": "final-cleanup",
+  "id": "PLAN-07",
+  "slug": "ping-unknown",
   "workstream": "WS-01",
   "status": "staged",
   "lane": "runbook",
   "plan_marshall_plan_id": "",
   "pr": "",
   "landing": "",
-  "seq": 6
+  "seq": 7
 }
