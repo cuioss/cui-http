@@ -158,6 +158,7 @@ Three entries are live, the first two from history.md:78-82; the third (history.
   [decided 2026-12-26: stays armed until 3.4 is released — see Decisions, `handle-open`]
 - Code-scanning alerts 98 and 103 (`java/internal-representation-exposure` on `ForwardedResolverConfig`) are open
   on `main` and false positives, both sets are unmodifiable. The operator dismisses them; no plan does.
+  [keep: owed_outside — the dismissal is an act of the operator on GitHub and still owed]
   [decided 2026-12-26: open until dismissed — see Decisions, `handle-open` after PLAN-06]
 
 <!-- condensed: history.md -->
