@@ -64,7 +64,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * the failure result bounded in length, with every control character replaced and without the
  * query string of a request or redirect target.
  */
-@EnableTestLogger
+@EnableTestLogger(debug = ETagAwareHttpAdapter.class)
 @EnableGeneratorController
 @EnableMockWebServer(useHttps = false)
 @DisplayName("ETagAwareHttpAdapter failure text")
@@ -84,6 +84,10 @@ class ETagAwareHttpAdapterFailureTextTest {
 
     private final QueryRedirectDispatcher queryRedirectDispatcher = new QueryRedirectDispatcher();
 
+    private final LongRedirectDispatcher longRedirectDispatcher = new LongRedirectDispatcher();
+
+    private final HostileETagDispatcher hostileETagDispatcher = new HostileETagDispatcher();
+
     /** The handler of the running test, closed after it so its client does not outlive the test. */
     private @Nullable HttpHandler handler;
 
@@ -100,6 +104,14 @@ class ETagAwareHttpAdapterFailureTextTest {
 
     public ModuleDispatcherElement getQueryRedirectDispatcher() {
         return queryRedirectDispatcher;
+    }
+
+    public ModuleDispatcherElement getLongRedirectDispatcher() {
+        return longRedirectDispatcher;
+    }
+
+    public ModuleDispatcherElement getHostileETagDispatcher() {
+        return hostileETagDispatcher;
     }
 
     static Stream<Arguments> hostileFailures() {
@@ -167,6 +179,103 @@ class ETagAwareHttpAdapterFailureTextTest {
                         "the query of the redirect target is left out of the log: " + logged),
                 () -> assertFalse(logged.contains("own-secret"),
                         "the query of the request target is left out of the log: " + logged));
+    }
+
+    @Test
+    @DisplayName("A refused redirect with a long source and a long target still names its reason")
+    @ModuleDispatcher(providerMethod = "getLongRedirectDispatcher")
+    void longRefusedRedirectKeepsItsReason(URIBuilder uriBuilder) {
+        HttpAdapter<String> adapter = adapterFor(
+                uriBuilder.addPathSegments(LongRedirectDispatcher.BASE_PATH.substring(1), "s".repeat(300))
+                        .build().toString(),
+                new FailingBodyConverter(new IOException("not reached")));
+
+        HttpResult<String> result = adapter.getBlocking();
+
+        String resultMessage = result.getErrorMessage().orElseThrow();
+        String logged = singleLogMessage(TestLogLevel.ERROR, "HTTP-200");
+        assertAll("long refused redirect",
+                () -> assertEquals(Optional.of(HttpErrorCategory.CONFIGURATION_ERROR), result.getErrorCategory()),
+                () -> assertTrue(resultMessage.endsWith(": CROSS_ORIGIN"), "the result names the reason: " + resultMessage),
+                () -> assertTrue(logged.endsWith(": CROSS_ORIGIN"), "the log names the reason: " + logged),
+                () -> assertTrue(resultMessage.contains(TRUNCATION_MARKER + " to http://off-server.example.org/"),
+                        "the source is cut by itself: " + resultMessage),
+                () -> assertTrue(resultMessage.contains(TRUNCATION_MARKER + ": CROSS_ORIGIN"),
+                        "the target is cut by itself: " + resultMessage),
+                () -> assertTrue(resultMessage.length() <= 3 * MAX_FAILURE_TEXT_LENGTH,
+                        "the result message stays bounded, but has " + resultMessage.length() + " characters"));
+    }
+
+    @Test
+    @DisplayName("HTTP-201 and the failure result do not carry a header value the JDK rejects")
+    @ModuleDispatcher
+    void rejectedHeaderValueIsNotReported(URIBuilder uriBuilder) {
+        String secret = "token-" + Generators.letterStrings(12, 20).next();
+        HttpAdapter<String> adapter = adapterFor(uriBuilder.addPathSegments("api", "data").build().toString(),
+                new FailingBodyConverter(new IOException()));
+
+        HttpResult<String> result = adapter.getBlocking(Map.of("X-Api-Key", secret + "\nX-Forged: 1"));
+
+        String resultMessage = result.getErrorMessage().orElseThrow();
+        String logged = singleLogMessage(TestLogLevel.ERROR, "HTTP-201");
+        String causeMessage = String.valueOf(result.getCause().orElseThrow().getMessage());
+        assertAll("rejected header value",
+                () -> assertEquals(Optional.of(HttpErrorCategory.CONFIGURATION_ERROR), result.getErrorCategory()),
+                () -> assertFalse(resultMessage.contains(secret), "the value is not in the result: " + resultMessage),
+                () -> assertFalse(logged.contains(secret), "the value is not in HTTP-201: " + logged),
+                () -> assertFalse(causeMessage.contains(secret), "the value is not in the cause: " + causeMessage),
+                () -> assertTrue(resultMessage.contains("X-Api-Key"), "the header is named: " + resultMessage),
+                () -> assertTrue(logged.contains("X-Api-Key"), "the header is named: " + logged));
+    }
+
+    @Test
+    @DisplayName("The DEBUG lines about an ETag carry it without its control characters")
+    @ModuleDispatcher(providerMethod = "getHostileETagDispatcher")
+    void responseETagIsNeutralisedAtDebug(URIBuilder uriBuilder) {
+        handler = HttpHandler.builder()
+                .url(uriBuilder.addPathSegments(HostileETagDispatcher.BASE_PATH.substring(1), "data").build().toString())
+                .allowInsecureHttp(true)
+                .build();
+        HttpAdapter<String> adapter = ETagAwareHttpAdapter.<String>builder()
+                .httpHandler(handler)
+                .responseConverter(new PlainConverter())
+                .build();
+
+        HttpResult<String> first = adapter.getBlocking();
+        HttpResult<String> second = adapter.getBlocking();
+
+        List<String> etagLines = TestLoggerFactory.getTestHandler()
+                .resolveLogMessagesContaining(TestLogLevel.DEBUG, HostileETagDispatcher.READABLE_PART).stream()
+                .map(LogRecord::getMessage)
+                .toList();
+        assertAll("ETag at DEBUG",
+                () -> assertTrue(first.isSuccess() && second.isSuccess(), "both calls succeed"),
+                () -> assertTrue(first.getETag().orElseThrow().contains(HostileETagDispatcher.CONTROL_CHARACTER),
+                        "the ETag arrives with its control character"),
+                () -> assertEquals(3, etagLines.size(),
+                        "the ETag is logged when it is stored, sent and stored again: " + etagLines),
+                () -> assertEquals(List.of(), etagLines.stream()
+                        .filter(line -> line.contains(HostileETagDispatcher.CONTROL_CHARACTER)).toList(),
+                        "no line carries the control character"));
+    }
+
+    /** Hands the body on as it is. */
+    private static final class PlainConverter implements HttpResponseConverter<String> {
+
+        @Override
+        public Optional<String> convert(@Nullable Object rawContent) {
+            return Optional.ofNullable(rawContent).map(Object::toString);
+        }
+
+        @Override
+        public HttpResponse.BodyHandler<String> getBodyHandler() {
+            return HttpResponse.BodyHandlers.ofString();
+        }
+
+        @Override
+        public ContentType contentType() {
+            return ContentType.TEXT_PLAIN;
+        }
     }
 
     private HttpAdapter<String> adapterFor(String url, HttpResponseConverter<String> converter) {
@@ -320,6 +429,59 @@ class ETagAwareHttpAdapterFailureTextTest {
         @Override
         public void onComplete() {
             // The exchange fails through getBody().
+        }
+    }
+
+    /** Redirects to a long target on another host, which the default redirect policy refuses. */
+    static final class LongRedirectDispatcher implements ModuleDispatcherElement {
+
+        static final String BASE_PATH = "/failure-text-long-redirect";
+
+        @Override
+        public Optional<MockResponse> handleGet(RecordedRequest request) {
+            return Optional.of(new MockResponse(302, new Headers.Builder()
+                    .add("Location", "http://off-server.example.org/" + "t".repeat(300)).build(), ""));
+        }
+
+        @Override
+        public String getBaseUrl() {
+            return BASE_PATH;
+        }
+
+        @Override
+        public Set<HttpMethodMapper> supportedMethods() {
+            return Set.of(HttpMethodMapper.GET);
+        }
+    }
+
+    /**
+     * Answers every GET with an ETag that holds a C1 control character. The header is written as
+     * UTF-8, and the JDK client reads it as ISO-8859-1, so the second octet of the character
+     * arrives as U+0085, the "next line" control.
+     */
+    static final class HostileETagDispatcher implements ModuleDispatcherElement {
+
+        static final String BASE_PATH = "/failure-text-etag";
+
+        static final String READABLE_PART = "hostile-etag";
+
+        static final String CONTROL_CHARACTER = "\u0085";
+
+        @Override
+        public Optional<MockResponse> handleGet(RecordedRequest request) {
+            return Optional.of(new MockResponse(200, new Headers.Builder()
+                    .addUnsafeNonAscii("ETag", "\"" + READABLE_PART + CONTROL_CHARACTER + "HTTP-999: forged\"").build(),
+                    "content"));
+        }
+
+        @Override
+        public String getBaseUrl() {
+            return BASE_PATH;
+        }
+
+        @Override
+        public Set<HttpMethodMapper> supportedMethods() {
+            return Set.of(HttpMethodMapper.GET);
         }
     }
 

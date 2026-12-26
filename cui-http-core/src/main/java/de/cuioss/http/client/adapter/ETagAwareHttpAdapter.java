@@ -22,6 +22,7 @@ import de.cuioss.http.client.converter.HttpResponseConverter;
 import de.cuioss.http.client.converter.VoidResponseConverter;
 import de.cuioss.http.client.handler.HttpHandler;
 import de.cuioss.http.client.handler.HttpStatusFamily;
+import de.cuioss.http.client.handler.RedirectNotAllowedException;
 import de.cuioss.http.client.result.HttpErrorCategory;
 import de.cuioss.http.client.result.HttpResult;
 import de.cuioss.tools.logging.CuiLogger;
@@ -38,7 +39,9 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 
 import static de.cuioss.http.client.HttpLogMessages.ERROR;
 import static de.cuioss.http.client.HttpLogMessages.WARN;
@@ -660,7 +663,7 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
             applyContentTypeHeaders(requestBuilder, headers, requestContentType);
 
             // Add custom headers
-            headers.forEach(requestBuilder::header);
+            headers.forEach((name, value) -> addCallerHeader(requestBuilder, name, value));
 
             // Add If-None-Match header if a cached entry was resolved. The gate is canReadCache, the
             // same predicate that decided whether an entry could be looked up at all: a method that
@@ -671,8 +674,11 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
             // caller-supplied If-None-Match instead of sending two conflicting values.
             if (cachedEntry != null && canReadCache(method)) {
                 requestBuilder.setHeader("If-None-Match", cachedEntry.etag());
-                LOGGER.debug("Adding If-None-Match header for %s request: %s",
-                        method.methodName(), cachedEntry.etag());
+                // The ETag is the one a response named, so it is written as any remote text is.
+                if (LOGGER.isDebugEnabled()) {
+                    LOGGER.debug("Adding If-None-Match header for %s request: %s",
+                            method.methodName(), HttpHandler.sanitizeForMessage(cachedEntry.etag()));
+                }
             }
 
             HttpRequest request = requestBuilder.build();
@@ -728,7 +734,11 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
      * The message of a failed exchange is decided by the remote peer or by the path to it, so it
      * passes through {@link HttpHandler#sanitizeForMessage(String)} once and that one text goes to
      * the log record and into the failure result: bounded in length, control characters replaced.
-     * The exception itself stays the cause of the result, unchanged.
+     * A refused redirect is the exception: its text names a source, a target and a reason, each
+     * part is sanitised and cut by itself where the handler builds it, and the adapter takes that
+     * text as it is, so that a long source or target never cuts the reason off (see
+     * {@link #failureText(Throwable)}). The exception itself stays the cause of the result,
+     * unchanged.
      * </p>
      * <p>
      * The returned future is the future of the call, and the adapter completes it itself with what
@@ -741,8 +751,9 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
      * </p>
      * <p>
      * An exchange that was cancelled is not a failed exchange: it is neither classified nor
-     * logged. The returned future is done by then, and what the cancelled exchange yields is
-     * dropped.
+     * logged. The same holds for a call the caller gave up while the response was being
+     * converted: a conversion that fails after that is not reported as HTTP-114 or HTTP-200. The
+     * returned future is done by then, and what the exchange yields is dropped.
      * </p>
      *
      * @param request HTTP request to execute
@@ -762,14 +773,17 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
         CompletableFuture<HttpResult<T>> result = ExchangeFuture.ofCall();
         exchange.<HttpResult<T>>thenApply(response -> handleHttpResponse(response, method, cachedEntry, cacheKey))
                 .exceptionally(throwable -> {
-                    if (exchange.isCancelled()) {
+                    if (exchange.isCancelled() || result.isDone()) {
                         // Only the completion of the result cancels the exchange, so the caller
-                        // gave up: that is no failure of the exchange to classify and log.
+                        // gave up: that is no failure of the exchange to classify and log. When the
+                        // response was there already, the exchange is done and not cancelled, and
+                        // the result alone says that the caller gave up: nothing but the caller
+                        // completes it before this stage has ended.
                         throw new CancellationException("Request cancelled");
                     }
                     // Classify via the single source of truth in client.result
                     HttpErrorCategory category = HttpErrorCategory.fromException(throwable);
-                    String failureText = HttpHandler.sanitizeForMessage(throwable.getMessage());
+                    String failureText = failureText(throwable);
                     if (category == HttpErrorCategory.NETWORK_ERROR) {
                         LOGGER.warn(WARN.NETWORK_ERROR_DURING_REQUEST, method.methodName(), failureText);
                     } else {
@@ -791,6 +805,71 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
                 });
         result.whenComplete((_, _) -> exchange.cancel(true));
         return result;
+    }
+
+    /**
+     * The text of a failed exchange for the log record and the failure result.
+     * <p>
+     * A refusal the handler raised is reported with its own message. The handler composes that
+     * message from the source, the target and the reason, and passes the source and the target
+     * through the sanitiser one by one, so each is bounded by itself and the reason behind them
+     * is never cut off. Only an instance of exactly {@link RedirectNotAllowedException} is taken
+     * this way: the message of a subclass is not known to be composed like that. Every other
+     * failure passes through {@link HttpHandler#sanitizeForMessage(String)} as a whole.
+     *
+     * @param throwable the failure of the exchange, as the stage reports it
+     * @return the text to report, bounded and without characters that reshape a line
+     */
+    private static String failureText(Throwable throwable) {
+        Throwable failure = throwable;
+        while ((failure instanceof CompletionException || failure instanceof ExecutionException)
+                && failure.getCause() != null && failure.getCause() != failure) {
+            failure = failure.getCause();
+        }
+        if (failure.getClass() == RedirectNotAllowedException.class) {
+            return String.valueOf(failure.getMessage());
+        }
+        return HttpHandler.sanitizeForMessage(throwable.getMessage());
+    }
+
+    /**
+     * Adds one caller-supplied header to the request.
+     * <p>
+     * The JDK rejects a header it cannot send and repeats the offending part in the message of
+     * its exception. For a name that is no harm: the existing failure path reports it, sanitised.
+     * A value can be a credential, so a rejected value is reported by the name of its header
+     * alone, and the exception of the JDK, whose message holds the value, is not kept as the
+     * cause.
+     *
+     * @param requestBuilder the builder of the request
+     * @param name the header name
+     * @param value the header value
+     * @throws IllegalArgumentException if the JDK rejects the name or the value
+     */
+    private static void addCallerHeader(HttpRequest.Builder requestBuilder, String name, String value) {
+        try {
+            requestBuilder.header(name, value);
+        } catch (IllegalArgumentException e) {
+            if (isAcceptedHeaderName(name)) {
+                throw new IllegalArgumentException("invalid value for header \"" + name + "\"");
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Whether the JDK accepts a header name, asked with a value it accepts for every name.
+     *
+     * @param name the header name to try
+     * @return {@code true} when a rejection of a header of this name is about its value
+     */
+    private static boolean isAcceptedHeaderName(String name) {
+        try {
+            HttpRequest.newBuilder().header(name, "value");
+            return true;
+        } catch (IllegalArgumentException _) {
+            return false;
+        }
     }
 
     /**
@@ -1140,7 +1219,10 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
         if (method == HttpMethod.GET && statusCode == 200) {
             if (etag != null && content.isPresent()) {
                 putInCache(cacheKey, new CacheEntry<>(content.get(), etag, System.currentTimeMillis()));
-                LOGGER.debug("Cached GET response with ETag: %s", etag);
+                // The ETag is chosen by the remote peer, so it is written as any remote text is.
+                if (LOGGER.isDebugEnabled()) {
+                    LOGGER.debug("Cached GET response with ETag: %s", HttpHandler.sanitizeForMessage(etag));
+                }
             } else {
                 evictFromCache(cacheKey);
             }

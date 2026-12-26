@@ -170,6 +170,26 @@ class HttpHandlerCancellationTest {
         }
     }
 
+    @ParameterizedTest(name = "cancel(true) on a derived stage that is cancelled already leaves the request, and a sibling stage receives the response ({0})")
+    @EnumSource(Derivation.class)
+    void cancellingCancelledDerivedStageLeavesTheRequest(Derivation derivation) throws Exception {
+        try (StalledBodyServer server = new StalledBodyServer()) {
+            CompletableFuture<HttpResponse<String>> exchange = sendAsync(server.url());
+            CompletableFuture<HttpResponse<String>> derived = derivation.derive.apply(exchange);
+            CompletableFuture<String> sibling = exchange.thenApply(HttpResponse::body);
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
+            assertTrue(derived.cancel(false), DERIVED_REPORTS_CANCELLATION);
+
+            boolean cancelledAgain = derived.cancel(true);
+
+            assertTrue(cancelledAgain, "a cancelled stage answers a further cancellation with true");
+            assertFalse(exchange.isDone(), "the exchange runs on");
+            server.completeBody();
+            assertEquals(StalledBodyServer.BODY, sibling.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                    "the sibling stage receives the response");
+        }
+    }
+
     @Test
     @DisplayName("cancel(true) on a derived stage that outlives the exchange cancels that stage alone")
     void cancellingDerivedStageAfterTheExchangeHasEnded() throws Exception {

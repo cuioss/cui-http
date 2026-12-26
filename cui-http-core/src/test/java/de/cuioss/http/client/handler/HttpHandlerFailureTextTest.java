@@ -30,15 +30,24 @@ import okhttp3.Headers;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
+import java.security.NoSuchAlgorithmException;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.logging.LogRecord;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+
+import javax.net.ssl.SSLContext;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -46,7 +55,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * The text the handler package writes about a request or redirect target: no query string, no
  * fragment, bounded, control characters replaced. The exception keeps the complete URIs.
  */
-@EnableTestLogger
+@EnableTestLogger(debug = HttpHandler.class)
 @EnableMockWebServer(useHttps = false)
 @DisplayName("HttpHandler failure text")
 class HttpHandlerFailureTextTest {
@@ -102,6 +111,156 @@ class HttpHandlerFailureTextTest {
                 () -> assertFalse(reported.contains("secret"), reported));
     }
 
+    /** The longest text the sanitiser keeps of a value, before the truncation marker. */
+    private static final int MAX_SANITISED_LENGTH = 256;
+
+    /** A character outside the Basic Multilingual Plane: two {@code char} values, one code point. */
+    private static final String SUPPLEMENTARY = new String(Character.toChars(0x1F600));
+
+    @ParameterizedTest(name = "U+{0} is replaced: a line separator or a bidirectional control reshapes what a reader sees")
+    @ValueSource(ints = {0x2028, 0x2029, 0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066,
+            0x2067, 0x2068, 0x2069})
+    void lineSeparatorsAndBidirectionalControlsAreReplaced(int codePoint) {
+        String sanitized = HttpHandler.sanitizeForMessage("before" + Character.toString(codePoint) + "after");
+
+        assertEquals("before?after", sanitized);
+    }
+
+    @ParameterizedTest(name = "U+{0} is kept: it reshapes nothing")
+    @ValueSource(ints = {0x00E9, 0x20AC, 0x2027, 0x202F, 0x2060, 0x206A, 0xFEFF})
+    void otherCharactersAreKept(int codePoint) {
+        String value = "before" + Character.toString(codePoint) + "after";
+
+        assertEquals(value, HttpHandler.sanitizeForMessage(value));
+    }
+
+    @Test
+    @DisplayName("A supplementary character across the cut is left out whole, and nothing that reshapes a line is returned")
+    void cutNeverSplitsASurrogatePair() {
+        String hostile = "\u2028\u2029\u202E\u2066";
+        String value = hostile + "a".repeat(MAX_SANITISED_LENGTH - hostile.length() - 1) + SUPPLEMENTARY + "tail";
+
+        String sanitized = HttpHandler.sanitizeForMessage(value);
+
+        assertAll("cut inside a surrogate pair",
+                () -> assertEquals("????" + "a".repeat(MAX_SANITISED_LENGTH - hostile.length() - 1) + "...[truncated]",
+                        sanitized),
+                () -> assertEquals(List.of(), unpairedSurrogates(sanitized), "no half of a pair is returned"));
+    }
+
+    @Test
+    @DisplayName("A supplementary character that ends before the cut is kept")
+    void supplementaryCharacterBeforeTheCutIsKept() {
+        String kept = "a".repeat(MAX_SANITISED_LENGTH - 2) + SUPPLEMENTARY;
+
+        String sanitized = HttpHandler.sanitizeForMessage(kept + "tail");
+
+        assertEquals(kept + "...[truncated]", sanitized);
+    }
+
+    @ParameterizedTest(name = "A surrogate without its other half is replaced (U+{0})")
+    @ValueSource(ints = {0xD83D, 0xDE00})
+    void unpairedSurrogateIsReplaced(int half) {
+        String sanitized = HttpHandler.sanitizeForMessage("before" + (char) half + "after");
+
+        assertEquals("before?after", sanitized);
+    }
+
+    private static List<Integer> unpairedSurrogates(String text) {
+        return IntStream.range(0, text.length())
+                .filter(index -> Character.isSurrogate(text.charAt(index)))
+                .filter(index -> Character.isHighSurrogate(text.charAt(index))
+                        ? index + 1 >= text.length() || !Character.isLowSurrogate(text.charAt(index + 1))
+                        : index == 0 || !Character.isHighSurrogate(text.charAt(index - 1)))
+                .boxed().toList();
+    }
+
+    /** A URI with a credential in its user information and in its query, for each scheme a builder meets. */
+    private static String uriWithSecrets(String scheme) {
+        return scheme + "://user:" + OWN_SECRET + "@api.example.org/data?api_key=" + OWN_SECRET;
+    }
+
+    static Stream<Arguments> rejectedBuilds() {
+        return Stream.of(
+                rejected("cleartext without the opt-in", () -> HttpHandler.builder().url(uriWithSecrets("http")),
+                        "http://api.example.org/data"),
+                rejected("unsupported scheme", () -> HttpHandler.builder().url(uriWithSecrets("ftp")),
+                        "ftp://api.example.org/data"),
+                rejected("cleartext with an SSL context", () -> HttpHandler.builder().url(uriWithSecrets("http"))
+                        .allowInsecureHttp(true).sslContext(defaultSslContext()), "http://api.example.org/data"),
+                rejected("cleartext without hostname verification", () -> HttpHandler.builder()
+                        .url(uriWithSecrets("http")).allowInsecureHttp(true).verifyHostname(false),
+                        "http://api.example.org/data"),
+                rejected("cleartext with TLS versions", () -> HttpHandler.builder().url(uriWithSecrets("http"))
+                        .allowInsecureHttp(true).tlsVersions(new SecureSSLContextProvider()),
+                        "http://api.example.org/data"));
+    }
+
+    private static Arguments rejected(String name,
+            Supplier<HttpHandler.HttpHandlerBuilder> builder, String namedAs) {
+        return Arguments.of(name, builder, namedAs);
+    }
+
+    private static SSLContext defaultSslContext() {
+        try {
+            return SSLContext.getDefault();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @ParameterizedTest(name = "A rejected build names its URI without user information and query ({0})")
+    @MethodSource("rejectedBuilds")
+    void rejectedBuildNamesTheUriWithoutCredentials(String name, Supplier<HttpHandler.HttpHandlerBuilder> builder,
+            String namedAs) {
+        HttpHandler.HttpHandlerBuilder rejectedBuilder = builder.get();
+
+        IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, rejectedBuilder::build);
+
+        assertAll(name,
+                () -> assertTrue(thrown.getMessage().contains(namedAs), thrown.getMessage()),
+                () -> assertFalse(thrown.getMessage().contains(OWN_SECRET), thrown.getMessage()));
+    }
+
+    @Test
+    @DisplayName("An opaque URI that may hold user information is named by its scheme alone")
+    void opaqueUriIsNamedByItsScheme() {
+        HttpHandler.HttpHandlerBuilder builder = HttpHandler.builder().url("user:" + OWN_SECRET + "@api.example.org/data");
+
+        // An opaque URI names no protocol handler, which the build reports before the scheme.
+        IllegalStateException thrown = assertThrows(IllegalStateException.class, builder::build);
+
+        assertAll("opaque URI",
+                () -> assertTrue(thrown.getMessage().endsWith(": user:"), thrown.getMessage()),
+                () -> assertFalse(thrown.getMessage().contains(OWN_SECRET), thrown.getMessage()));
+    }
+
+    @Test
+    @DisplayName("An opaque URI without user information is named as it is")
+    void opaqueUriWithoutUserInformationIsNamed() {
+        HttpHandler.HttpHandlerBuilder builder = HttpHandler.builder().uri(URI.create("urn:isbn:0451450523"));
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class, builder::build);
+
+        assertTrue(thrown.getMessage().endsWith(": urn:isbn:0451450523"), thrown.getMessage());
+    }
+
+    @Test
+    @DisplayName("The DEBUG line about a missing scheme names the URL without its query")
+    void missingSchemeIsLoggedWithoutQuery() {
+        try (HttpHandler handler = HttpHandler.builder().url("api.example.org/data?api_key=" + OWN_SECRET).build()) {
+            assertEquals("https://api.example.org/data?api_key=" + OWN_SECRET, handler.getUri().toString());
+        }
+
+        List<LogRecord> records = TestLoggerFactory.getTestHandler()
+                .resolveLogMessagesContaining(TestLogLevel.DEBUG, "URL missing scheme");
+        assertAll("DEBUG line",
+                () -> assertEquals(1, records.size(), "the missing scheme is logged once"),
+                () -> assertTrue(records.getFirst().getMessage().contains("https://api.example.org/data"),
+                        records.getFirst().getMessage()),
+                () -> assertNoRecordContains(OWN_SECRET));
+    }
+
     @Test
     @DisplayName("A refusal names its targets without query strings and keeps the complete URIs")
     void refusalMessageLeavesQueryStringsOut() {
@@ -138,6 +297,20 @@ class HttpHandlerFailureTextTest {
                         + QueryRedirectDispatcher.TARGET_WITHOUT_QUERY + ": CROSS_ORIGIN"), logged),
                 () -> assertNoRecordContains(OWN_SECRET),
                 () -> assertNoRecordContains(QueryRedirectDispatcher.TARGET_SECRET));
+    }
+
+    @Test
+    @DisplayName("HTTP-116 names the URI of the handler without user information and query")
+    void relaxedHostnameVerificationIsLoggedWithItsUri() {
+        try (HttpHandler handler = HttpHandler.builder().url(uriWithSecrets("https")).verifyHostname(false).build()) {
+            assertFalse(handler.isVerifyHostname(), "the handler is built without hostname verification");
+        }
+
+        String logged = singleLogMessage("HTTP-116");
+        assertAll("HTTP-116",
+                () -> assertTrue(logged.contains("disabled for https://api.example.org/data (verifyHostname=false)"),
+                        logged),
+                () -> assertNoRecordContains(OWN_SECRET));
     }
 
     @Test

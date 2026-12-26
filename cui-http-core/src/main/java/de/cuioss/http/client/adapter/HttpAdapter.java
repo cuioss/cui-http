@@ -162,6 +162,8 @@ import java.util.function.Supplier;
  *       call in the same way, for every other stage derived from the same future too.
  *       {@code cancel(false)} and every other completion of a derived stage, an
  *       {@code orTimeout(..)} on it included, complete that stage only, and the call runs on.
+ *       A stage that is done stays out of it for good: {@code cancel(true)} on a stage that
+ *       {@code cancel(false)} ended before changes nothing.
  *       Bound such a chain with a deadline, or keep the returned future and complete that.</li>
  * </ul>
  *
@@ -592,7 +594,12 @@ public interface HttpAdapter<T> {
                 // future, so a caller is released only once the exchange has been cancelled.
                 deadlinePassed.set(true);
                 exchange.cancel(true);
-                bounded.complete(deadlineExceeded(deadline));
+                // An exchange that is done and not cancelled finished by itself at this very
+                // moment. Its outcome stands, and its own completion above delivers it: the
+                // timeout must not overtake a result that is already there.
+                if (exchange.isCancelled() || !exchange.isDone()) {
+                    bounded.complete(deadlineExceeded(deadline));
+                }
             }
         });
         // However the bounded future ends, nothing may be left running: after an outcome in time
