@@ -300,7 +300,9 @@ class URLPathCanonicalPathTest {
         /**
          * An input that bears a scheme is not a path component, and the pipeline does not rewrite
          * it (ADR-0016): its single-dot and empty segments stay in both forms, where a path loses
-         * them. Its escapes are resolved, and a dot-dot segment is rejected, as in a path.
+         * them. Its escapes are resolved, and a dot-dot segment is rejected, as in a path. The
+         * scheme itself is rejected only where it is one of the protocol-handler schemes, which
+         * {@code strict()} checks.
          */
         @Test
         @DisplayName("returns a scheme-bearing input decoded but not dot-segment-normalised")
@@ -309,8 +311,11 @@ class URLPathCanonicalPathTest {
             CanonicalPath path = pipeline.validateWirePath("/a%20b/./c//d").orElseThrow();
             UrlSecurityException exception = rejection(
                     () -> pipeline.validateWirePath("http://example.com/a/b/../c"));
+            UrlSecurityException protocolHandler = rejection(() -> pipeline.validateWirePath("file://host/a/./b"));
 
             assertAll(
+                    () -> assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED,
+                            protocolHandler.getFailureType()),
                     () -> assertEquals(new CanonicalPath("http://example.com/a b/./c//d", "http://example.com/a%20b/./c//d"),
                             schemeBearing),
                     () -> assertEquals(new CanonicalPath("/a b/c/d", "/a%20b/c/d"), path),

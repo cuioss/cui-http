@@ -60,6 +60,9 @@ class HttpAdapterDeadlineContractTest {
     /** The deadline of one repetition of the race between an outcome and the deadline. */
     private static final Duration RACED = Duration.ofMillis(10);
 
+    /** Long enough for another thread to finish the exchange first, short enough to wait for. */
+    private static final Duration HELD_UP = Duration.ofMillis(500);
+
     /** How long a completion is held back after the deadline fired, so that the timer acts first. */
     private static final Duration HELD_BACK_FOR = Duration.ofMillis(5);
 
@@ -204,6 +207,46 @@ class HttpAdapterDeadlineContractTest {
         }
 
         assertEquals(RACE_REPETITIONS, raced, "every repetition completed the exchange before its deadline");
+    }
+
+    /**
+     * The completing thread runs what is chained to the exchange one after the other, the last
+     * chained first, so a callback that blocks keeps the delivery to the bounded future waiting
+     * behind it. {@code CompletableFuture.cancel} would run that delivery on the timer's thread;
+     * a future that leaves a finished exchange alone, as the one here does, would not.
+     */
+    @Test
+    @DisplayName("A finished exchange whose completion another callback holds up is reported at the deadline")
+    void finishedOutcomeIsReportedAtTheDeadlineThoughItsCompletionIsHeldUp() throws Exception {
+        HttpResult<String> finished = HttpResult.success("finished", null, 200);
+        CompletableFuture<HttpResult<String>> exchange = new CompletableFuture<>() {
+            @Override
+            public boolean cancel(boolean mayInterruptIfRunning) {
+                return isDone() ? isCancelled() : super.cancel(mayInterruptIfRunning);
+            }
+        };
+        CompletableFuture<HttpResult<String>> bounded = HttpAdapter.withDeadline(exchange, HELD_UP);
+        CountDownLatch callbackRuns = new CountDownLatch(1);
+        CountDownLatch callbackMayReturn = new CountDownLatch(1);
+        exchange.whenComplete((_, _) -> {
+            callbackRuns.countDown();
+            try {
+                callbackMayReturn.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+            }
+        });
+
+        try {
+            CompletableFuture<Boolean> completing = CompletableFuture.supplyAsync(() -> exchange.complete(finished));
+            assertTrue(callbackRuns.await(HELD_UP.toMillis(), TimeUnit.MILLISECONDS),
+                    "the exchange finished before the deadline");
+
+            assertSame(finished, bounded.get(3, TimeUnit.SECONDS), "the finished outcome is reported");
+            assertFalse(completing.isDone(), "the callback still holds the completing thread");
+        } finally {
+            callbackMayReturn.countDown();
+        }
     }
 
     @Test

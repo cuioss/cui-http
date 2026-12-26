@@ -87,7 +87,16 @@ class HttpHandlerFailureTextTest {
             "https://api.example.org/mail/a@b.example,         https://api.example.org/mail/a@b.example",
             "https://api.example.org//double/a@b,              https://api.example.org//double/a@b",
             "https://a@b@api.example.org/data,                 https://api.example.org/data",
-            "http://ex ample.org/target?code=secret,           http://ex ample.org/target"})
+            "http://ex ample.org/target?code=secret,           http://ex ample.org/target",
+            "//user:pass@api.example.org/data,                 //api.example.org/data",
+            "/relative/a@b.example,                            /relative/a@b.example",
+            "relative/a:b@c.example,                           relative/a:b@c.example",
+            "urn:isbn:0451450523,                              urn:isbn:0451450523",
+            "x-app:user:secret@api.example.org/cb?code=secret, x-app:",
+            "mailto:someone@example.org,                       mailto:",
+            "ftp:/user:secret@api.example.org/data,            ftp:",
+            "https:/user:secret@api.example.org/data,          https:",
+            "https:user:secret@api.example.org/da ta?k=secret, https:"})
     void targetIsReportedWithoutQueryAndFragment(String target, String expected) {
         assertEquals(expected, HttpHandler.targetForMessage(target));
     }
@@ -201,6 +210,8 @@ class HttpHandlerFailureTextTest {
                         () -> HttpHandler.builder()
                                 .url("user:" + OWN_SECRET + "@api.example.org/da ta?api_key=" + OWN_SECRET),
                         "Invalid URL: user:"),
+                rejected("cleartext URI whose authority is missing a slash", () -> HttpHandler.builder()
+                        .url("http:/user:" + OWN_SECRET + "@api.example.org/data"), " http:; "),
                 rejected("host and port without a scheme that are no URI", () -> HttpHandler.builder()
                                 .url("api.example.org:8443/da ta?api_key=" + OWN_SECRET),
                         "Invalid URL: https://api.example.org:8443/da ta"));
@@ -282,6 +293,21 @@ class HttpHandlerFailureTextTest {
                 () -> assertEquals("Refusing to follow redirect from https://api.example.org/start"
                         + " to https://other.example.net/target: CROSS_ORIGIN", refusal.getMessage()),
                 () -> assertEquals(from, refusal.getFrom()),
+                () -> assertEquals(to, refusal.getTo()));
+    }
+
+    @Test
+    @DisplayName("A refusal names a target without an authority that may hold a credential by its scheme alone")
+    void refusalMessageNamesATargetWithoutAuthorityByItsScheme() {
+        URI from = URI.create("https://api.example.org/start");
+        URI to = URI.create("x-app:user:" + OWN_SECRET + "@api.example.org/callback");
+
+        RedirectNotAllowedException refusal = new RedirectNotAllowedException(from, to,
+                RedirectPolicy.RedirectRefusal.CROSS_ORIGIN);
+
+        assertAll("refusal",
+                () -> assertEquals("Refusing to follow redirect from https://api.example.org/start"
+                        + " to x-app:: CROSS_ORIGIN", refusal.getMessage()),
                 () -> assertEquals(to, refusal.getTo()));
     }
 

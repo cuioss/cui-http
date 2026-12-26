@@ -40,9 +40,11 @@ import java.util.Collections;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiPredicate;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -279,6 +281,12 @@ public final class HttpHandler implements AutoCloseable {
      * the authority and the last {@code @} before the path begins. Group 1 is the part to keep.
      */
     private static final Pattern USER_INFORMATION = Pattern.compile("^([^/]*//)[^/]*@");
+
+    /**
+     * The scheme of a target that names no authority: a scheme and its colon with no {@code //}
+     * behind them, as in {@code mailto:someone@example.org} and in {@code https:/host/path}.
+     */
+    private static final Pattern SCHEME_WITHOUT_AUTHORITY = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:(?!//)");
 
     /** Placeholder substituted for each neutralized character. */
     private static final char NEUTRALIZED_CHARACTER_PLACEHOLDER = '?';
@@ -732,20 +740,23 @@ public final class HttpHandler implements AutoCloseable {
 
         @Override
         public boolean cancel(boolean mayInterruptIfRunning) {
-            // Read before the cancellation: super.cancel answers true for a stage that was
-            // cancelled before, and such a stage has given the exchange up or left it running.
-            boolean endsThisStage = !isDone();
+            // A cancellation is a completion with a CancellationException, and this is how
+            // CompletableFuture.cancel completes. Its own answer is true for a stage that was
+            // cancelled before as well, by another thread at this very moment included; the
+            // answer here is true for the one call that ended the stage, and only that one may
+            // reach the exchange: a stage that was ended before has given the exchange up or
+            // left it running already.
             // This stage first: cancelling the exchange completes its dependents, and a stage the
             // exchange completed before its own cancellation would not report itself as cancelled.
-            boolean cancelled = super.cancel(mayInterruptIfRunning);
+            boolean endedThisStage = completeExceptionally(new CancellationException());
             // Empty once the exchange is done. It can still name this future, when this is the
             // future of the exchange and another thread is completing it: nothing is left to
             // cancel then.
             CompletableFuture<?> running = exchange.get();
-            if (endsThisStage && cancelled && mayInterruptIfRunning && running != null && running != this) {
+            if (endedThisStage && mayInterruptIfRunning && running != null && running != this) {
                 running.cancel(true);
             }
-            return cancelled;
+            return endedThisStage || isCancelled();
         }
     }
 
@@ -1012,13 +1023,25 @@ public final class HttpHandler implements AutoCloseable {
      * and the user information ({@code user:password@}) is a credential by definition. Scheme, host,
      * port and path are enough to tell which hop a message is about. The exception that reports a
      * refusal still returns the complete URIs from its accessors.
+     * <p>
+     * User information can only be told from the rest inside an authority, which {@code //} opens.
+     * A target with a scheme and no {@code //} behind it has none: an opaque URI such as
+     * {@code mailto:someone@example.org}, and a URI whose authority lost a slash, such as
+     * {@code https:/user:password@host/path}. Where such a target holds an {@code @}, what stands
+     * before it may be a credential, so the target is named by its scheme alone. Without an
+     * {@code @}, as in {@code urn:isbn:0451450523}, it is named as it is.
      *
      * @param target the target as text: a URI, or a {@code Location} value that did not parse as one
      * @return the target up to, and not including, its first {@code ?} or {@code #}, without the
-     *         user information of its authority, sanitized
+     *         user information of its authority, sanitized; the scheme and its colon alone for a
+     *         target without an authority that holds an {@code @}
      */
     static String targetForMessage(String target) {
         String withoutQuery = QUERY_OR_FRAGMENT.matcher(target).replaceFirst("");
+        Matcher schemeWithoutAuthority = SCHEME_WITHOUT_AUTHORITY.matcher(withoutQuery);
+        if (schemeWithoutAuthority.find() && withoutQuery.indexOf('@') >= 0) {
+            return sanitizeForMessage(schemeWithoutAuthority.group());
+        }
         return sanitizeForMessage(USER_INFORMATION.matcher(withoutQuery).replaceFirst("$1"));
     }
 
@@ -1544,7 +1567,7 @@ public final class HttpHandler implements AutoCloseable {
             try {
                 verifiedUrl = resolvedUri.toURL();
             } catch (MalformedURLException | IllegalArgumentException | NullPointerException e) {
-                throw new IllegalStateException("Failed to convert URI to URL: " + uriForMessage(resolvedUri), e);
+                throw new IllegalStateException("Failed to convert URI to URL: " + targetForMessage(resolvedUri.toString()), e);
             }
 
             // A null policy restores the same-origin default rather than disabling validation, so a
@@ -1562,7 +1585,7 @@ public final class HttpHandler implements AutoCloseable {
                         actualReadTimeoutSeconds, resolvedRedirectPolicy);
             }
             throw new IllegalArgumentException("Unsupported URI scheme '" + sanitizeForMessage(scheme) + "' for "
-                    + uriForMessage(resolvedUri) + "; only http and https are supported.");
+                    + targetForMessage(resolvedUri.toString()) + "; only http and https are supported.");
         }
 
         /**
@@ -1609,7 +1632,7 @@ public final class HttpHandler implements AutoCloseable {
                 int actualReadTimeoutSeconds, RedirectPolicy resolvedRedirectPolicy) {
             if (!allowInsecureHttp) {
                 throw new IllegalArgumentException("Refusing to build a plaintext HTTP handler for "
-                        + uriForMessage(resolvedUri) + "; HTTPS is required. Call allowInsecureHttp(true) to permit cleartext HTTP, "
+                        + targetForMessage(resolvedUri.toString()) + "; HTTPS is required. Call allowInsecureHttp(true) to permit cleartext HTTP, "
                         + "or use an https:// URI.");
             }
             // A cleartext handler establishes no TLS connection, so TLS-shaped configuration has
@@ -1619,17 +1642,17 @@ public final class HttpHandler implements AutoCloseable {
             // force on a connection that has no TLS at all.
             if (sslContextCallerSupplied) {
                 throw new IllegalArgumentException("sslContext(...) cannot be combined with the cleartext http URI "
-                        + uriForMessage(resolvedUri) + "; an http handler establishes no TLS connection, so the supplied context "
+                        + targetForMessage(resolvedUri.toString()) + "; an http handler establishes no TLS connection, so the supplied context "
                         + "would never be used. Either use an https:// URI or drop the sslContext(...).");
             }
             if (!verifyHostname) {
                 throw new IllegalArgumentException("verifyHostname(false) cannot be combined with the cleartext "
-                        + "http URI " + uriForMessage(resolvedUri) + "; an http handler performs no TLS hostname verification, so "
+                        + "http URI " + targetForMessage(resolvedUri.toString()) + "; an http handler performs no TLS hostname verification, so "
                         + "there is nothing to relax. Either use an https:// URI or keep verifyHostname(true).");
             }
             if (secureSSLContextProviderCallerSupplied) {
                 throw new IllegalArgumentException("tlsVersions(...) cannot be combined with the cleartext http URI "
-                        + uriForMessage(resolvedUri) + "; an http handler establishes no TLS connection, so the supplied TLS floor "
+                        + targetForMessage(resolvedUri.toString()) + "; an http handler establishes no TLS connection, so the supplied TLS floor "
                         + "would never be used. Either use an https:// URI or drop the tlsVersions(...).");
             }
             LOGGER.warn(HttpLogMessages.WARN.INSECURE_HTTP_CONNECTION, targetForMessage(resolvedUri.toString()));
@@ -1718,49 +1741,12 @@ public final class HttpHandler implements AutoCloseable {
                 } catch (IllegalArgumentException e) {
                     // The parser's own message quotes the whole string, query and user
                     // information included, so the message is composed here.
-                    throw new IllegalArgumentException("Invalid URL: " + unparsedUrlForMessage(urlToUse), e);
+                    throw new IllegalArgumentException("Invalid URL: " + targetForMessage(urlToUse), e);
                 }
             }
 
             // If we get here, no valid URI source was provided
             throw new IllegalArgumentException("URI must not be null or empty.");
-        }
-
-        /**
-         * Prepares the URI a handler is being built for, for an exception message or a log
-         * record: {@link HttpHandler#targetForMessage(String)}, which takes the query and the
-         * user information of an authority out. An opaque URI has no authority to tell user
-         * information from. One that holds an {@code @}, such as {@code user:secret@host/path}
-         * read as a URI of the scheme {@code user}, may be an authority with a credential whose
-         * scheme was left out, so it is named by its scheme alone; any other, such as
-         * {@code urn:isbn:0451450523}, is named as it is.
-         *
-         * @param uri the URI a builder resolved
-         * @return the text to name the URI by
-         */
-        private static String uriForMessage(URI uri) {
-            if (uri.isOpaque() && uri.getRawSchemeSpecificPart().indexOf('@') >= 0) {
-                return sanitizeForMessage(uri.getScheme() + ":");
-            }
-            return targetForMessage(uri.toString());
-        }
-
-        /**
-         * Prepares a URL string that did not parse as a URI for an exception message, by the
-         * rule of {@link #uriForMessage(URI)} read off the text: a string whose scheme is not
-         * followed by {@code //} has no authority to take user information out of, so one that
-         * holds an {@code @} is named by its scheme alone.
-         *
-         * @param url the URL string, with its scheme
-         * @return the text to name the URL by
-         */
-        private static String unparsedUrlForMessage(String url) {
-            int schemeEnd = url.indexOf(':');
-            boolean opaque = schemeEnd >= 0 && !url.startsWith("//", schemeEnd + 1);
-            if (opaque && url.indexOf('@') >= 0) {
-                return sanitizeForMessage(url.substring(0, schemeEnd + 1));
-            }
-            return targetForMessage(url);
         }
     }
 }

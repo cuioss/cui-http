@@ -138,18 +138,22 @@ class HttpAdapterCancellationTest {
 
     /** The futures of this library a caller can hold for one GET. */
     enum Call {
-        ETAG_AWARE(false, HttpAdapter::get),
-        RESILIENT(true, adapter -> ResilientHttpAdapter.wrap(adapter, RETRY).get()),
-        WITH_DEADLINE(false, adapter -> HttpAdapter.withDeadline(adapter.get(), DISTANT_DEADLINE)),
-        RESILIENT_WITH_DEADLINE(true, adapter -> HttpAdapter.withDeadline(
+        ETAG_AWARE(false, false, HttpAdapter::get),
+        RESILIENT(true, false, adapter -> ResilientHttpAdapter.wrap(adapter, RETRY).get()),
+        WITH_DEADLINE(false, true, adapter -> HttpAdapter.withDeadline(adapter.get(), DISTANT_DEADLINE)),
+        RESILIENT_WITH_DEADLINE(true, true, adapter -> HttpAdapter.withDeadline(
                 ResilientHttpAdapter.wrap(adapter, RETRY).get(), DISTANT_DEADLINE));
 
         private final boolean retrying;
 
+        private final boolean bounded;
+
         private final Function<HttpAdapter<String>, CompletableFuture<HttpResult<String>>> start;
 
-        Call(boolean retrying, Function<HttpAdapter<String>, CompletableFuture<HttpResult<String>>> start) {
+        Call(boolean retrying, boolean bounded,
+                Function<HttpAdapter<String>, CompletableFuture<HttpResult<String>>> start) {
             this.retrying = retrying;
+            this.bounded = bounded;
             this.start = start;
         }
     }
@@ -342,7 +346,7 @@ class HttpAdapterCancellationTest {
 
     /** The adapters whose future a caller derives a stage from before it bounds that stage. */
     static Stream<Call> callsWithoutDeadline() {
-        return Stream.of(Call.ETAG_AWARE, Call.RESILIENT);
+        return Arrays.stream(Call.values()).filter(call -> !call.bounded);
     }
 
     @ParameterizedTest(name = "cancel(false) on a derived stage handed to withDeadline leaves the request ({0})")

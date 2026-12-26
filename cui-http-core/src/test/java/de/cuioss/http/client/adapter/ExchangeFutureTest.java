@@ -29,6 +29,9 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("ExchangeFuture: which cancellation reaches the call")
 class ExchangeFutureTest {
 
+    /** Enough races for a cancellation to pass between the check and the completion of another. */
+    private static final int RACES_FOR_THE_STAGE = 20_000;
+
     private static final String RESULT = "result";
 
     @Test
@@ -109,7 +112,37 @@ class ExchangeFutureTest {
         }
     }
 
-    private static boolean cancelAt(CyclicBarrier start, CompletableFuture<String> call, boolean mayInterrupt)
+    /**
+     * The other completion is one a test can tell from the cancellation under test: it ends the
+     * stage as {@code cancel(false)} does, with a {@link CancellationException}, and its answer
+     * says whether it was the one that ended the stage.
+     */
+    @Test
+    @DisplayName("A cancel(true) that loses the race for a derived stage leaves the call running")
+    void cancellationThatDidNotEndTheStageLeavesTheCall() throws Exception {
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            for (int repetition = 0; repetition < RACES_FOR_THE_STAGE; repetition++) {
+                CompletableFuture<String> call = ExchangeFuture.ofCall();
+                CompletableFuture<Integer> derived = call.thenApply(String::length);
+                CancellationException endedElsewhere = new CancellationException("ended elsewhere");
+                CyclicBarrier start = new CyclicBarrier(2);
+                Future<Boolean> interrupting = executor.submit(() -> cancelAt(start, derived, true));
+                Future<Boolean> ending = executor.submit(() -> {
+                    start.await(5, TimeUnit.SECONDS);
+                    return derived.completeExceptionally(endedElsewhere);
+                });
+
+                assertTrue(interrupting.get(5, TimeUnit.SECONDS), "cancel(true) reports the cancellation");
+                if (ending.get(5, TimeUnit.SECONDS)) {
+                    assertFalse(call.isDone(), "the call runs on in repetition " + repetition);
+                } else {
+                    assertTrue(call.isCancelled(), "the call is cancelled in repetition " + repetition);
+                }
+            }
+        }
+    }
+
+    private static boolean cancelAt(CyclicBarrier start, CompletableFuture<?> call, boolean mayInterrupt)
             throws Exception {
         start.await(5, TimeUnit.SECONDS);
         return call.cancel(mayInterrupt);

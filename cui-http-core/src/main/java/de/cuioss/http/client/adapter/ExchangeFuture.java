@@ -17,6 +17,7 @@ package de.cuioss.http.client.adapter;
 
 import org.jspecify.annotations.Nullable;
 
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -69,18 +70,20 @@ final class ExchangeFuture<T> extends CompletableFuture<T> {
 
     @Override
     public boolean cancel(boolean mayInterruptIfRunning) {
-        // Read before the cancellation: super.cancel answers true for a stage that was cancelled
-        // before, and such a stage has given the call up or left it running already.
-        boolean endsThisStage = !isDone();
+        // A cancellation is a completion with a CancellationException, and this is how
+        // CompletableFuture.cancel completes. Its own answer is true for a stage that was
+        // cancelled before as well, by another thread at this very moment included; the answer
+        // here is true for the one call that ended the stage, and only that one may reach the
+        // call: a stage that was ended before has given the call up or left it running already.
         // This stage first: cancelling the call completes its dependents, and a stage the call
         // completed before its own cancellation would not report itself as cancelled.
-        boolean cancelled = super.cancel(mayInterruptIfRunning);
+        boolean endedThisStage = completeExceptionally(new CancellationException());
         // Empty once the call is done. It can still name this future, when this is the future of
         // the call and another thread is completing it: there is nothing left to cancel then.
         CompletableFuture<?> pending = call.get();
-        if (endsThisStage && cancelled && mayInterruptIfRunning && pending != null && pending != this) {
+        if (endedThisStage && mayInterruptIfRunning && pending != null && pending != this) {
             pending.cancel(true);
         }
-        return cancelled;
+        return endedThisStage || isCancelled();
     }
 }

@@ -44,9 +44,13 @@ import java.util.Objects;
  *
  * <h3>Scheme-bearing input</h3>
  * <p>The pipeline validates a path component, and an input that starts with a scheme and
- * {@code //}, such as {@code http://example.com/a/./b}, is not one. No preset rejects it for its
- * scheme, and the pipeline does not rewrite it (ADR-0016): its {@code .} segments and doubled
- * slashes stay, in {@code decoded} and in {@code wire}, so {@code decoded} is then <em>not</em>
+ * {@code //}, such as {@code http://example.com/a/./b}, is not one. The pipeline does not reject
+ * an input for bearing a scheme: this one passes every preset. A scheme of
+ * {@code SecurityDefaults.PROTOCOL_HANDLER_SCHEMES}, as in {@code file://host/a}, is rejected as
+ * a suspicious pattern where {@code failOnSuspiciousPatterns} is set, which {@code strict()} and
+ * {@code paranoid()} do. An input that passes is not rewritten (ADR-0016): its {@code .}
+ * segments and doubled slashes stay, in {@code decoded} and in {@code wire}, so
+ * {@code decoded} is then <em>not</em>
  * dot-segment-normalised. Its escapes are resolved as for a path, and a {@code ..} segment is
  * rejected as in a path. The three guarantees above hold for it as well. Extract the path of a
  * URL and pass that; a route or access decision on the decoded form of a scheme-bearing input

@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 /**
@@ -593,7 +594,7 @@ public interface HttpAdapter<T> {
 
         CompletableFuture<HttpResult<T>> bounded = ExchangeFuture.ofCall();
         AtomicBoolean deadlinePassed = new AtomicBoolean();
-        exchange.whenComplete((result, throwable) -> {
+        BiConsumer<@Nullable HttpResult<T>, @Nullable Throwable> deliverOutcome = (result, throwable) -> {
             if (throwable == null) {
                 bounded.complete(result);
             } else if (deadlinePassed.get() && exchange.isCancelled()) {
@@ -601,7 +602,8 @@ public interface HttpAdapter<T> {
             } else {
                 bounded.completeExceptionally(throwable);
             }
-        });
+        };
+        exchange.whenComplete(deliverOutcome);
         // orTimeout removes its scheduled task as soon as the timer completes, so a call that ends
         // in time leaves nothing behind that would keep its result reachable until the deadline.
         // The timer references neither the exchange nor the result.
@@ -618,10 +620,14 @@ public interface HttpAdapter<T> {
                 deadlinePassed.set(true);
                 exchange.cancel(true);
                 // An exchange that is done and not cancelled finished by itself at this very
-                // moment. Its outcome stands, and its own completion above delivers it: the
-                // timeout must not overtake a result that is already there.
+                // moment. Its outcome stands: the timeout must not overtake a result that is
+                // already there. It is delivered right here, since the delivery chained above
+                // may still wait behind another callback of the exchange; chained to a finished
+                // exchange, it runs at once on this thread.
                 if (exchange.isCancelled() || !exchange.isDone()) {
                     bounded.complete(deadlineExceeded(deadline));
+                } else {
+                    exchange.whenComplete(deliverOutcome);
                 }
             }
         });
