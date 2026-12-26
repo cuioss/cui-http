@@ -50,6 +50,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
@@ -380,9 +381,12 @@ class HttpAdapterCancellationTest {
 
             HttpResult<String> result = bounded.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS);
 
+            // The thread that reports the timeout cancels the derived stage first and the call
+            // after it, so the call is waited for and not read at once.
             assertAll("deadline on a derived stage",
                     () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()),
-                    () -> assertTrue(future.isCancelled(), "the call is cancelled"),
+                    () -> assertThrows(CancellationException.class,
+                            () -> future.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the call is cancelled"),
                     () -> assertTrue(server.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
                             SERVER_SAW_THE_END));
         }
