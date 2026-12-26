@@ -162,8 +162,7 @@ stage.
   strip them, so the returned path is the path as written, and a caller that routes on it must
   know how its back-end reads a `;`. One check of the library reads a segment as such a back-end
   does: the configured path block-list (`blockedPathPatterns`) compares each segment without its
-  path parameter as well, so that `/config/etc;x/settings` is found by the entry `etc`
-  (added in 3.4 with the closeout of the gateway contract).
+  path parameter as well, so that `/config/etc;x/settings` is found by the entry `etc`.
 * Under a configuration that admits path parameters, the wire form that
   `URLPathValidationPipeline.validateWirePath` returns holds a literal `;` where the request held
   `%3B`: it is built from the decoded path, which does not record the spelling. A next hop that

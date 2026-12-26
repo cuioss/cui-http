@@ -253,6 +253,113 @@ reached only when a caller constructs `DecodingStage` directly with `ValidationT
 pipelines - the header and content-type pipelines omit it entirely, so none of the decoding rules
 above apply to header or content-type validation.
 
+[#path-result]
+== The result of the URL-path pipeline
+
+`URLPathValidationPipeline` returns a validated path in one form or in two, and it takes the path
+in one of two forms. The settings of this reference apply to all three entry points; what differs
+is the input they expect and the value they return.
+
+[cols="2,3,3", options="header"]
+|===
+| Entry point | Input | Result
+| `validate(String)`
+| The path as it stood on the request line, percent-encoded. It is decoded once.
+| The decoded, normalized path: the form to route and to authorize on.
+
+| `validateWirePath(String)`
+| The same input as `validate`.
+| A `CanonicalPath`: `decoded()`, the value `validate` returns, and `wire()`, the form to forward.
+
+| `validateDecodedPath(String)`
+| A path that is already percent-decoded, as a framework hands it over. It is not decoded again.
+| The same `CanonicalPath` the wire form of that path yields.
+|===
+
+=== The two forms
+
+`decoded()` holds every character literally, so it is not a form to forward: a space, a literal
+`%` or a non-ASCII letter in it changes the request on the wire. `wire()` is `decoded()` with every
+character percent-encoded that an RFC 3986 path segment does not admit, as UTF-8 with upper-case
+hex digits. Decoding `wire()` once yields `decoded()`, and the pipeline accepts `wire()` and returns
+the same pair for it.
+
+These settings shape the pair:
+
+[cols="2,5", options="header"]
+|===
+| Setting | Effect on the result
+| `maxPathLength`
+| Applies to the input and to `wire()`. `validateWirePath` therefore rejects two inputs that
+  `validate` accepts, both with `PATH_TOO_LONG`: a path with raw characters outside the path set,
+  where the configuration admits them (`allowExtendedAscii`), because a raw `ü` is one character on
+  input and six in `wire()`; and a path whose Unicode fold is longer than the input, because
+  `%EF%B7%BA` (U+FDFA) is nine characters on input and ninety-nine in `wire()`.
+
+| `normalizeUnicode`
+| Where it is set, both forms hold the NFKC form of the path, not the characters of the request:
+  `/%EF%BD%81dmin`, whose first letter is the full-width `a` (U+FF41), comes back as `/admin` in
+  `decoded()` and in `wire()`. The next hop receives the path the caller routed on.
+
+| `allowPathParameters`
+| Where it admits a path parameter, `wire()` holds a literal `;` where the request held `%3B`.
+
+| `allowEncodedPathSeparators`
+| Where it admits an encoded separator, `decoded()` holds the separator and `wire()` holds a `/`
+  where the request held `%2F`.
+|===
+
+An escape of a character that a path segment admits is not kept in `wire()`: `%7E` comes back as
+`~` and `%2B` as `+`. Single-dot segments and empty segments are removed from both forms. An input
+that bears a scheme (`http://example.com/a/./b`) is not a path component; the pipeline does not
+rewrite it, so its single-dot and empty segments stay in both forms. Extract the path and pass
+that.
+
+=== Validating a path that is already decoded
+
+`validateDecodedPath` is for a caller that holds nothing but the decoded path. It never decodes its
+input: a `%` is a literal percent sign and a space is a space. It derives the wire form of the
+input and validates that, so the verdict and the failure type are the ones the encoded spelling of
+the same path receives under the same configuration.
+
+[cols="3,2,3", options="header"]
+|===
+| Decoded input | Verdict | Reason
+| `/files/a b%c\|d/ü`
+| accepted
+| Its wire form `/files/a%20b%25c%7Cd/%C3%BC` is accepted.
+
+| `/files/../etc`
+| `PATH_TRAVERSAL_DETECTED`
+| A `..` segment is a traversal in either spelling.
+
+| `/a%2Fb`, `/a%41b` (a literal `%` followed by two hex digits)
+| `DOUBLE_ENCODING`
+| The wire form is `/a%252Fb`. A decoded path cannot say whether its `%41` was sent as `%2541`.
+
+| `/discount/100%`, `/a/b%c`
+| accepted
+| The `%` is not followed by two hex digits.
+
+| A raw backslash
+| `ENCODED_PATH_SEPARATOR`, or accepted under `allowEncodedPathSeparators`
+| The verdict of its wire form `%5C`.
+
+| A path longer than `maxPathLength`, or one whose wire form is
+| `PATH_TOO_LONG`
+| The limit applies to the wire form, as it does for a request.
+
+| An unpaired surrogate
+| `INVALID_ENCODING`
+| It has no UTF-8 encoding and so no wire form.
+|===
+
+Use the entry point that matches the input. A decoded path passed to `validate` or
+`validateWirePath` is decoded a second time: a space or a non-ASCII character is rejected as a
+character the wire form does not hold, and a literal `%41` is read as `A`. See
+xref:../security-readme.adoc#canonical-path[Decoded form and wire form of a path] for the
+guarantees of a `CanonicalPath`.
+
 == Pattern matching policy
 
 Enforced by `PatternMatchingStage`.
@@ -284,6 +391,18 @@ is rejected with `SUSPICIOUS_PATTERN_DETECTED`. A header value may legitimately 
 a scheme that names code for a browser to run is decidable from the value alone; `data:` and
 `file:` name a resource and are not rejected in a header value. No other pattern check applies to
 a header value, and none to a header name.
+
+The header-value check reads the value and nothing else, so a free-text value that starts with the
+scheme is rejected like a URI: `javascript: the good parts` in a header that carries a title or a
+search phrase. Two combinations of settings, which no preset has, let a value past the check:
+
+* `failOnSuspiciousPatterns` with `allowExtendedAscii`. The check skips leading ASCII spaces and
+  control characters, not a non-ASCII blank. A value that starts with the no-break space U+00A0
+  in front of `javascript:` passes the character check under `allowExtendedAscii` and is then
+  accepted. Under `strict()` and `paranoid()` the character check rejects that value first.
+* `failOnSuspiciousPatterns` with `caseSensitiveComparison`. The comparison is then exact, so
+  `JavaScript:alert(1)` is accepted and only the lower-case spelling is rejected. A browser reads a
+  scheme without regard to letter case.
 
 The application-layer content judgement is *not* governed by this flag. Sensitive filesystem paths,
 sensitive filenames and suspicious parameter names are decidable only with knowledge of the sink
