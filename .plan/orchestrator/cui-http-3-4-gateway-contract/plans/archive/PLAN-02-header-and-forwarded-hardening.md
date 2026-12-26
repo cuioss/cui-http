@@ -88,11 +88,17 @@ without offering the caller the list of names to strip. This plan adds all three
 ## Claim Labels
 
 - OBSERVED: the header pipeline consists of a length stage and a character stage only — read at `cui-http-core/src/main/java/de/cuioss/http/security/pipeline/HTTPHeaderValidationPipeline.java` § `createStages` (lines 144-145)
+  - verdict: corroborated | checked_at: 36b4ac2 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: at 36b4ac2^ HTTPHeaderValidationPipeline.java:144-145 built a length and a character stage only; the pattern stage arrived in 36b4ac2
 - OBSERVED: the forwarded resolver's Javadoc presumes the ingress strips the family it does not manage — read at `cui-http-core/src/main/java/de/cuioss/http/forwarded/ForwardedHeaderResolver.java` § class Javadoc (line 96)
+  - verdict: corroborated | checked_at: 36b4ac2 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: at 36b4ac2^ ForwardedHeaderResolver.java:96 presumed the ingress strips the other family, said about the precedence tie-breaker
 - OBSERVED: API Sheriff findings QR-035 (underscore spelling of a managed header reaches the upstream), QR-194 (documented header pattern check does not exist) and QR-073 / QR-130 (forwarded-family stripping stated but not implemented) name these gaps — read at API Sheriff `.plan/orchestrator/quality-report-2026-12/archive/quality-report/findings.adoc` § `QR-035`, `QR-194`, `QR-073`, `QR-130`
+  - verdict: corroborated | checked_at: 36b4ac2 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: API Sheriff findings.adoc:788 (QR-035), :1657 (QR-194), :1515 (QR-073), :1593 (QR-130) name these gaps
 - HYPOTHESIS: allow/block-list matching of header names goes through one place that can apply the fold — confirm/refute at `cui-http-core/src/main/java/de/cuioss/http/security/validation/AllowBlockListStage.java` § `validate` (verify-at-outline)
+  - verdict: corroborated | checked_at: 36b4ac2 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: at 36b4ac2^ AllowBlockListStage.java:171,193,232,304 sent entries and values through canonicalise; the fold sits there now (:216-217)
 - HYPOTHESIS: the set of managed forwarded header names is derivable from `ForwardedResolverConfig` without resolving a request — confirm/refute at `cui-http-core/src/main/java/de/cuioss/http/forwarded/ForwardedResolverConfig.java` § record components and `cui-http-core/src/main/java/de/cuioss/http/forwarded/ForwardedHeaderNames.java` § constants (verify-at-outline)
+  - verdict: contradicted | checked_at: 36b4ac2 | by: cui-http-3-4-gateway-contract/analyze | rescoped: no | evidence: at 36b4ac2^ ForwardedResolverConfig.java:108-113 had no family field and the resolver reads all three families; the run added the declaration managedFamilies
 - HYPOTHESIS: no header-name folding helper exists yet in the security or forwarded packages — confirm/refute at `cui-http-core/src/main/java/de/cuioss/http/forwarded/ForwardedHeaderNames.java` and `cui-http-core/src/main/java/de/cuioss/http/security/validation/CharacterValidationConstants.java` (verify-at-outline)
+  - verdict: corroborated | checked_at: 36b4ac2 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: no fold helper in main at 36b4ac2^; HeaderNameFold is new in 36b4ac2
 
 ## Expected Surface
 

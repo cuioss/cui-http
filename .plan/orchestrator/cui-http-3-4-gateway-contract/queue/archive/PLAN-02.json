@@ -1,0 +1,11 @@
+{
+  "id": "PLAN-02",
+  "slug": "header-and-forwarded-hardening",
+  "workstream": "WS-01",
+  "status": "shipped",
+  "lane": "runbook",
+  "plan_marshall_plan_id": "02-header-and-forwarded-hardening",
+  "pr": "336",
+  "landing": "landings/PLAN-02.md",
+  "seq": 2
+}

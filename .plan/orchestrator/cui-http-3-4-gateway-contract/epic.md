@@ -26,12 +26,10 @@ landed as well.
 
 ## Queue annotations
 
-- PLAN-02 — carries QR-035, QR-194, QR-073 and QR-130. Was held back until PLAN-01 landed; free since then.
-  PLAN-01 added tests under `security/validation/` and changed `PatternMatchingStage.java` and
-  `SecurityDefaults.java`, which PLAN-02 also touches: it starts from `88990dc` or later. (history.md:31-33)
-- Landed and archived: PLAN-01 (pull request 326, `88990dc`, history.md:28-30), PLAN-03 (pull request 327,
+- Landed and archived: PLAN-01 (pull request 326, `88990dc`, history.md:28-30), PLAN-02 (pull request 336,
+  `36b4ac2`; carried QR-035, QR-194, QR-073 and QR-130, history.md:31-33), PLAN-03 (pull request 327,
   `e7f8093`, history.md:34) and PLAN-04 (pull request 333, `162c935`, history.md:35). Each has its record under
-  `landings/`.
+  `landings/`. The queue is empty.
 
 ## Decisions
 
@@ -76,6 +74,20 @@ landed as well.
   PLAN-01, PLAN-03 and PLAN-04 (history.md:65-74) are retired on the operator's answer "accept as unknown and
   retire all three": the harness measured no token figure, and the landing records state it as unobserved.
   Decided by the operator.
+- 2026-12-26 — `analyze`: PLAN-02 reconciled as shipped (pull request 336). Its landing carried only minors
+  and infos; they stay in `landings/PLAN-02.md` and nothing is staged (consolidating profile). Every plan of
+  the epic has landed; the release and the two notices remain.
+- 2026-12-26 — `cleanup` and `condense` (second pass): the corpus is empty, nothing was relocated;
+  `condense` took no new snapshot because this file carries the snapshot marker (generation 1 stands).
+- 2026-12-26 — `handle-open` (threshold 90, knob): the Open Defect "landing incomplete,
+  `missing_keys: total_tokens`" of PLAN-02 is retired on the operator's answer of 2026-12-25 to the three
+  identical defects ("accept as unknown"): the message states `total_tokens=unknown`, the harness measured no
+  figure, and `landings/PLAN-02.md` states it as unobserved. Decided by the orchestrator, confidence 95.
+- 2026-12-26 — `handle-open`: the release watch has fired (PLAN-02 landed, the queue is empty). It stays open
+  until 3.4 is released; follow-up named: the operator cuts 3.4 with the `release` skill, then the notice to
+  the API Sheriff epic `quality-report-2026-12` goes out. Decided by the orchestrator, confidence 95.
+- 2026-12-26 — `handle-open`: the Token-Sheriff watch stays armed, its trigger is still the 3.4 release.
+  Decided by the orchestrator, confidence 95.
 
 ## Open Defects
 
@@ -85,12 +97,12 @@ landed as well.
 
 Two entries are live, verbatim from history.md:78-82; the third (history.md:83-84) was retired by `handle-open`, see Decisions.
 
-- After PLAN-02 landed (PLAN-01, PLAN-03 and PLAN-04 have): cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
+- PLAN-02 landed on 2026-12-26 (PLAN-01, PLAN-03 and PLAN-04 before it): cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
   PLAN-09 is re-grounded and un-parked.
   [keep: owed_outside — PLAN-09 is a plan of the API Sheriff repository; the release and the notice are still owed]
-  [decided 2026-12-25: stays armed until PLAN-02 landed — see Decisions, `handle-open`]
+  [decided 2026-12-26: trigger fired, open until 3.4 is released — see Decisions, `handle-open`]
 - After 3.4 is released: tell Token-Sheriff that the deadline and the sanitised failure text exist, so its
   findings VS-1, VS-33, CL-2 and VS-10 can use them.
-  [decided 2026-12-25: stays armed until 3.4 is released — see Decisions, `handle-open`]
+  [decided 2026-12-26: stays armed until 3.4 is released — see Decisions, `handle-open`]
 
 <!-- condensed: history.md -->
