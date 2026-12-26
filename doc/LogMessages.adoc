@@ -144,17 +144,36 @@ sanitised in the same way:
   `https:/user:password@host/path`. Where such a target holds an `@`, its query and fragment
   included, it is named by its scheme alone (`mailto:`, `https:`); without an `@`, as
   `urn:isbn:0451450523`, it is named as it is.
+* A target that neither starts with a scheme nor has an authority is named by what stands behind
+  its last `@`, and by nothing where that `@` stands in the query or the fragment: `host/x` for
+  `https:user:password@host/x` behind a blank or a no-break space, which keep it from having a
+  scheme, and `b.example` for the relative `/path/a@b.example`. Without an `@` it is named as it
+  is. Such a character in front of `https://` does not hide the authority: the user information is
+  left out as described above.
 * A target whose authority is not certain is named by its opening alone (`https://`) where an `@`
-  follows that authority. The authority is not certain where it is empty
-  (`http:///user:password@host/path`), where it is no host with an optional port of digits
-  (a blank or a control character in it, or the start of a password with a `/` that was not
-  escaped, as in `https://user:pa/ss@host/path`), and where a `?` or `#` ends it and not a `/`
-  (`https://user:pa#ss@host/path`). A target such as `https://host?mail=a@b.example` is therefore
-  named `https://` too.
+  follows that authority, in the query or the fragment as well as in the path. The authority is
+  not certain where it is empty (`http:///user:password@host/path`), where it is no host with an
+  optional port of digits (a blank or a control character in it, a letter outside ASCII, which a
+  host has in its `xn--` form, or the start of a password with a `/` that was not escaped, as in
+  `https://user:pa/ss@host/path` and `https://user:pa/s?s@host/path`), where it holds an `@`
+  already, which may be a part of the password as well (`https://user:p@ss/word@host/path`), and
+  where a `?` or `#` ends it and not a `/` (`https://user:pa#ss@host/path`). A target such as
+  `https://host?mail=a@b.example` is therefore named `https://` too.
+
+Some shapes cannot be told apart and stay: user information that reads as a host, or as a host and
+a port, up to a `/` that was not escaped, as `user:1234` does in `https://user:1234/x@host/path` and
+`token` in `https://token/x@host/path`, and the name in front of the first colon of a target without
+`//`, which is taken for its scheme (`user:` for `user:password@host`).
 
 Scheme, host, port and path stay otherwise. The messages of the exceptions that
 `HttpHandler.builder().build()` throws for a URI it rejects, a URL string that is no URI included,
-and the DEBUG line about a URL without a scheme, name the URI in the same way. The DEBUG lines of
+and the DEBUG line about a URL without a scheme, name the URI in the same way, and so does the
+`toString()` of `HttpHandler` and of its builder and the message of the exception that
+`HttpHandler.requestBuilder()` throws for a URI the JDK client cannot send to, which HTTP-201
+repeats. Where a URL string, or the `Location` of a
+redirect, does not parse as a URI, the message adds the reason and the index the parser gave. The
+exception has no cause then: the parser's own exception quotes the complete text, and a stack trace
+prints the message of every cause. The DEBUG lines of
 `ETagAwareHttpAdapter` about an `ETag` write the value a response named through
 `sanitizeForMessage` as well.
 

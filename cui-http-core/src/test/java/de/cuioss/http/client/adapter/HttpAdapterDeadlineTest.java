@@ -18,6 +18,7 @@ package de.cuioss.http.client.adapter;
 import de.cuioss.http.client.ContentType;
 import de.cuioss.http.client.converter.HttpResponseConverter;
 import de.cuioss.http.client.handler.HttpHandler;
+import de.cuioss.http.client.handler.StalledBodyServer;
 import de.cuioss.http.client.result.HttpErrorCategory;
 import de.cuioss.http.client.result.HttpResult;
 import de.cuioss.test.mockwebserver.EnableMockWebServer;
@@ -39,22 +40,19 @@ import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.io.EOFException;
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
-import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -62,12 +60,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * and releases the connection, and a call without one is bounded only by what the read timeout
  * covers on the running Java version.
  * <p>
- * The timing is measured against MockWebServer. The release of the connection is observed on a
- * plain server socket instead, because the observable is the end of the stream the client's close
- * produces, and MockWebServer gives a test no way to read from the connection it serves. A write
- * to the connection is no substitute: the JDK client closes a channel that is registered with its
- * selector in two steps, so for a moment the peer has seen the end of the stream while a write to
- * it still succeeds.
+ * The timing is measured against MockWebServer, the release of the connection against
+ * {@link StalledBodyServer}, which says why. What ended a call is read from the text of its
+ * failure, which names the deadline, and not from the time the call took: a stalled machine
+ * lengthens that without any fault of the adapter.
  */
 @EnableMockWebServer(useHttps = false)
 @DisplayName("HttpAdapter deadline against a stalled response body")
@@ -75,30 +71,31 @@ class HttpAdapterDeadlineTest {
 
     private static final Duration DEADLINE = Duration.ofSeconds(1);
 
-    /** The "Done when" bound: a deadline of one second ends the call in under three. */
-    private static final Duration GIVE_UP_WITHIN = Duration.ofSeconds(3);
+    /** For a call whose deadline runs before the test has seen the headers arrive. */
+    private static final Duration DEADLINE_WITH_REQUEST = Duration.ofSeconds(3);
 
-    private static final int READ_TIMEOUT_SECONDS = 1;
+    /** For what a test waits for and does not measure: reached on a stalled machine alone. */
+    private static final long WAIT_SECONDS = 15;
+
+    private static final int READ_TIMEOUT_SECONDS = 2;
 
     /** Retries after 10 ms, so a retry that the deadline failed to abandon would show at once. */
-    private static final RetryConfig QUICK_RETRY = RetryConfig.builder()
-            .initialDelay(Duration.ofMillis(10))
-            .jitter(0.0)
-            .build();
+    private static final Duration QUICK_PAUSE = Duration.ofMillis(10);
 
-    /** Two seconds after the read timeout of one second has passed. */
+    /** Two seconds after the read timeout has passed. */
     private static final long STILL_WAITING_AFTER_SECONDS = READ_TIMEOUT_SECONDS + 2L;
+
+    private static final String HEADERS_HAD_BEEN_SENT = "the headers had been sent, so the wait is for the body";
 
     private final StalledBodyDispatcher dispatcher = new StalledBodyDispatcher();
 
-    /** The handler of the running test, closed after it so its client does not outlive the test. */
-    private @Nullable HttpHandler handler;
+    /** The handlers of the running test, closed after it so their clients do not outlive the test. */
+    private final List<HttpHandler> handlers = new ArrayList<>();
 
     @AfterEach
-    void closeHandler() {
-        if (handler != null) {
-            handler.close();
-        }
+    void endTheStallAndCloseHandlers() {
+        dispatcher.body.resume.countDown();
+        handlers.forEach(HttpHandler::close);
     }
 
     public ModuleDispatcherElement getModuleDispatcher() {
@@ -112,48 +109,61 @@ class HttpAdapterDeadlineTest {
         HttpAdapter<String> adapter = adapterFor(stalledUrl(uriBuilder), HttpHandler.DEFAULT_READ_TIMEOUT_SECONDS);
 
         long started = System.nanoTime();
-        HttpResult<String> result = adapter.getBlocking(DEADLINE);
+        HttpResult<String> result = adapter.getBlocking(DEADLINE_WITH_REQUEST);
         Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
 
-        assertTimeoutFailure(result, elapsed);
-        assertTrue(dispatcher.body.headersSent.await(2, TimeUnit.SECONDS),
-                "the headers had been sent, so the wait was for the body");
-        dispatcher.body.resume.countDown();
+        assertTimeoutFailure(result, DEADLINE_WITH_REQUEST, elapsed);
+        assertTrue(dispatcher.body.headersSent.await(WAIT_SECONDS, TimeUnit.SECONDS), HEADERS_HAD_BEEN_SENT);
     }
 
     @Test
     @DisplayName("An asynchronous GET with a deadline completes with a timeout failure within the limit")
     @ModuleDispatcher
     void asyncGetWithDeadlineGivesUp(URIBuilder uriBuilder) throws Exception {
-        HttpAdapter<String> adapter = adapterFor(stalledUrl(uriBuilder), HttpHandler.DEFAULT_READ_TIMEOUT_SECONDS);
+        CompletableFuture<HttpResult<String>> exchange = adapterFor(stalledUrl(uriBuilder),
+                HttpHandler.DEFAULT_READ_TIMEOUT_SECONDS).get();
+        assertTrue(dispatcher.body.headersSent.await(WAIT_SECONDS, TimeUnit.SECONDS), HEADERS_HAD_BEEN_SENT);
 
         long started = System.nanoTime();
-        HttpResult<String> result = HttpAdapter.withDeadline(adapter.get(), DEADLINE)
-                .get(GIVE_UP_WITHIN.toMillis(), TimeUnit.MILLISECONDS);
+        HttpResult<String> result = HttpAdapter.withDeadline(exchange, DEADLINE).get(WAIT_SECONDS, TimeUnit.SECONDS);
         Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
 
-        assertTimeoutFailure(result, elapsed);
-        assertTrue(dispatcher.body.headersSent.await(2, TimeUnit.SECONDS),
-                "the headers had been sent, so the wait was for the body");
-        dispatcher.body.resume.countDown();
+        assertTimeoutFailure(result, DEADLINE, elapsed);
     }
 
     @ParameterizedTest(name = "The deadline releases the connection (behind a retrying adapter: {0})")
     @ValueSource(booleans = {false, true})
-    void deadlineReleasesTheConnection(boolean behindRetryingAdapter) throws Exception {
-        try (StalledSocketServer server = new StalledSocketServer()) {
+    @ModuleDispatcher
+    void deadlineReleasesTheConnection(boolean behindRetryingAdapter, URIBuilder uriBuilder) throws Exception {
+        try (StalledBodyServer server = new StalledBodyServer()) {
             HttpAdapter<String> plain = adapterFor(server.url(), HttpHandler.DEFAULT_READ_TIMEOUT_SECONDS);
-            HttpAdapter<String> adapter = behindRetryingAdapter ? ResilientHttpAdapter.wrap(plain, QUICK_RETRY) : plain;
+            CountingAdapter retried = new CountingAdapter(plain);
+            HttpAdapter<String> adapter = behindRetryingAdapter
+                    ? ResilientHttpAdapter.wrap(retried, quickRetry().build())
+                    : plain;
+            CompletableFuture<HttpResult<String>> exchange = adapter.get();
+            assertTrue(server.headersSent().await(WAIT_SECONDS, TimeUnit.SECONDS), HEADERS_HAD_BEEN_SENT);
 
-            HttpResult<String> result = adapter.getBlocking(DEADLINE);
+            HttpResult<String> result = HttpAdapter.withDeadline(exchange, DEADLINE).get(WAIT_SECONDS, TimeUnit.SECONDS);
 
             assertAll("release",
+                    () -> assertEquals(Optional.of(deadlinePassedMessage(DEADLINE)), result.getErrorMessage(),
+                            "the deadline ended the call, and not the read timeout"),
                     () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()),
-                    () -> assertTrue(server.closedByClient.get(3, TimeUnit.SECONDS),
+                    () -> assertTrue(server.endedByClient().get(3, TimeUnit.SECONDS),
                             "the server reads the end of the stream once the deadline has passed"));
-            // A retry would follow its pause of 10 ms; none may arrive for many times that long.
-            await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(2))
-                    .until(() -> server.connections.get() == 1);
+            // A call that starts now and pauses longer retries after the abandoned one would have.
+            // When it has ended, a retry that was not abandoned is due as well.
+            HttpResult<String> later = ResilientHttpAdapter.wrap(
+                    adapterFor(url(uriBuilder, StalledBodyDispatcher.PATH_UNAVAILABLE), READ_TIMEOUT_SECONDS),
+                    quickRetry().initialDelay(QUICK_PAUSE.plusMillis(250)).maxAttempts(2).build()).get()
+                    .get(WAIT_SECONDS, TimeUnit.SECONDS);
+            assertFalse(later.isSuccess(), "the later call has used up its attempts");
+            DueAttempts.awaitMade();
+            assertAll("the call the deadline ended",
+                    () -> assertEquals(behindRetryingAdapter ? 1 : 0, retried.attempts(),
+                            "the retrying adapter made one attempt"),
+                    () -> assertEquals(1, server.connectionsSoFar(), "it opened one connection"));
         }
     }
 
@@ -166,12 +176,12 @@ class HttpAdapterDeadlineTest {
 
         CompletableFuture<HttpResult<String>> blockingCall = CompletableFuture.supplyAsync(adapter::getBlocking);
 
+        assertTrue(dispatcher.body.headersSent.await(WAIT_SECONDS, TimeUnit.SECONDS), HEADERS_HAD_BEEN_SENT);
         assertThrows(TimeoutException.class,
                 () -> blockingCall.get(STILL_WAITING_AFTER_SECONDS, TimeUnit.SECONDS),
                 "the read timeout does not bound the wait for a stalled body");
-        assertTrue(dispatcher.body.headersSent.await(2, TimeUnit.SECONDS), "the headers had been sent");
         dispatcher.body.resume.countDown();
-        HttpResult<String> result = blockingCall.get(3, TimeUnit.SECONDS);
+        HttpResult<String> result = blockingCall.get(WAIT_SECONDS, TimeUnit.SECONDS);
         assertAll("the call ends only when the server resumes the body",
                 () -> assertTrue(result.isSuccess(), "the resumed body completes the exchange"),
                 () -> assertEquals(Optional.of(StalledBody.CONTENT), result.getContent()));
@@ -185,51 +195,66 @@ class HttpAdapterDeadlineTest {
         HttpAdapter<String> adapter = adapterFor(stalledUrl(uriBuilder), READ_TIMEOUT_SECONDS);
 
         CompletableFuture<HttpResult<String>> blockingCall = CompletableFuture.supplyAsync(adapter::getBlocking);
-        HttpResult<String> result = blockingCall.get(STILL_WAITING_AFTER_SECONDS, TimeUnit.SECONDS);
+        assertTrue(dispatcher.body.headersSent.await(WAIT_SECONDS, TimeUnit.SECONDS), HEADERS_HAD_BEEN_SENT);
+        HttpResult<String> result = blockingCall.get(WAIT_SECONDS, TimeUnit.SECONDS);
 
         assertAll("the read timeout covers the body",
                 () -> assertFalse(result.isSuccess(), "the stalled exchange fails"),
-                () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()),
-                () -> assertTrue(dispatcher.body.headersSent.await(2, TimeUnit.SECONDS),
-                        "the headers had been sent, so the timeout fell into the body"));
-        dispatcher.body.resume.countDown();
+                () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()));
     }
 
-    private static void assertTimeoutFailure(HttpResult<String> result, Duration elapsed) {
+    private static String deadlinePassedMessage(Duration deadline) {
+        return "Request timed out: no complete response within the deadline of " + deadline;
+    }
+
+    private static void assertTimeoutFailure(HttpResult<String> result, Duration deadline, Duration elapsed) {
         assertAll("timeout failure",
                 () -> assertFalse(result.isSuccess(), "the stalled exchange fails"),
-                () -> assertTrue(elapsed.compareTo(GIVE_UP_WITHIN) < 0, "gave up after " + elapsed),
-                () -> assertTrue(elapsed.compareTo(DEADLINE) >= 0, "did not give up before the deadline: " + elapsed),
-                () -> assertTrue(result.getErrorMessage().orElseThrow().contains("timed out"),
-                        "the failure names a timeout: " + result.getErrorMessage()),
+                () -> assertTrue(elapsed.compareTo(deadline) >= 0, "did not give up before the deadline: " + elapsed),
+                () -> assertEquals(Optional.of(deadlinePassedMessage(deadline)), result.getErrorMessage(),
+                        "the deadline ended the call, and not the read timeout"),
                 () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()),
                 () -> assertTrue(result.isRetryable(), "a retrying adapter treats it as a lost exchange"),
                 () -> assertInstanceOf(HttpTimeoutException.class, result.getCause().orElseThrow()));
     }
 
     private static String stalledUrl(URIBuilder uriBuilder) {
-        return uriBuilder.addPathSegments("stalled", "body").build().toString();
+        return url(uriBuilder, "body");
+    }
+
+    private static String url(URIBuilder uriBuilder, String path) {
+        return uriBuilder.addPathSegments("stalled", path).build().toString();
+    }
+
+    private static RetryConfig.Builder quickRetry() {
+        return RetryConfig.builder().initialDelay(QUICK_PAUSE).jitter(0.0);
     }
 
     private HttpAdapter<String> adapterFor(String url, int readTimeoutSeconds) {
-        handler = HttpHandler.builder()
+        HttpHandler handler = HttpHandler.builder()
                 .url(url)
                 .readTimeoutSeconds(readTimeoutSeconds)
                 .allowInsecureHttp(true)
                 .build();
+        handlers.add(handler);
         return ETagAwareHttpAdapter.<String>builder()
                 .httpHandler(handler)
                 .responseConverter(new StringResponseConverter())
                 .build();
     }
 
-    /** Answers every GET with headers and a body that stalls. */
+    /** Answers a GET with headers and a body that stalls, or with a 503 below {@link #PATH_UNAVAILABLE}. */
     static final class StalledBodyDispatcher implements ModuleDispatcherElement {
+
+        static final String PATH_UNAVAILABLE = "unavailable";
 
         final StalledBody body = new StalledBody();
 
         @Override
         public Optional<MockResponse> handleGet(@NonNull RecordedRequest request) {
+            if (request.getUrl().encodedPath().endsWith(PATH_UNAVAILABLE)) {
+                return Optional.of(new MockResponse.Builder().code(503).build());
+            }
             return Optional.of(new MockResponse.Builder().code(200).body(body).build());
         }
 
@@ -250,7 +275,7 @@ class HttpAdapterDeadlineTest {
         static final String CONTENT = "resumed";
 
         /** The longest the body stalls when the test never resumes it. */
-        private static final long MAX_STALL_SECONDS = 5;
+        private static final long MAX_STALL_SECONDS = 60;
 
         final CountDownLatch headersSent = new CountDownLatch(1);
         final CountDownLatch resume = new CountDownLatch(1);
@@ -272,84 +297,6 @@ class HttpAdapterDeadlineTest {
             } catch (InterruptedException _) {
                 Thread.currentThread().interrupt();
             }
-        }
-    }
-
-    /**
-     * A server on a plain socket that answers every connection with response headers and no body,
-     * and then reads until the client closes the connection or the wait runs out.
-     */
-    static final class StalledSocketServer implements AutoCloseable {
-
-        private static final int MAX_WAIT_FOR_CLOSE_MILLIS = 4000;
-
-        private static final String HEADERS = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 100\r\n\r\n";
-
-        /** Completes with {@code true} when the first connection was closed by the client. */
-        final CompletableFuture<Boolean> closedByClient = new CompletableFuture<>();
-
-        final AtomicInteger connections = new AtomicInteger();
-
-        private final ServerSocket serverSocket;
-
-        private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
-
-        StalledSocketServer() throws IOException {
-            serverSocket = new ServerSocket(0, 10, InetAddress.getLoopbackAddress());
-            executor.execute(this::acceptConnections);
-        }
-
-        String url() {
-            return "http://127.0.0.1:" + serverSocket.getLocalPort() + "/stalled";
-        }
-
-        private void acceptConnections() {
-            while (!serverSocket.isClosed()) {
-                try {
-                    Socket socket = serverSocket.accept();
-                    connections.incrementAndGet();
-                    executor.execute(() -> serve(socket));
-                } catch (IOException _) {
-                    // The server socket was closed: the test is over.
-                    return;
-                }
-            }
-        }
-
-        private void serve(Socket connection) {
-            try (connection) {
-                connection.setSoTimeout(MAX_WAIT_FOR_CLOSE_MILLIS);
-                InputStream requestStream = connection.getInputStream();
-                readRequestHead(requestStream);
-                connection.getOutputStream().write(HEADERS.getBytes(StandardCharsets.US_ASCII));
-                connection.getOutputStream().flush();
-                closedByClient.complete(requestStream.read() == -1);
-            } catch (IOException _) {
-                // A timeout of the read, or a reset: the client did not close the stream in time.
-                closedByClient.complete(false);
-            }
-        }
-
-        /** Reads up to the empty line that ends the request head of a GET. */
-        private static void readRequestHead(InputStream requestStream) throws IOException {
-            int lineBreaks = 0;
-            while (lineBreaks < 2) {
-                int current = requestStream.read();
-                if (current == -1) {
-                    throw new EOFException("connection closed inside the request head");
-                }
-                if (current == '\n') {
-                    lineBreaks++;
-                } else if (current != '\r') {
-                    lineBreaks = 0;
-                }
-            }
-        }
-
-        @Override
-        public void close() throws IOException {
-            serverSocket.close();
-            executor.shutdownNow();
         }
     }
 

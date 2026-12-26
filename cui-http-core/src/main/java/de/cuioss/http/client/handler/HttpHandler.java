@@ -281,10 +281,19 @@ public final class HttpHandler implements AutoCloseable {
 
     /**
      * The host of an authority and its optional port (RFC 3986, section 3.2): a registered name,
-     * an IPv4 address or a bracketed IP literal, and a port of digits.
+     * an IPv4 address or a bracketed IP literal, and a port of digits. An internationalized name
+     * counts in its ASCII form alone ({@code xn--}): letters of another script are as likely the
+     * start of a password.
      */
     private static final Pattern HOST_AND_PORT = Pattern.compile(
-            "(?:\\[[\\w:.%~-]*]|[\\w.~%!$&'()*+,;=-]+)(?::\\d*)?");
+            "(?:\\[[\\w:.%~-]*]|[\\w.~%!$&'()*+,;=-]+)(?::\\d+)?");
+
+    /**
+     * What may stand in front of the {@code //} of a target that does not start with its scheme for
+     * that {@code //} to open an authority: nothing, or a scheme behind characters no part of a URI
+     * starts with, such as the blank of {@code " https://host/path"}.
+     */
+    private static final Pattern IN_FRONT_OF_AUTHORITY = Pattern.compile("[^\\w@:/]*(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?");
 
     /** Placeholder substituted for each neutralized character. */
     private static final char NEUTRALIZED_CHARACTER_PLACEHOLDER = '?';
@@ -342,6 +351,8 @@ public final class HttpHandler implements AutoCloseable {
         return Collections.unmodifiableSet(set);
     }
 
+    // Excluded from toString, which prints it through targetForMessage instead (uriForToString).
+    @ToString.Exclude
     @Getter
     private final URI uri;
     // Excluded from equals/hashCode: java.net.URL#equals/hashCode perform blocking DNS
@@ -511,11 +522,21 @@ public final class HttpHandler implements AutoCloseable {
      * <a href="#read-timeout">What the read timeout covers</a> for the part of an exchange it bounds.
      *
      * @return A pre-configured {@link HttpRequest.Builder}
+     * @throws IllegalArgumentException if the JDK client cannot send to the URI, because it names no
+     *                                  host or one the client does not accept, such as
+     *                                  {@code my_host}. The message names the URI without query
+     *                                  string, fragment and user information
      */
     public HttpRequest.Builder requestBuilder() {
-        return HttpRequest.newBuilder()
-                .uri(uri)
-                .timeout(Duration.ofSeconds(readTimeoutSeconds));
+        HttpRequest.Builder builder = HttpRequest.newBuilder();
+        try {
+            builder.uri(uri);
+        } catch (IllegalArgumentException _) {
+            // Not kept as the cause: its message quotes the complete URI.
+            throw new IllegalArgumentException("Unsupported URI " + targetForMessage(uri.toString())
+                    + ": it names no host the HTTP client accepts");
+        }
+        return builder.timeout(Duration.ofSeconds(readTimeoutSeconds));
     }
 
     /**
@@ -912,14 +933,19 @@ public final class HttpHandler implements AutoCloseable {
      * <p>
      * {@code Location} is remote-controlled and is not guaranteed to be a syntactically valid URI
      * reference. {@link URI#resolve(String)} answers a malformed one with a raw
-     * {@link IllegalArgumentException}, which is not part of this class's contract, so the parse
-     * failure is converted into the same {@link RedirectNotAllowedException} refusal every other
-     * rejected hop raises: the current URI as {@code from}, no {@code to} (none was ever resolved),
+     * {@link IllegalArgumentException}, which is not part of this class's contract, so the value is
+     * parsed first and the parse failure is converted into the same
+     * {@link RedirectNotAllowedException} refusal every other rejected hop raises: the current URI
+     * as {@code from}, no {@code to} (none was ever resolved),
      * and {@link RedirectPolicy.RedirectRefusal#MALFORMED_LOCATION} as the reason. Behaviour is
      * unchanged in substance — the hop is not taken either way — but the failure is now typed,
      * classifies as the non-retryable {@code CONFIGURATION_ERROR}, and carries the offending value,
      * without its query string, bounded in length and with control characters neutralized via
      * {@link #targetForMessage(String)} before it is embedded in the message.
+     * <p>
+     * The parse failure is not the cause of the refusal: it quotes the complete value, and a stack
+     * trace prints the message of every cause. The message names what the failure adds, the parser's
+     * reason and the index it found it at.
      *
      * @param currentUri the URI the redirect response was received from
      * @param location   the non-blank {@code Location} header value
@@ -928,14 +954,32 @@ public final class HttpHandler implements AutoCloseable {
      */
     private static URI resolveTarget(URI currentUri, String location) {
         try {
-            return currentUri.resolve(location);
-        } catch (IllegalArgumentException e) {
+            return currentUri.resolve(new URI(location));
+        } catch (URISyntaxException e) {
             throw new RedirectNotAllowedException(currentUri, null,
                     RedirectPolicy.RedirectRefusal.MALFORMED_LOCATION,
                     "Refusing to follow redirect from " + targetForMessage(currentUri.toString())
                             + ": malformed Location '" + targetForMessage(location) + "': "
-                            + RedirectPolicy.RedirectRefusal.MALFORMED_LOCATION, e);
+                            + RedirectPolicy.RedirectRefusal.MALFORMED_LOCATION + " (" + reasonOf(e) + ")");
         }
+    }
+
+    /**
+     * What a parse failure of {@link URI} says about the input without quoting it.
+     *
+     * @param failure the parse failure, whose own message holds the complete input
+     * @return the reason of the parser, a fixed text of the JDK, and the index in the input where
+     *         the parser gave one
+     */
+    private static String reasonOf(URISyntaxException failure) {
+        return failure.getIndex() < 0 ? failure.getReason()
+                : failure.getReason() + " at index " + failure.getIndex();
+    }
+
+    /** The {@code uri} of {@code toString}, which a caller may write to a log. */
+    @ToString.Include(name = "uri", rank = 1)
+    private String uriForToString() {
+        return targetForMessage(uri.toString());
     }
 
     /**
@@ -955,6 +999,11 @@ public final class HttpHandler implements AutoCloseable {
      * </ul>
      * The cut never falls between the two halves of a surrogate pair: a supplementary character
      * that would straddle it is left out whole.
+     * <p>
+     * Zero-width characters (U+200B to U+200D, U+2060 and U+FEFF) are not replaced. They neither
+     * break nor reorder a line, and U+200C and U+200D are part of the spelling of some languages and
+     * of composed emoji. They are invisible, though: two values that read alike can differ in them,
+     * so the result is a text to read and not one to compare.
      *
      * <p>
      * Public so that every part of the client that reports the text of a failed exchange uses one
@@ -1027,33 +1076,45 @@ public final class HttpHandler implements AutoCloseable {
      * refusal still returns the complete URIs from its accessors.
      * <p>
      * User information can only be told from the rest inside an authority, which {@code //} opens
-     * right behind the scheme, or at the first slash of a target without a scheme, and which the
-     * next {@code /} ends; a doubled slash further on is part of a path. Where that is not certain
-     * and an {@code @} follows, what stands
-     * before the {@code @} may be a credential, and the target is named only as far as it is
-     * certain:
+     * right behind the scheme or, in a target without one, at its start, and which the next
+     * {@code /} ends; a doubled slash further on is part of a path. A blank or another character in
+     * front of the scheme, which makes the target no URI, does not hide the authority. Where the
+     * authority is not certain and an {@code @} follows, what stands before the {@code @} may be a
+     * credential, and the target is named only as far as it is certain:
      * <ul>
      *   <li>A target with a scheme and no authority - an opaque URI such as
      *       {@code mailto:someone@example.org}, or a URI whose authority lost a slash, such as
      *       {@code https:/user:password@host/path} - is named by its scheme alone where it holds
      *       an {@code @}, its query and fragment included. Without an {@code @}, as in
      *       {@code urn:isbn:0451450523}, it is named as it is.</li>
+     *   <li>A target that neither starts with a scheme nor has an authority is named by what stands
+     *       behind its last {@code @}: {@code host/x} of {@code " https:user:password@host/x"},
+     *       whose leading blank keeps it from having a scheme, and {@code b.example} of the relative
+     *       {@code /path/a@b.example}. Where that {@code @} stands in the query or the fragment,
+     *       nothing of the target is named. Without an {@code @} it is named as it is.</li>
      *   <li>A target whose authority is not certain is named by its opening alone, such as
-     *       {@code https://}, where an {@code @} follows that authority. It is not certain where
-     *       it is empty ({@code http:///user:password@host/path}), where what it holds is no
-     *       host with an optional port of digits - a blank or a control character in it, or the
-     *       start of a password with a {@code /} that was not escaped
-     *       ({@code https://user:pa/ss@host/path}) - and where a {@code ?} or {@code #} ends it
+     *       {@code https://}, where an {@code @} follows that authority, in the query or the
+     *       fragment as well as in the path. It is not certain where it is empty
+     *       ({@code http:///user:password@host/path}), where what it holds is no host with an
+     *       optional port of digits - a blank or a control character in it, a letter outside ASCII,
+     *       which a host has in its {@code xn--} form, or the start of a password with a
+     *       {@code /} that was not escaped
+     *       ({@code https://user:pa/ss@host/path}, {@code https://user:pa/s?s@host/path}) - where
+     *       it holds an {@code @} already, which may be a part of the password as well
+     *       ({@code https://user:p@ss/word@host/path}), and where a {@code ?} or {@code #} ends it
      *       and not a {@code /}, as that of such a password does
      *       ({@code https://user:pa#ss@host/path}).</li>
      * </ul>
-     * What this cannot tell apart stays as it is: {@code https://user:1234/x@host/path}, whose
-     * password would have to hold a {@code /} behind digits alone, reads as host, port and path.
+     * What this cannot tell apart stays as it is. User information that reads as a host, or as a
+     * host and a port, up to a {@code /} that was not escaped is taken for just that: the
+     * {@code user:1234} of {@code https://user:1234/x@host/path}, and the {@code token} of
+     * {@code https://token/x@host/path}. And the name in front of the first colon of a target
+     * without {@code //} is taken for its scheme: the {@code user:} of {@code user:password@host}.
      *
      * @param target the target as text: a URI, or a {@code Location} value that did not parse as one
      * @return the target up to, and not including, its first {@code ?} or {@code #}, without the
-     *         user information of its authority, sanitized; cut down to its scheme or to its
-     *         opening in the two cases above
+     *         user information of its authority, sanitized; cut down to its scheme, to its
+     *         opening or to what follows its last {@code @} in the cases above
      */
     static String targetForMessage(String target) {
         return sanitizeForMessage(withoutCredentialParts(target));
@@ -1065,15 +1126,22 @@ public final class HttpHandler implements AutoCloseable {
         Matcher scheme = SCHEME.matcher(withoutQuery);
         boolean hasScheme = scheme.find();
         int opened = withoutQuery.indexOf("//");
-        // An authority opens right behind the scheme and, in a target without one, at its first
-        // slash. A doubled slash further on is part of a path.
+        // An authority opens right behind the scheme and, in a target without one, at its start. A
+        // doubled slash further on is part of a path.
         boolean opensAuthority = hasScheme ? opened == scheme.end()
-                : opened >= 0 && withoutQuery.indexOf('/') == opened;
+                : opened >= 0 && IN_FRONT_OF_AUTHORITY.matcher(withoutQuery.substring(0, opened)).matches();
         if (opensAuthority) {
             return withoutUserInformation(target, withoutQuery, opened);
         }
         // No authority: nothing tells user information from the rest.
-        return hasScheme && target.indexOf('@') >= 0 ? scheme.group() : withoutQuery;
+        int lastAt = target.lastIndexOf('@');
+        if (lastAt < 0) {
+            return withoutQuery;
+        }
+        if (hasScheme) {
+            return scheme.group();
+        }
+        return lastAt < withoutQuery.length() ? withoutQuery.substring(lastAt + 1) : "";
     }
 
     /**
@@ -1084,19 +1152,21 @@ public final class HttpHandler implements AutoCloseable {
      * @param opened       where the {@code //} of the authority stands
      */
     private static String withoutUserInformation(String target, String withoutQuery, int opened) {
-        // In front of the authority stands the scheme or, where the target has none, text that
-        // is no part of a URI; such text is left out where it holds an @.
-        String opening = withoutQuery.lastIndexOf('@', opened) < 0 ? withoutQuery.substring(0, opened + 2) : "//";
-        int pathStart = withoutQuery.indexOf('/', opened + 2);
-        String authority = withoutQuery.substring(opened + 2, pathStart < 0 ? withoutQuery.length() : pathStart);
+        int authorityStart = opened + 2;
+        String opening = withoutQuery.substring(0, authorityStart);
+        int pathStart = withoutQuery.indexOf('/', authorityStart);
+        int authorityEnd = pathStart < 0 ? withoutQuery.length() : pathStart;
+        String authority = withoutQuery.substring(authorityStart, authorityEnd);
         String host = authority.substring(authority.lastIndexOf('@') + 1);
-        // What stands behind the authority: the path, or the query or fragment that ended it.
-        String behind = pathStart < 0 ? target.substring(withoutQuery.length()) : withoutQuery.substring(pathStart);
-        boolean certain = pathStart >= 0 && HOST_AND_PORT.matcher(host).matches();
-        if (!certain && behind.indexOf('@') >= 0) {
+        // Where user information was found and an @ follows, the @ found may be a part of the password.
+        boolean certain = pathStart >= 0 && host.length() == authority.length()
+                && HOST_AND_PORT.matcher(host).matches();
+        // All of the target behind the authority counts, not its path alone: a password that holds
+        // a / may hold a ? or a # as well.
+        if (!certain && target.indexOf('@', authorityEnd) >= 0) {
             return opening;
         }
-        return opening + host + (pathStart < 0 ? "" : behind);
+        return opening + host + withoutQuery.substring(authorityEnd);
     }
 
     /**
@@ -1620,8 +1690,11 @@ public final class HttpHandler implements AutoCloseable {
             URL verifiedUrl;
             try {
                 verifiedUrl = resolvedUri.toURL();
-            } catch (MalformedURLException | IllegalArgumentException | NullPointerException e) {
-                throw new IllegalStateException("Failed to convert URI to URL: " + targetForMessage(resolvedUri.toString()), e);
+            } catch (MalformedURLException | IllegalArgumentException | NullPointerException _) {
+                // Not kept as the cause: its message quotes what it read as the port, which is the
+                // start of a password where that holds a / that was not escaped.
+                throw new IllegalStateException("Failed to convert URI to URL: " + targetForMessage(resolvedUri.toString())
+                        + (resolvedUri.isAbsolute() ? ": unknown scheme or invalid port" : ": it has no scheme"));
             }
 
             // A null policy restores the same-origin default rather than disabling validation, so a
@@ -1769,7 +1842,7 @@ public final class HttpHandler implements AutoCloseable {
                 try {
                     return url.toURI();
                 } catch (URISyntaxException e) {
-                    throw new IllegalArgumentException("Invalid URL: " + targetForMessage(url.toString()), e);
+                    throw invalidUrl(url.toString(), e);
                 }
             }
 
@@ -1791,16 +1864,44 @@ public final class HttpHandler implements AutoCloseable {
                 }
 
                 try {
-                    return URI.create(urlToUse);
-                } catch (IllegalArgumentException e) {
-                    // The parser's own message quotes the whole string, query and user
-                    // information included, so the message is composed here.
-                    throw new IllegalArgumentException("Invalid URL: " + targetForMessage(urlToUse), e);
+                    return new URI(urlToUse);
+                } catch (URISyntaxException e) {
+                    throw invalidUrl(urlToUse, e);
                 }
             }
 
             // If we get here, no valid URI source was provided
             throw new IllegalArgumentException("URI must not be null or empty.");
+        }
+
+        /**
+         * The rejection of a text that is no URI. The parser's own message quotes the whole text,
+         * query and user information included, so the message is composed here, with the reason and
+         * the index of the parser, and the parse failure is not kept as the cause: a stack trace
+         * prints the message of every cause.
+         */
+        private static IllegalArgumentException invalidUrl(String text, URISyntaxException failure) {
+            return new IllegalArgumentException("Invalid URL: " + targetForMessage(text) + ": " + reasonOf(failure));
+        }
+
+        /**
+         * Describes the state of this builder, without what can hold a credential: a URI is named
+         * as in every message of this class, see {@link HttpHandler#targetForMessage(String)}.
+         *
+         * @return the URI sources and the plain settings of this builder
+         */
+        @Override
+        public String toString() {
+            return "HttpHandler.HttpHandlerBuilder(uri=" + describe(uri) + ", url=" + describe(url)
+                    + ", urlString=" + describe(urlString)
+                    + ", connectionTimeoutSeconds=" + connectionTimeoutSeconds
+                    + ", readTimeoutSeconds=" + readTimeoutSeconds
+                    + ", allowInsecureHttp=" + allowInsecureHttp + ", verifyHostname=" + verifyHostname
+                    + ", redirectPolicy=" + redirectPolicy + ")";
+        }
+
+        private static @Nullable String describe(@Nullable Object source) {
+            return source == null ? null : targetForMessage(source.toString());
         }
     }
 }

@@ -50,6 +50,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static de.cuioss.http.client.adapter.BoundedWait.resultOf;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -188,8 +189,10 @@ class ETagAwareHttpAdapterTest {
     @DisplayName("Requests dispatch against MockWebServer with exact results")
     class RequestDispatch {
 
+        private final EchoDispatcher dispatcher = new EchoDispatcher();
+
         public ModuleDispatcherElement getModuleDispatcher() {
-            return new EchoDispatcher();
+            return dispatcher;
         }
 
         @ParameterizedTest(name = "{0} reaches the origin and yields its response")
@@ -200,10 +203,10 @@ class ETagAwareHttpAdapterTest {
             HttpAdapter<String> adapter = adapterFor(uriBuilder, null);
 
             HttpResult<String> result = switch (method) {
-                case "GET" -> adapter.get().join();
-                case "HEAD" -> adapter.head().join();
-                case "OPTIONS" -> adapter.options().join();
-                default -> adapter.delete().join();
+                case "GET" -> resultOf(adapter.get());
+                case "HEAD" -> resultOf(adapter.head());
+                case "OPTIONS" -> resultOf(adapter.options());
+                default -> resultOf(adapter.delete());
             };
 
             assertAll(method + " against the echo dispatcher",
@@ -227,10 +230,10 @@ class ETagAwareHttpAdapterTest {
             HttpAdapter<String> adapter = adapterFor(uriBuilder, new TestRequestConverter());
 
             HttpResult<String> result = switch (method) {
-                case "POST" -> adapter.post("payload").join();
-                case "PUT" -> adapter.put("payload").join();
-                case "PATCH" -> adapter.patch("payload").join();
-                default -> adapter.delete("payload").join();
+                case "POST" -> resultOf(adapter.post("payload"));
+                case "PUT" -> resultOf(adapter.put("payload"));
+                case "PATCH" -> resultOf(adapter.patch("payload"));
+                default -> resultOf(adapter.delete("payload"));
             };
 
             assertAll(method + " with a body",
@@ -264,7 +267,7 @@ class ETagAwareHttpAdapterTest {
                 }
             };
 
-            HttpResult<String> result = adapter.post(intConverter, 42).join();
+            HttpResult<String> result = resultOf(adapter.post(intConverter, 42));
 
             assertEquals(EchoDispatcher.echoFor("POST", "42"), result.getContent().orElse(null),
                     "The Integer body should reach the origin as the converter serialized it");
@@ -280,9 +283,9 @@ class ETagAwareHttpAdapterTest {
         void callerHeadersShouldReachOrigin(URIBuilder uriBuilder) {
             HttpAdapter<String> adapter = adapterFor(uriBuilder, null);
 
-            adapter.get(Map.of(EchoDispatcher.ECHOED_HEADER, "custom-value")).join();
+            resultOf(adapter.get(Map.of(EchoDispatcher.ECHOED_HEADER, "custom-value")));
 
-            assertEquals("custom-value", EchoDispatcher.lastEchoedHeader(),
+            assertEquals("custom-value", dispatcher.lastEchoedHeader(),
                     "The caller's header should have been sent to the origin");
         }
 
@@ -296,7 +299,7 @@ class ETagAwareHttpAdapterTest {
         void statusCodeOnlyShouldReportStatusWithoutContent(URIBuilder uriBuilder) {
             HttpAdapter<Void> adapter = ETagAwareHttpAdapter.statusCodeOnly(handlerFor(uriBuilder));
 
-            HttpResult<Void> result = adapter.get().join();
+            HttpResult<Void> result = resultOf(adapter.get());
 
             assertAll("statusCodeOnly GET",
                     () -> assertTrue(result.isSuccess(), "The request should succeed"),
@@ -312,17 +315,16 @@ class ETagAwareHttpAdapterTest {
         @DisplayName("clearETagCache should drop the stored validator")
         @ModuleDispatcher
         void clearETagCacheShouldDropTheStoredValidator(URIBuilder uriBuilder) {
-            EchoDispatcher.reset();
             var adapter = ETagAwareHttpAdapter.<String>builder()
                     .httpHandler(handlerFor(uriBuilder))
                     .responseConverter(new TestResponseConverter())
                     .build();
-            adapter.get().join();
+            resultOf(adapter.get());
 
             adapter.clearETagCache();
-            adapter.get().join();
+            resultOf(adapter.get());
 
-            assertEquals("", EchoDispatcher.lastIfNoneMatch(),
+            assertEquals("", dispatcher.lastIfNoneMatch(),
                     "After clearing, the next GET must not revalidate against the dropped entry");
         }
 
@@ -335,16 +337,15 @@ class ETagAwareHttpAdapterTest {
         @DisplayName("Without clearing, the second GET revalidates against the stored validator")
         @ModuleDispatcher
         void secondGetShouldRevalidateWhenCacheIsNotCleared(URIBuilder uriBuilder) {
-            EchoDispatcher.reset();
             var adapter = ETagAwareHttpAdapter.<String>builder()
                     .httpHandler(handlerFor(uriBuilder))
                     .responseConverter(new TestResponseConverter())
                     .build();
-            adapter.get().join();
+            resultOf(adapter.get());
 
-            adapter.get().join();
+            resultOf(adapter.get());
 
-            assertEquals(EchoDispatcher.ETAG, EchoDispatcher.lastIfNoneMatch(),
+            assertEquals(EchoDispatcher.ETAG, dispatcher.lastIfNoneMatch(),
                     "The stored validator should accompany the second GET");
         }
 
@@ -361,7 +362,7 @@ class ETagAwareHttpAdapterTest {
         void getShouldGenerateCacheKey(URIBuilder uriBuilder) {
             var filter = new CountingCacheKeyHeaderFilter();
 
-            cachingAdapterWith(uriBuilder, filter).get(Map.of("Accept", "application/json")).join();
+            resultOf(cachingAdapterWith(uriBuilder, filter).get(Map.of("Accept", "application/json")));
 
             assertTrue(filter.consultations() > 0, "GET reads the cache and must build a key");
         }
@@ -377,7 +378,7 @@ class ETagAwareHttpAdapterTest {
         void headShouldGenerateCacheKey(URIBuilder uriBuilder) {
             var filter = new CountingCacheKeyHeaderFilter();
 
-            cachingAdapterWith(uriBuilder, filter).head(Map.of("Accept", "application/json")).join();
+            resultOf(cachingAdapterWith(uriBuilder, filter).head(Map.of("Accept", "application/json")));
 
             assertTrue(filter.consultations() > 0, "HEAD reads the cache to resolve a 304 and must build a key");
         }
@@ -392,10 +393,10 @@ class ETagAwareHttpAdapterTest {
             var patchFilter = new CountingCacheKeyHeaderFilter();
             var deleteFilter = new CountingCacheKeyHeaderFilter();
 
-            cachingAdapterWith(uriBuilder, postFilter).post((String) null, headers).join();
-            cachingAdapterWith(uriBuilder, putFilter).put((String) null, headers).join();
-            cachingAdapterWith(uriBuilder, patchFilter).patch((String) null, headers).join();
-            cachingAdapterWith(uriBuilder, deleteFilter).delete(headers).join();
+            resultOf(cachingAdapterWith(uriBuilder, postFilter).post((String) null, headers));
+            resultOf(cachingAdapterWith(uriBuilder, putFilter).put((String) null, headers));
+            resultOf(cachingAdapterWith(uriBuilder, patchFilter).patch((String) null, headers));
+            resultOf(cachingAdapterWith(uriBuilder, deleteFilter).delete(headers));
 
             assertAll("Methods that never touch the cache should not build a key",
                     () -> assertEquals(0, postFilter.consultations(), "POST should not build a cache key"),
@@ -416,7 +417,7 @@ class ETagAwareHttpAdapterTest {
                     .etagCachingEnabled(false)
                     .build();
 
-            adapter.get(Map.of("Accept", "application/json")).join();
+            resultOf(adapter.get(Map.of("Accept", "application/json")));
 
             assertEquals(0, filter.consultations(),
                     "A caching-disabled adapter never reads the key, so it should not build one");
@@ -433,7 +434,7 @@ class ETagAwareHttpAdapterTest {
             var requestConverter = new RecordingRequestConverter();
             HttpAdapter<String> adapter = adapterFor(uriBuilder, requestConverter);
 
-            adapter.post("payload").join();
+            resultOf(adapter.post("payload"));
 
             assertAll("A body with a configured converter reaches that converter",
                     () -> assertEquals("payload", requestConverter.lastBody(),
@@ -453,7 +454,7 @@ class ETagAwareHttpAdapterTest {
             var requestConverter = new RecordingRequestConverter();
             HttpAdapter<String> adapter = adapterFor(uriBuilder, requestConverter);
 
-            adapter.post((String) null).join();
+            resultOf(adapter.post((String) null));
 
             assertAll("A null body never reaches the converter",
                     () -> assertNull(requestConverter.lastBody(),
@@ -489,10 +490,6 @@ class ETagAwareHttpAdapterTest {
      * Echoes the request method and the body it received, and records the caller-supplied header and
      * the {@code If-None-Match} each request carried. Echoing is what lets a dispatch assertion be
      * exact: the response body names which method the origin actually saw and what it sent.
-     *
-     * <p>The records are static because the dispatcher resolver serves requests from its own instance
-     * rather than the one the test handed it — the same caveat the other dispatchers in this file
-     * document.</p>
      */
     static final class EchoDispatcher implements ModuleDispatcherElement {
 
@@ -501,24 +498,20 @@ class ETagAwareHttpAdapterTest {
         static final String ETAG = "\"etag-echo\"";
         static final String ECHOED_HEADER = "X-Echo-Me";
 
-        private static final Map<String, String> RECORDS = new ConcurrentHashMap<>();
-
-        static void reset() {
-            RECORDS.clear();
-        }
+        private final Map<String, String> records = new ConcurrentHashMap<>();
 
         static String echoFor(String method, String body) {
             return "%s:%s".formatted(method, body);
         }
 
         /** The caller header the most recent request carried, or the empty string when it carried none. */
-        static String lastEchoedHeader() {
-            return RECORDS.getOrDefault("header", "");
+        String lastEchoedHeader() {
+            return records.getOrDefault("header", "");
         }
 
         /** The {@code If-None-Match} the most recent request carried, or the empty string when none. */
-        static String lastIfNoneMatch() {
-            return RECORDS.getOrDefault("if-none-match", "");
+        String lastIfNoneMatch() {
+            return records.getOrDefault("if-none-match", "");
         }
 
         @Override
@@ -560,8 +553,8 @@ class ETagAwareHttpAdapterTest {
             if (!PATH.equals(request.getUrl().encodedPath())) {
                 return Optional.empty();
             }
-            RECORDS.put("header", Optional.ofNullable(request.getHeaders().get(ECHOED_HEADER)).orElse(""));
-            RECORDS.put("if-none-match", Optional.ofNullable(request.getHeaders().get("If-None-Match")).orElse(""));
+            records.put("header", Optional.ofNullable(request.getHeaders().get(ECHOED_HEADER)).orElse(""));
+            records.put("if-none-match", Optional.ofNullable(request.getHeaders().get("If-None-Match")).orElse(""));
 
             // ByteString.toString() renders a debug form ("[text=42]"), so decode explicitly.
             String body = Optional.ofNullable(request.getBody()).map(ByteString::utf8).orElse("");
@@ -737,8 +730,10 @@ class ETagAwareHttpAdapterTest {
     @DisplayName("Cached fallback is restricted to availability failures")
     class CachedFallbackRestriction {
 
+        private final PrincipalIsolationDispatcher dispatcher = new PrincipalIsolationDispatcher();
+
         public ModuleDispatcherElement getModuleDispatcher() {
-            return new PrincipalIsolationDispatcher();
+            return dispatcher;
         }
 
         /**
@@ -755,17 +750,16 @@ class ETagAwareHttpAdapterTest {
         @DisplayName("A 4xx should surface no cached content or validator")
         @ModuleDispatcher
         void clientErrorShouldNotServeCachedContent(int status, URIBuilder uriBuilder) {
-            PrincipalIsolationDispatcher.reset();
             HttpAdapter<String> adapter = sharedKeyAdapter(uriBuilder);
 
-            HttpResult<String> seeded = adapter.get(PrincipalIsolationDispatcher.PRINCIPAL_A_HEADERS).join();
+            HttpResult<String> seeded = resultOf(adapter.get(PrincipalIsolationDispatcher.PRINCIPAL_A_HEADERS));
             assertAll("Principal A seeds the cache",
                     () -> assertTrue(seeded.isSuccess(), "The seeding GET should succeed"),
                     () -> assertEquals(PrincipalIsolationDispatcher.PRINCIPAL_A_BODY, seeded.getContent().orElse(null),
                             "The seeding GET should return A's representation"));
 
-            PrincipalIsolationDispatcher.failWith(status);
-            HttpResult<String> denied = adapter.get(PrincipalIsolationDispatcher.PRINCIPAL_A_HEADERS).join();
+            dispatcher.failWith(status);
+            HttpResult<String> denied = resultOf(adapter.get(PrincipalIsolationDispatcher.PRINCIPAL_A_HEADERS));
 
             assertAll("Principal A answered with %d".formatted(status),
                     () -> assertFalse(denied.isSuccess(), "A 4xx is a failure"),
@@ -789,14 +783,13 @@ class ETagAwareHttpAdapterTest {
         @DisplayName("A 503 should still serve the cached body to the principal that cached it")
         @ModuleDispatcher
         void serverErrorShouldStillServeCachedContent(URIBuilder uriBuilder) {
-            PrincipalIsolationDispatcher.reset();
             HttpAdapter<String> adapter = sharedKeyAdapter(uriBuilder);
 
-            assertTrue(adapter.get(PrincipalIsolationDispatcher.PRINCIPAL_A_HEADERS).join().isSuccess(),
+            assertTrue(resultOf(adapter.get(PrincipalIsolationDispatcher.PRINCIPAL_A_HEADERS)).isSuccess(),
                     "The seeding GET should succeed");
 
-            PrincipalIsolationDispatcher.failWith(503);
-            HttpResult<String> unavailable = adapter.get(PrincipalIsolationDispatcher.PRINCIPAL_A_HEADERS).join();
+            dispatcher.failWith(503);
+            HttpResult<String> unavailable = resultOf(adapter.get(PrincipalIsolationDispatcher.PRINCIPAL_A_HEADERS));
 
             assertAll("Principal A answered with 503",
                     () -> assertFalse(unavailable.isSuccess(), "A 503 is still a failure"),
@@ -830,10 +823,6 @@ class ETagAwareHttpAdapterTest {
     /**
      * Serves principal A's representation until a failure status is armed, then answers every
      * request with that status and an empty body.
-     *
-     * <p>The armed status is static because the dispatcher resolver serves requests from its own
-     * instance rather than the one the test handed it — the same caveat the redirect dispatchers
-     * document.</p>
      */
     static final class PrincipalIsolationDispatcher implements ModuleDispatcherElement {
 
@@ -844,14 +833,10 @@ class ETagAwareHttpAdapterTest {
         static final String ETAG = "\"etag-principal-a\"";
         static final Map<String, String> PRINCIPAL_A_HEADERS = Map.of("Authorization", "Bearer token-principal-a");
 
-        private static final AtomicInteger ARMED_FAILURE = new AtomicInteger();
+        private final AtomicInteger armedFailure = new AtomicInteger();
 
-        static void reset() {
-            ARMED_FAILURE.set(0);
-        }
-
-        static void failWith(int status) {
-            ARMED_FAILURE.set(status);
+        void failWith(int status) {
+            armedFailure.set(status);
         }
 
         @Override
@@ -859,7 +844,7 @@ class ETagAwareHttpAdapterTest {
             if (!PATH.equals(request.getUrl().encodedPath())) {
                 return Optional.empty();
             }
-            int armed = ARMED_FAILURE.get();
+            int armed = armedFailure.get();
             if (armed != 0) {
                 return Optional.of(new MockResponse(armed, new Headers.Builder().build(), ""));
             }
@@ -892,21 +877,22 @@ class ETagAwareHttpAdapterTest {
     @DisplayName("HEAD revalidates conditionally against its cached entry")
     class ConditionalHead {
 
+        private final HeadRevalidationDispatcher dispatcher = new HeadRevalidationDispatcher();
+
         public ModuleDispatcherElement getModuleDispatcher() {
-            return new HeadRevalidationDispatcher();
+            return dispatcher;
         }
 
         @Test
         @DisplayName("A HEAD holding a cached entry should send If-None-Match")
         @ModuleDispatcher
         void headWithCachedEntryShouldSendIfNoneMatch(URIBuilder uriBuilder) {
-            HeadRevalidationDispatcher.reset();
             HttpAdapter<String> adapter = adapterFor(uriBuilder);
-            assertTrue(adapter.get().join().isSuccess(), "The seeding GET should populate the cache");
+            assertTrue(resultOf(adapter.get()).isSuccess(), "The seeding GET should populate the cache");
 
-            adapter.head().join();
+            resultOf(adapter.head());
 
-            assertEquals(HeadRevalidationDispatcher.ETAG, HeadRevalidationDispatcher.ifNoneMatchSeenOnHead(),
+            assertEquals(HeadRevalidationDispatcher.ETAG, dispatcher.ifNoneMatchSeenOnHead(),
                     "The cached validator must accompany the HEAD that resolved it");
         }
 
@@ -918,11 +904,10 @@ class ETagAwareHttpAdapterTest {
         @DisplayName("A 304 to HEAD should still report status and ETag without a body")
         @ModuleDispatcher
         void head304ShouldStillReportStatusAndETagWithoutBody(URIBuilder uriBuilder) {
-            HeadRevalidationDispatcher.reset();
             HttpAdapter<String> adapter = adapterFor(uriBuilder);
-            assertTrue(adapter.get().join().isSuccess(), "The seeding GET should populate the cache");
+            assertTrue(resultOf(adapter.get()).isSuccess(), "The seeding GET should populate the cache");
 
-            HttpResult<String> revalidated = adapter.head().join();
+            HttpResult<String> revalidated = resultOf(adapter.head());
 
             assertAll("HEAD answered with 304",
                     () -> assertTrue(revalidated.isSuccess(), "A 304 to HEAD is a valid revalidation"),
@@ -956,18 +941,14 @@ class ETagAwareHttpAdapterTest {
         static final String BODY = "{\"id\":1,\"name\":\"head-revalidation\"}";
         static final String ETAG = "\"etag-head-revalidation\"";
 
-        private static final Map<String, String> IF_NONE_MATCH_BY_METHOD = new ConcurrentHashMap<>();
-
-        static void reset() {
-            IF_NONE_MATCH_BY_METHOD.clear();
-        }
+        private final Map<String, String> ifNoneMatchByMethod = new ConcurrentHashMap<>();
 
         /**
          * What the most recent HEAD carried as {@code If-None-Match}, or the empty string when it
          * carried none. Never null, so "no validator sent" is not confused with "no HEAD issued".
          */
-        static String ifNoneMatchSeenOnHead() {
-            return IF_NONE_MATCH_BY_METHOD.getOrDefault("HEAD", "");
+        String ifNoneMatchSeenOnHead() {
+            return ifNoneMatchByMethod.getOrDefault("HEAD", "");
         }
 
         @Override
@@ -985,7 +966,7 @@ class ETagAwareHttpAdapterTest {
                 return Optional.empty();
             }
             String ifNoneMatch = Optional.ofNullable(request.getHeaders().get("If-None-Match")).orElse("");
-            IF_NONE_MATCH_BY_METHOD.put(method, ifNoneMatch);
+            ifNoneMatchByMethod.put(method, ifNoneMatch);
 
             Headers headers = new Headers.Builder()
                     .add("ETag", ETAG)
@@ -1118,26 +1099,27 @@ class ETagAwareHttpAdapterTest {
     @DisplayName("Cache entries expire on the configured TTL")
     class CacheEntryTimeToLive {
 
+        private final PerPrincipalDispatcher dispatcher = new PerPrincipalDispatcher();
+
         public ModuleDispatcherElement getModuleDispatcher() {
-            return new PerPrincipalDispatcher();
+            return dispatcher;
         }
 
         @Test
         @DisplayName("An entry past its TTL should be neither served nor used for revalidation")
         @ModuleDispatcher
         void expiredEntryShouldNotBeServedOrRevalidated(URIBuilder uriBuilder) {
-            PerPrincipalDispatcher.reset();
             HttpAdapter<String> adapter = adapterWithTtl(uriBuilder, Duration.ZERO);
 
-            assertTrue(adapter.get().join().isSuccess(), "The first GET should populate the cache");
+            assertTrue(resultOf(adapter.get()).isSuccess(), "The first GET should populate the cache");
 
-            HttpResult<String> second = adapter.get().join();
+            HttpResult<String> second = resultOf(adapter.get());
 
             assertAll("The entry expired before the second request",
                     () -> assertTrue(second.isSuccess(), "The second GET should succeed"),
                     () -> assertEquals(Optional.of(200), second.getHttpStatus(),
                             "An expired entry cannot be revalidated, so this is a full fetch"),
-                    () -> assertEquals("", PerPrincipalDispatcher.ifNoneMatchSeenForAnonymous(),
+                    () -> assertEquals("", dispatcher.ifNoneMatchSeenForAnonymous(),
                             "An expired entry's validator must not be sent to the origin"));
         }
 
@@ -1145,19 +1127,18 @@ class ETagAwareHttpAdapterTest {
         @DisplayName("An entry inside its TTL should still be revalidated and served")
         @ModuleDispatcher
         void unexpiredEntryShouldStillBeUsed(URIBuilder uriBuilder) {
-            PerPrincipalDispatcher.reset();
             HttpAdapter<String> adapter = adapterWithTtl(uriBuilder, Duration.ofMinutes(5));
 
-            assertTrue(adapter.get().join().isSuccess(), "The first GET should populate the cache");
+            assertTrue(resultOf(adapter.get()).isSuccess(), "The first GET should populate the cache");
 
-            HttpResult<String> second = adapter.get().join();
+            HttpResult<String> second = resultOf(adapter.get());
 
             assertAll("The entry is still inside its TTL",
                     () -> assertTrue(second.isSuccess(), "The second GET should succeed"),
                     () -> assertEquals(Optional.of(304), second.getHttpStatus(),
                             "A live entry should be revalidated rather than re-fetched"),
                     () -> assertEquals(PerPrincipalDispatcher.etagForAnonymous(),
-                            PerPrincipalDispatcher.ifNoneMatchSeenForAnonymous(),
+                            dispatcher.ifNoneMatchSeenForAnonymous(),
                             "The live entry's validator should be offered to the origin"),
                     () -> assertEquals(PerPrincipalDispatcher.bodyForAnonymous(),
                             second.getContent().orElse(null), "The cached body resolves the 304"));
@@ -1207,24 +1188,25 @@ class ETagAwareHttpAdapterTest {
     @DisplayName("Cache entries are bound to the credential material that produced them")
     class PrincipalBinding {
 
+        private final PerPrincipalDispatcher dispatcher = new PerPrincipalDispatcher();
+
         public ModuleDispatcherElement getModuleDispatcher() {
-            return new PerPrincipalDispatcher();
+            return dispatcher;
         }
 
         @Test
         @DisplayName("A second principal should fetch from origin rather than revalidate the first principal's entry")
         @ModuleDispatcher
         void secondPrincipalShouldNotReuseFirstPrincipalsEntry(URIBuilder uriBuilder) {
-            PerPrincipalDispatcher.reset();
             HttpAdapter<String> adapter = tokenRefreshAdapter(uriBuilder);
 
-            HttpResult<String> asA = adapter.get(PerPrincipalDispatcher.headersFor(PerPrincipalDispatcher.TOKEN_A)).join();
+            HttpResult<String> asA = resultOf(adapter.get(PerPrincipalDispatcher.headersFor(PerPrincipalDispatcher.TOKEN_A)));
             assertAll("Principal A populates the cache",
                     () -> assertTrue(asA.isSuccess(), "A's GET should succeed"),
                     () -> assertEquals(PerPrincipalDispatcher.bodyFor(PerPrincipalDispatcher.TOKEN_A),
                             asA.getContent().orElse(null), "A should receive A's representation"));
 
-            HttpResult<String> asB = adapter.get(PerPrincipalDispatcher.headersFor(PerPrincipalDispatcher.TOKEN_B)).join();
+            HttpResult<String> asB = resultOf(adapter.get(PerPrincipalDispatcher.headersFor(PerPrincipalDispatcher.TOKEN_B)));
 
             assertAll("Principal B requests the same URI",
                     () -> assertTrue(asB.isSuccess(), "B's GET should succeed"),
@@ -1232,10 +1214,10 @@ class ETagAwareHttpAdapterTest {
                             "B has no entry of its own, so this is a full origin fetch"),
                     () -> assertEquals(PerPrincipalDispatcher.bodyFor(PerPrincipalDispatcher.TOKEN_B),
                             asB.getContent().orElse(null), "B should receive B's own representation"),
-                    () -> assertEquals("", PerPrincipalDispatcher.ifNoneMatchSeenFor(PerPrincipalDispatcher.TOKEN_B),
+                    () -> assertEquals("", dispatcher.ifNoneMatchSeenFor(PerPrincipalDispatcher.TOKEN_B),
                             "B's request must carry no conditional validator at all"),
                     () -> assertNotEquals(PerPrincipalDispatcher.etagFor(PerPrincipalDispatcher.TOKEN_A),
-                            PerPrincipalDispatcher.ifNoneMatchSeenFor(PerPrincipalDispatcher.TOKEN_B),
+                            dispatcher.ifNoneMatchSeenFor(PerPrincipalDispatcher.TOKEN_B),
                             "A's validator must never appear on B's request"));
         }
 
@@ -1248,20 +1230,19 @@ class ETagAwareHttpAdapterTest {
         @DisplayName("The same principal should still revalidate against its own cached entry")
         @ModuleDispatcher
         void samePrincipalShouldStillHitTheCache(URIBuilder uriBuilder) {
-            PerPrincipalDispatcher.reset();
             HttpAdapter<String> adapter = tokenRefreshAdapter(uriBuilder);
             Map<String, String> headers = PerPrincipalDispatcher.headersFor(PerPrincipalDispatcher.TOKEN_A);
 
-            assertTrue(adapter.get(headers).join().isSuccess(), "The first GET should populate the cache");
+            assertTrue(resultOf(adapter.get(headers)).isSuccess(), "The first GET should populate the cache");
 
-            HttpResult<String> revalidated = adapter.get(headers).join();
+            HttpResult<String> revalidated = resultOf(adapter.get(headers));
 
             assertAll("Principal A repeats its own request",
                     () -> assertTrue(revalidated.isSuccess(), "The revalidation should succeed"),
                     () -> assertEquals(Optional.of(304), revalidated.getHttpStatus(),
                             "A's own entry should still be revalidated, not re-fetched"),
                     () -> assertEquals(PerPrincipalDispatcher.etagFor(PerPrincipalDispatcher.TOKEN_A),
-                            PerPrincipalDispatcher.ifNoneMatchSeenFor(PerPrincipalDispatcher.TOKEN_A),
+                            dispatcher.ifNoneMatchSeenFor(PerPrincipalDispatcher.TOKEN_A),
                             "A's own validator should be sent back to the origin"),
                     () -> assertEquals(PerPrincipalDispatcher.bodyFor(PerPrincipalDispatcher.TOKEN_A),
                             revalidated.getContent().orElse(null), "The cached body resolves the 304"));
@@ -1288,9 +1269,6 @@ class ETagAwareHttpAdapterTest {
      * Serves a per-principal representation and records the {@code If-None-Match} each principal's
      * request carried, so "did this request revalidate, and against whose validator" is observable
      * on the wire rather than inferred from the result.
-     *
-     * <p>The record is static because the dispatcher resolver serves requests from its own instance
-     * rather than the one the test handed it.</p>
      */
     static final class PerPrincipalDispatcher implements ModuleDispatcherElement {
 
@@ -1300,11 +1278,7 @@ class ETagAwareHttpAdapterTest {
         static final String TOKEN_B = "Bearer token-principal-b";
 
         private static final String ANONYMOUS = "anonymous";
-        private static final Map<String, String> IF_NONE_MATCH_BY_PRINCIPAL = new ConcurrentHashMap<>();
-
-        static void reset() {
-            IF_NONE_MATCH_BY_PRINCIPAL.clear();
-        }
+        private final Map<String, String> ifNoneMatchByPrincipal = new ConcurrentHashMap<>();
 
         static Map<String, String> headersFor(String token) {
             return Map.of("Authorization", token);
@@ -1323,12 +1297,12 @@ class ETagAwareHttpAdapterTest {
          * string when it carried none. Never null, so a caller cannot read "no conditional header"
          * as "this principal never requested".
          */
-        static String ifNoneMatchSeenFor(String token) {
-            return IF_NONE_MATCH_BY_PRINCIPAL.getOrDefault(token, "");
+        String ifNoneMatchSeenFor(String token) {
+            return ifNoneMatchByPrincipal.getOrDefault(token, "");
         }
 
         /** The same record for a request that presented no credential at all. */
-        static String ifNoneMatchSeenForAnonymous() {
+        String ifNoneMatchSeenForAnonymous() {
             return ifNoneMatchSeenFor(ANONYMOUS);
         }
 
@@ -1347,7 +1321,7 @@ class ETagAwareHttpAdapterTest {
             }
             String principal = Optional.ofNullable(request.getHeaders().get("Authorization")).orElse(ANONYMOUS);
             String ifNoneMatch = Optional.ofNullable(request.getHeaders().get("If-None-Match")).orElse("");
-            IF_NONE_MATCH_BY_PRINCIPAL.put(principal, ifNoneMatch);
+            ifNoneMatchByPrincipal.put(principal, ifNoneMatch);
 
             String etag = etagFor(principal);
             if (etag.equals(ifNoneMatch)) {

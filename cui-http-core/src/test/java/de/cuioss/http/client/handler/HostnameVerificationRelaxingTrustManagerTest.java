@@ -58,7 +58,7 @@ class HostnameVerificationRelaxingTrustManagerTest {
     @Test
     @DisplayName("Should wrap extended trust managers and pass other entries through unchanged")
     void shouldWrapExtendedTrustManagersOnly() {
-        HeldCertificate anchor = new HeldCertificate.Builder().commonName("anchor").build();
+        HeldCertificate anchor = TestCertificates.validNow().commonName("anchor").build();
         TrustManager extended = platformTrustManager(anchor);
         TrustManager plain = new PlainTrustManager();
 
@@ -271,14 +271,14 @@ class HostnameVerificationRelaxingTrustManagerTest {
     }
 
     private static HeldCertificate certificateAuthority() {
-        return new HeldCertificate.Builder()
+        return TestCertificates.validNow()
                 .certificateAuthority(0)
                 .commonName("cui-http-test-ca")
                 .build();
     }
 
     private static HeldCertificate leafSignedBy(HeldCertificate ca, String hostname) {
-        return new HeldCertificate.Builder()
+        return TestCertificates.validNow()
                 .signedBy(ca)
                 .commonName(hostname)
                 .addSubjectAlternativeName(hostname)

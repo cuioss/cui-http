@@ -50,7 +50,7 @@ class HttpHandlerHostnameVerificationTest {
     @Test
     @DisplayName("Matching-SAN certificate is accepted")
     void shouldAcceptMatchingHostname() throws Exception {
-        HeldCertificate cert = new HeldCertificate.Builder()
+        HeldCertificate cert = TestCertificates.validNow()
                 .commonName("localhost")
                 .addSubjectAlternativeName("localhost")
                 .build();
@@ -75,7 +75,7 @@ class HttpHandlerHostnameVerificationTest {
     @Test
     @DisplayName("Mismatched-SAN certificate is rejected")
     void shouldRejectWrongHostname() throws Exception {
-        HeldCertificate cert = new HeldCertificate.Builder()
+        HeldCertificate cert = TestCertificates.validNow()
                 .commonName("wrong.host.invalid")
                 .addSubjectAlternativeName("wrong.host.invalid")
                 .build();

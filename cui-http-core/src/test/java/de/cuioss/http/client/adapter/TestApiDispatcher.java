@@ -26,6 +26,7 @@ import org.jspecify.annotations.NonNull;
 
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Test dispatcher for HTTP adapter integration tests.
@@ -63,8 +64,8 @@ public class TestApiDispatcher implements ModuleDispatcherElement {
     @Setter
     private String etag = null;
 
-    @Getter
-    private int callCounter = 0;
+    /** Counted on the threads of the server and read on the thread of the test. */
+    private final AtomicInteger callCounter = new AtomicInteger();
 
     @Setter
     private String lastRequestBody = null;
@@ -152,7 +153,7 @@ public class TestApiDispatcher implements ModuleDispatcherElement {
     }
 
     private Optional<MockResponse> handleRequest(RecordedRequest request) {
-        callCounter++;
+        int call = callCounter.incrementAndGet();
 
         // Track If-None-Match and content-negotiation headers
         lastIfNoneMatch = request.getHeaders().get("If-None-Match");
@@ -161,7 +162,7 @@ public class TestApiDispatcher implements ModuleDispatcherElement {
 
         // Special mode: first call succeeds, subsequent calls fail
         if (successThenErrorMode) {
-            if (callCounter == 1) {
+            if (call == 1) {
                 Headers.Builder headersBuilder = new Headers.Builder()
                         .add("Content-Type", "application/json");
                 if (successEtag != null) {
@@ -176,7 +177,7 @@ public class TestApiDispatcher implements ModuleDispatcherElement {
 
         // Special mode: first call fails, subsequent calls succeed
         if (errorThenSuccessMode) {
-            if (callCounter == 1) {
+            if (call == 1) {
                 return Optional.of(new MockResponse(503, new Headers.Builder()
                         .add("Content-Type", "application/json").build(), ""));
             } else {
@@ -196,7 +197,7 @@ public class TestApiDispatcher implements ModuleDispatcherElement {
             if (seedEtag != null) {
                 headersBuilder.add("ETag", seedEtag);
             }
-            if (callCounter == 1) {
+            if (call == 1) {
                 return Optional.of(new MockResponse(200, headersBuilder.build(), seedContent));
             }
             return Optional.of(new MockResponse(304, headersBuilder.build(), ""));
@@ -304,7 +305,7 @@ public class TestApiDispatcher implements ModuleDispatcherElement {
         this.successContent = initialContent;
         this.successEtag = etagValue;
         this.successThenErrorMode = true;
-        this.callCounter = 0;
+        this.callCounter.set(0);
         return this;
     }
 
@@ -317,7 +318,7 @@ public class TestApiDispatcher implements ModuleDispatcherElement {
         this.errorSuccessContent = recoveryContent;
         this.errorSuccessEtag = etagValue;
         this.errorThenSuccessMode = true;
-        this.callCounter = 0;
+        this.callCounter.set(0);
         return this;
     }
 
@@ -339,7 +340,7 @@ public class TestApiDispatcher implements ModuleDispatcherElement {
         this.seedContent = content;
         this.seedEtag = etagValue;
         this.seedThen304Mode = true;
-        this.callCounter = 0;
+        this.callCounter.set(0);
         return this;
     }
 
@@ -362,13 +363,20 @@ public class TestApiDispatcher implements ModuleDispatcherElement {
      * Reset call counter and tracking data.
      */
     public TestApiDispatcher reset() {
-        this.callCounter = 0;
+        this.callCounter.set(0);
         this.lastRequestBody = null;
         this.lastIfNoneMatch = null;
         this.lastAccept = null;
         this.lastContentType = null;
         clearSequenceModes();
         return this;
+    }
+
+    /**
+     * Get the number of requests since the last reset.
+     */
+    public int getCallCounter() {
+        return callCounter.get();
     }
 
     /**

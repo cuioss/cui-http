@@ -100,25 +100,22 @@ public class RedirectNotAllowedException extends RuntimeException {
      */
     public RedirectNotAllowedException(URI from, @Nullable URI to, RedirectRefusal reason) {
         this(from, to, reason, "Refusing to follow redirect from " + HttpHandler.targetForMessage(from.toString())
-                + " to " + (to == null ? "null" : HttpHandler.targetForMessage(to.toString())) + ": " + reason,
-                null);
+                + " to " + (to == null ? "null" : HttpHandler.targetForMessage(to.toString())) + ": " + reason);
     }
 
     /**
-     * Creates a refusal with an explicit message and cause, for a reason whose detail is not carried
-     * by {@code to} — currently only {@link RedirectRefusal#MALFORMED_LOCATION}, whose offending
-     * {@code Location} value never became a {@link URI} and whose underlying parse failure is
-     * retained as the cause.
+     * Creates a refusal with an explicit message, for a reason whose detail is not carried by
+     * {@code to} — currently only {@link RedirectRefusal#MALFORMED_LOCATION}, whose offending
+     * {@code Location} value never became a {@link URI}. The refusal has no cause: the underlying
+     * parse failure quotes the complete value, so the message names its reason and index instead.
      *
      * @param from    the URI the refused redirect response was received from
      * @param to      the refused redirect target, or {@code null} when none could be resolved
      * @param reason  why the hop was refused
      * @param message the detail message
-     * @param cause   the underlying failure, or {@code null} when the refusal has none
      */
-    RedirectNotAllowedException(URI from, @Nullable URI to, RedirectRefusal reason, String message,
-            @Nullable Throwable cause) {
-        super(message, cause);
+    RedirectNotAllowedException(URI from, @Nullable URI to, RedirectRefusal reason, String message) {
+        super(message);
         this.from = from;
         this.to = to;
         this.reason = reason;

@@ -41,7 +41,7 @@ public final class RedirectToTargetDispatcher {
     public static final String PATH_HELD = "held";
 
     /** The longest a held redirect waits when the test never releases it. */
-    private static final long MAX_HOLD_SECONDS = 5;
+    private static final long MAX_HOLD_SECONDS = 60;
 
     private final CountDownLatch heldRequestArrived = new CountDownLatch(1);
 

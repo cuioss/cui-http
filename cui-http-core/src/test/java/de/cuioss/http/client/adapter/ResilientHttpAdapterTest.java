@@ -27,10 +27,10 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -624,31 +624,30 @@ class ResilientHttpAdapterTest {
      * merely detach the caller from a chain that keeps retrying in the background.
      */
     @Test
-    void cancellingDuringBackoffPreventsFurtherAttempts() {
+    void cancellingDuringBackoffPreventsFurtherAttempts() throws Exception {
         AtomicInteger attemptCount = new AtomicInteger(0);
         HttpAdapter<String> alwaysFailing = new MockAdapter<>(attemptCount, Integer.MAX_VALUE,
                 HttpResult.failure("Network timeout", null, HttpErrorCategory.NETWORK_ERROR),
                 HttpResult.success("Should not reach", null, 200));
-
-        RetryConfig config = RetryConfig.builder()
-                .maxAttempts(5)
-                .initialDelay(Duration.ofMillis(150))
-                .multiplier(1.0)
-                .jitter(0.0)
-                .build();
+        // Long enough for the cancellation to come inside it on a slow machine as well.
+        Duration pause = Duration.ofSeconds(3);
+        RetryConfig.Builder retry = RetryConfig.builder().initialDelay(pause).multiplier(1.0).jitter(0.0);
 
         CompletableFuture<HttpResult<String>> controller =
-                ResilientHttpAdapter.wrap(alwaysFailing, config).get();
+                ResilientHttpAdapter.wrap(alwaysFailing, retry.maxAttempts(5).build()).get();
 
         assertEquals(1, attemptCount.get(),
                 "The first attempt completes synchronously, leaving the chain in backoff");
         assertTrue(controller.cancel(true), "The returned future must be cancellable during backoff");
 
-        // Hold past several backoff windows: a cancelled chain must never fire a second attempt.
-        await().during(Duration.ofMillis(600))
-                .atMost(Duration.ofSeconds(5))
-                .untilAsserted(() -> assertEquals(1, attemptCount.get(),
-                        "No attempt may be scheduled after cancellation"));
+        // A chain that starts now and pauses longer retries after the cancelled one would have.
+        // When it has ended, a retry that was not abandoned is due as well.
+        HttpResult<String> later = ResilientHttpAdapter.wrap(alwaysFailing,
+                retry.initialDelay(pause.plusMillis(250)).maxAttempts(2).build()).get()
+                .get(pause.toSeconds() + 10, TimeUnit.SECONDS);
+        assertFalse(later.isSuccess(), "The later chain has used up its attempts");
+        DueAttempts.awaitMade();
+        assertEquals(3, attemptCount.get(), "One attempt of the cancelled chain and two of the later one");
     }
 
     /**

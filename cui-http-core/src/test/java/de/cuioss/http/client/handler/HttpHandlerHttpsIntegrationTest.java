@@ -35,8 +35,6 @@ import javax.net.ssl.SSLContext;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -100,7 +98,7 @@ class HttpHandlerHttpsIntegrationTest {
      * The TLS material both the server and the injected client {@code SSLContext} are built from.
      * <p>
      * Mirrors {@code KeyMaterialUtil.createSelfSignedHandshakeCertificates} — same common name,
-     * same one-day validity window, same RSA key size, held and trusted alike — with one addition:
+     * a one-day validity window, same RSA key size, held and trusted alike — with one addition:
      * {@value RedirectDispatcher#ALLOWLISTED_HOST} is registered as a second subject-alternative
      * name. It parses as an IP literal, so okhttp emits it as an
      * {@code iPAddress} SAN rather than a DNS one, which is what a JDK client checks when it
@@ -111,13 +109,10 @@ class HttpHandlerHttpsIntegrationTest {
      * @return the handshake certificates the MockWebServer fixture runs with
      */
     static HandshakeCertificates getTestProvidedHandshakeCertificates() {
-        Instant notBefore = Instant.now();
-        Instant notAfter = notBefore.plus(1, ChronoUnit.DAYS);
-        HeldCertificate certificate = new HeldCertificate.Builder()
+        HeldCertificate certificate = TestCertificates.validNow()
                 .commonName("MockWebServer")
                 .addSubjectAlternativeName("localhost")
                 .addSubjectAlternativeName(RedirectDispatcher.ALLOWLISTED_HOST)
-                .validityInterval(notBefore.toEpochMilli(), notAfter.toEpochMilli())
                 .rsa2048()
                 .build();
         return new HandshakeCertificates.Builder()

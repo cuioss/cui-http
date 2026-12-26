@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -372,30 +373,27 @@ class RetryConfigTest {
     }
 
     @Test
-    void shouldBeThreadSafe() {
+    void shouldBeThreadSafe() throws Exception {
         // given - config with jitter (uses ThreadLocalRandom)
         RetryConfig config = RetryConfig.defaults();
+        Callable<Duration> thousandDelays = () -> {
+            Duration longest = Duration.ZERO;
+            for (int i = 0; i < 1000; i++) {
+                Duration delay = config.calculateDelay(1);
+                longest = delay.compareTo(longest) > 0 ? delay : longest;
+            }
+            return longest;
+        };
 
-        // when - calculate delays from multiple threads
-        assertDoesNotThrow(() -> {
-            Thread t1 = new Thread(() -> {
-                for (int i = 0; i < 1000; i++) {
-                    config.calculateDelay(1);
-                }
-            });
-            Thread t2 = new Thread(() -> {
-                for (int i = 0; i < 1000; i++) {
-                    config.calculateDelay(1);
-                }
-            });
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            // when - calculate delays from two threads
+            Future<Duration> first = executor.submit(thousandDelays);
+            Future<Duration> second = executor.submit(thousandDelays);
 
-            t1.start();
-            t2.start();
-            t1.join();
-            t2.join();
-        });
-
-        // then - no exceptions should be thrown (thread-safe)
+            // then - get rethrows what a thread threw
+            assertTrue(first.get(10, TimeUnit.SECONDS).isPositive(), "the first thread calculated delays");
+            assertTrue(second.get(10, TimeUnit.SECONDS).isPositive(), "the second thread calculated delays");
+        }
     }
 
     @Test

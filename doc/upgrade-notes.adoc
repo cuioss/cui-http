@@ -31,7 +31,8 @@ Released version before it: 3.3.
 |xref:#u34-failure-text[The text of a failed exchange is bounded and neutralised, and names a target without its query string]
 |code or log analysis that matches the text of HTTP-106, HTTP-107, HTTP-108, HTTP-114, HTTP-115,
 HTTP-116, HTTP-117, HTTP-200, HTTP-201 or of `HttpResult.getErrorMessage()`
-|not possible; the complete text is on `getCause()`
+|not possible; the complete text is on `getCause()`, a `Location` or URL string that is no URI
+excepted
 
 |xref:#u34-cancellation[Cancelling the future of an exchange also cancels a redirect hop]
 |code that cancels a future of `HttpHandler.sendAsync` or of an adapter, or a stage derived from
@@ -400,23 +401,43 @@ the target cut one by one, so HTTP-200 and the failure result name the reason ho
 are; that text can be longer than 256 characters. A target with a scheme and no `//` right behind it,
 such as `mailto:someone@example.org` or `https:/user:password@host/path`, has no authority to take
 the user information out of, and is named by its scheme alone where it holds an `@`. A target
-whose authority is not certain - it is empty, it is no host with an optional port, or a `?` or `#`
-ends it, as the password of `https://user:pa#ss@host/path` does - is named by its opening alone
-(`https://`) where an `@` follows; `doc/LogMessages.adoc` lists the cases. The messages of the
+whose authority is not certain - it is empty, it is no host with an optional port, it holds an `@`
+already, or a `?` or `#` ends it, as the password of `https://user:pa#ss@host/path` does - is named
+by its opening alone (`https://`) where an `@` follows. A target with neither a scheme at its start
+nor an authority is named by what stands behind its last `@`. `doc/LogMessages.adoc` lists the cases. The messages of the
 `IllegalArgumentException` and `IllegalStateException` that `HttpHandler.builder().build()` throws
 for a URI it rejects name that URI in the same way, without query string and user information.
 That includes a URL string that is no URI: its message starts with `Invalid URL:` and no longer is
-the text of the URI parser, which quoted the whole string; the parser's exception is the cause.
+the text of the URI parser, which quoted the whole string. It adds the reason and the index of the
+parser, `Illegal character in authority at index 14`. The same reason and index now end the message
+of a redirect refused because its `Location` is no URI. The message for a URI that is no URL
+ends with `it has no scheme` or `unknown scheme or invalid port`.
+
+These exceptions no longer carry the exception of the parser as their cause, since a stack trace
+prints its message, and with it the complete input: `getCause()` is `null` on the
+`IllegalArgumentException` for a URL that is no URI, on the `IllegalStateException` for a URI that
+is no URL, and on a `RedirectNotAllowedException` with the reason `MALFORMED_LOCATION`.
+`HttpHandler.requestBuilder()` names a URI the JDK client cannot send to, such as one with the host
+`my_host`, in the same way: it still throws an `IllegalArgumentException`, whose message starts with
+`Unsupported URI` and no longer holds the complete URI. HTTP-201 and its failure result repeat it.
+
+`HttpHandler.toString()` prints the URI of the handler without its query string, fragment and user
+information. The `toString()` of its builder does the same, and no longer lists the `SSLContext`
+and the `SecureSSLContextProvider`.
 
 *Who is affected.* Code, alert rules and log analysis that match the complete text of one of these
 records or of `HttpResult.getErrorMessage()`: a text of more than 256 characters, a text with a line
 break, or a query string in a named target. A message of up to 256 characters without control
 characters, without one of the other replaced characters and without a target is unchanged. Code
-that reads the rejected header value from the message of a failed request build.
+that reads the rejected header value from the message of a failed request build. Code that reads
+the cause of one of the three exceptions named above, or the complete URI from the text of a
+handler or a builder.
 
 *What to do.* Match the stable part of the text: the identifier, the HTTP method, the start of the
 message. Read the complete, unchanged exception from `HttpResult.getCause()`, and the complete URIs
-of a refused redirect from `RedirectNotAllowedException.getFrom()` and `getTo()`.
+of a refused redirect from `RedirectNotAllowedException.getFrom()` and `getTo()`. A `Location` that
+is no URI is not kept anywhere; the reason and the index in the message say what is wrong with it.
+The complete URI of a handler is on `HttpHandler.getUri()`.
 
 [#u34-cancellation]
 === Cancelling the future of an exchange also cancels a redirect hop
