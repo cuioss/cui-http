@@ -21,7 +21,9 @@ further gaps to this library, both in the HTTP client packages: a blocking call 
 exchange (findings VS-1, VS-33, CL-2 there), and the adapter logs the text of a failed exchange as it arrived
 (VS-10). They ride the same 3.4 as WS-02 / PLAN-03. PLAN-03 landed on 2026-12-25 (pull request 327); the reading
 of its merged code left two major points that PLAN-04 closes. Done therefore means PLAN-01, PLAN-02 and PLAN-04
-landed as well.
+landed as well. On 2026-12-26 the operator added a closeout before the release: PLAN-05 (client) and PLAN-06
+(security and forwarded) take up the minors of the four landings, because the ledger is not read after it is
+archived. Done therefore means PLAN-05 and PLAN-06 landed too, before 3.4 is cut.
 
 
 ## Queue annotations
@@ -29,7 +31,10 @@ landed as well.
 - Landed and archived: PLAN-01 (pull request 326, `88990dc`, history.md:28-30), PLAN-02 (pull request 336,
   `36b4ac2`; carried QR-035, QR-194, QR-073 and QR-130, history.md:31-33), PLAN-03 (pull request 327,
   `e7f8093`, history.md:34) and PLAN-04 (pull request 333, `162c935`, history.md:35). Each has its record under
-  `landings/`. The queue is empty.
+  `landings/`.
+- PLAN-05 — client closeout: the minors of `landings/PLAN-03.md` and `landings/PLAN-04.md`. Surface is the
+  client packages; shares only the appended `doc/upgrade-notes.adoc` with PLAN-06, so both can run together.
+- PLAN-06 — security and forwarded closeout: the minors of `landings/PLAN-01.md` and `landings/PLAN-02.md`.
 
 ## Decisions
 
@@ -88,6 +93,16 @@ landed as well.
   the API Sheriff epic `quality-report-2026-12` goes out. Decided by the orchestrator, confidence 95.
 - 2026-12-26 — `handle-open`: the Token-Sheriff watch stays armed, its trigger is still the 3.4 release.
   Decided by the orchestrator, confidence 95.
+- 2026-12-26 — Closeout staged on the operator's answer "yes" and their rule that whatever stays in the epic
+  is dropped once it is archived: every minor of the four landing records that names a wrong statement, an
+  unsanitised text or a rule the code does not keep is planned; nothing is left for a later reading. Two plans
+  instead of one, split by surface (PLAN-05 client in WS-02, PLAN-06 security and forwarded in WS-01), because
+  one plan would have carried six deliverables (scope-bloat guard) and the two surfaces are disjoint. Both
+  charters were restored from `workstreams/archive/`. Not planned, on purpose: the streaming body handler
+  that ends the exchange at the headers, the declined review suggestions (a case registry for the databases,
+  a generated ADR index, reflection-derived inventories), and that only `_` and `-` fold in a header name
+  (fixed by the spec of PLAN-02).
+- 2026-12-26 — The 3.4 release now waits for PLAN-05 and PLAN-06; the release watch is changed accordingly.
 
 ## Open Defects
 
@@ -97,10 +112,10 @@ landed as well.
 
 Two entries are live, verbatim from history.md:78-82; the third (history.md:83-84) was retired by `handle-open`, see Decisions.
 
-- PLAN-02 landed on 2026-12-26 (PLAN-01, PLAN-03 and PLAN-04 before it): cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
+- After PLAN-05 and PLAN-06 landed (PLAN-01 to PLAN-04 have): cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
   PLAN-09 is re-grounded and un-parked.
   [keep: owed_outside — PLAN-09 is a plan of the API Sheriff repository; the release and the notice are still owed]
-  [decided 2026-12-26: trigger fired, open until 3.4 is released — see Decisions, `handle-open`]
+  [decided 2026-12-26: armed until PLAN-05 and PLAN-06 landed — see Decisions, closeout]
 - After 3.4 is released: tell Token-Sheriff that the deadline and the sanitised failure text exist, so its
   findings VS-1, VS-33, CL-2 and VS-10 can use them.
   [decided 2026-12-26: stays armed until 3.4 is released — see Decisions, `handle-open`]

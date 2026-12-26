@@ -22,6 +22,7 @@ exchange as it arrived. Closed when PLAN-03 has landed and cui-http 3.4 is relea
 | Plan | Status | Notes |
 |------|--------|-------|
 | PLAN-03-client-deadline-and-log-sanitising | staged | Deadline for one exchange, sanitised failure text in HTTP-114, HTTP-200 and the failure result |
+| PLAN-05-client-closeout | staged | Closeout of the minors of PLAN-03 and PLAN-04: cancellation edge cases, failure text, tests and notes |
 
 ## Sequencing and Surface Notes
 

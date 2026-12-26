@@ -23,6 +23,7 @@ landed and cui-http 3.4 is released to Maven Central.
 |------|--------|-------|
 | PLAN-01-canonical-path-contract | staged | Two-form path result, decoded-input validation, matrix-parameter rejection |
 | PLAN-02-header-and-forwarded-hardening | staged | Header-name folding, header-value pattern stage, unmanaged forwarded family |
+| PLAN-06-security-and-forwarded-closeout | staged | Closeout of the minors of PLAN-01 and PLAN-02: fold null contract, strip recipe for managed names, path contract statements, documents |
 
 ## Sequencing and Surface Notes
 
