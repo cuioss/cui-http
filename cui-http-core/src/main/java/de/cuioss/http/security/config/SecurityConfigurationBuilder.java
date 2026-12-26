@@ -422,11 +422,24 @@ public class SecurityConfigurationBuilder {
      * <p>A Servlet-style container strips everything from the {@code ;} to the end of the segment
      * before it matches the path. A proxy that matches the path as written and a back-end that
      * strips the parameter therefore disagree about the route: {@code /api;x=1/admin} is
-     * {@code /api/admin} to the back-end. Consulted by {@code DecodingStage} for
-     * {@code URL_PATH} only; a {@code ;} in a parameter value is ordinary data and is not
-     * affected. The literal and the encoded spelling receive the same verdict under either
-     * setting. A {@code ..} segment that carries a path parameter ({@code /..;/}) is rejected
-     * whatever this flag is set to.</p>
+     * {@code /api/admin} to the back-end. A {@code ;} in a parameter value is ordinary data
+     * and is not affected. The literal and the encoded spelling receive the same verdict under
+     * either setting. A {@code ..} segment that carries a path parameter ({@code /..;/}) is
+     * rejected whatever this flag is set to.</p>
+     *
+     * <p>Two stages read the flag, both for {@code URL_PATH} only:</p>
+     * <ul>
+     *   <li>{@code PathParameterPolicyStage}, which the URL-path pipeline applies behind its
+     *       stages, rejects a {@code ;} in the decoded path with
+     *       {@code MATRIX_PARAMETER_DETECTED} when the flag is {@code false}.</li>
+     *   <li>{@code PatternMatchingStage} reads it twice. It names the verdict for a {@code ..}
+     *       segment that carries a path parameter: {@code MATRIX_PARAMETER_DETECTED} when the
+     *       flag is {@code false}, {@code PATH_TRAVERSAL_DETECTED} when it is {@code true}. And
+     *       when the flag is {@code true} it compares each segment with the configured
+     *       {@code blockedPathPatterns} without its path parameter as well, so that
+     *       {@code /config/etc;x/settings} is found by the entry {@code etc}.</li>
+     * </ul>
+     * <p>{@code DecodingStage} does not read it.</p>
      *
      * <p>Default: {@code false}, as in {@code defaults()}, {@code strict()} and {@code paranoid()}
      * (ADR-0030); the path is then rejected with {@code MATRIX_PARAMETER_DETECTED}, as Spring

@@ -62,6 +62,12 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("URL path pipeline: decoded form and wire form")
 class URLPathCanonicalPathTest {
 
+    /** U+FDFA, percent-encoded: one code point that NFKC folds to eighteen characters. */
+    private static final String LIGATURE_OF_EIGHTEEN = "%EF%B7%BA";
+
+    /** Fifteen Arabic letters of two octets each and three spaces, each octet as three characters. */
+    private static final int WIRE_LENGTH_OF_ITS_FOLDED_FORM = 15 * 6 + 3 * 3;
+
     private SecurityEventCounter eventCounter;
     private URLPathValidationPipeline pipeline;
 
@@ -250,6 +256,78 @@ class URLPathCanonicalPathTest {
                     () -> assertEquals(UrlSecurityFailureType.PATH_TOO_LONG, exception.getFailureType()),
                     () -> assertEquals(rawPath, exception.getOriginalInput()),
                     () -> assertEquals(1, eventCounter.getCount(UrlSecurityFailureType.PATH_TOO_LONG)));
+        }
+
+        /**
+         * The second input {@code validate} accepts and this method rejects: Unicode
+         * normalisation (NFKC) can make the decoded path longer than the input, and the wire form
+         * of the longer path can exceed the limit the input kept. U+FDFA is one code point, nine
+         * characters on the wire, and folds to eighteen characters whose wire form has
+         * ninety-nine.
+         */
+        @Test
+        @DisplayName("rejects a path whose folded form exceeds the length limit on the wire, under strict()")
+        void shouldRejectAPathWhoseFoldedFormExceedsTheLengthLimitOnTheWire() {
+            int maxPathLength = SecurityConfiguration.strict().maxPathLength();
+            String expanding = "/" + LIGATURE_OF_EIGHTEEN.repeat(maxPathLength / WIRE_LENGTH_OF_ITS_FOLDED_FORM + 1);
+
+            Optional<String> decoded = pipeline.validate(expanding);
+            UrlSecurityException exception = rejection(() -> pipeline.validateWirePath(expanding));
+
+            assertAll(
+                    () -> assertTrue(expanding.length() < maxPathLength / 9, "the input is far within the limit"),
+                    () -> assertTrue(decoded.isPresent(), "validate accepts the input"),
+                    () -> assertEquals(UrlSecurityFailureType.PATH_TOO_LONG, exception.getFailureType()),
+                    () -> assertEquals(expanding, exception.getOriginalInput()),
+                    () -> assertEquals(1, eventCounter.getCount(UrlSecurityFailureType.PATH_TOO_LONG)));
+        }
+
+        @Test
+        @DisplayName("accepts a path whose folded form still fits the length limit on the wire, under strict()")
+        void shouldAcceptAPathWhoseFoldedFormFitsTheLengthLimitOnTheWire() {
+            int maxPathLength = SecurityConfiguration.strict().maxPathLength();
+            String expanding = "/" + LIGATURE_OF_EIGHTEEN.repeat(maxPathLength / WIRE_LENGTH_OF_ITS_FOLDED_FORM);
+
+            CanonicalPath path = pipeline.validateWirePath(expanding).orElseThrow();
+
+            assertAll(
+                    () -> assertEquals(pipeline.validate(expanding).orElseThrow(), path.decoded()),
+                    () -> assertEquals(1 + WIRE_LENGTH_OF_ITS_FOLDED_FORM * (maxPathLength / WIRE_LENGTH_OF_ITS_FOLDED_FORM),
+                            path.wire().length()),
+                    () -> assertEquals(path.decoded(), decodeOnce(path.wire())));
+        }
+
+        /**
+         * An input that bears a scheme is not a path component, and the pipeline does not rewrite
+         * it (ADR-0016): its single-dot and empty segments stay in both forms, where a path loses
+         * them. Its escapes are resolved, and a dot-dot segment is rejected, as in a path.
+         */
+        @Test
+        @DisplayName("returns a scheme-bearing input decoded but not dot-segment-normalised")
+        void shouldNotNormaliseASchemeBearingInput() {
+            CanonicalPath schemeBearing = pipeline.validateWirePath("http://example.com/a%20b/./c//d").orElseThrow();
+            CanonicalPath path = pipeline.validateWirePath("/a%20b/./c//d").orElseThrow();
+            UrlSecurityException exception = rejection(
+                    () -> pipeline.validateWirePath("http://example.com/a/b/../c"));
+
+            assertAll(
+                    () -> assertEquals(new CanonicalPath("http://example.com/a b/./c//d", "http://example.com/a%20b/./c//d"),
+                            schemeBearing),
+                    () -> assertEquals(new CanonicalPath("/a b/c/d", "/a%20b/c/d"), path),
+                    () -> assertEquals(UrlSecurityFailureType.PATH_TRAVERSAL_DETECTED, exception.getFailureType()));
+        }
+
+        /**
+         * The fold rewrites the path that is forwarded: a full-width letter comes back as the
+         * ASCII letter, in both forms. A caller that routes on the decoded form and forwards the
+         * wire form sends the next hop the path it authorised.
+         */
+        @Test
+        @DisplayName("forwards the folded path: a full-width letter comes back as the ASCII letter")
+        void shouldForwardTheFoldedPath() {
+            CanonicalPath path = pipeline.validateWirePath("/%EF%BD%81dmin").orElseThrow();
+
+            assertEquals(new CanonicalPath("/admin", "/admin"), path);
         }
     }
 

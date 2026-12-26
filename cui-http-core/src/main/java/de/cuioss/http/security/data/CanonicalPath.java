@@ -42,6 +42,20 @@ import java.util.Objects;
  * <p>The record is a plain value object. Its constructor checks nothing but {@code null}, so an
  * instance built by hand carries none of these guarantees.</p>
  *
+ * <h3>Scheme-bearing input</h3>
+ * <p>The pipeline validates a path component, and an input that starts with a scheme and
+ * {@code //}, such as {@code http://example.com/a/./b}, is not one. No preset rejects it for its
+ * scheme, and the pipeline does not rewrite it (ADR-0016): its {@code .} segments and doubled
+ * slashes stay, in {@code decoded} and in {@code wire}, so {@code decoded} is then <em>not</em>
+ * dot-segment-normalised. Its escapes are resolved as for a path, and a {@code ..} segment is
+ * rejected as in a path. The three guarantees above hold for it as well. Extract the path of a
+ * URL and pass that; a route or access decision on the decoded form of a scheme-bearing input
+ * is taken on a value whose {@code .} segments a consumer may still resolve.</p>
+ * <pre>
+ * pipeline.validateWirePath("/a/./b").orElseThrow().decoded();                   // "/a/b"
+ * pipeline.validateWirePath("http://example.com/a/./b").orElseThrow().decoded(); // unchanged
+ * </pre>
+ *
  * <h3>Usage Example</h3>
  * <pre>
  * URLPathValidationPipeline pipeline =
@@ -53,7 +67,9 @@ import java.util.Objects;
  * </pre>
  *
  * @param decoded the percent-decoded, dot-segment-normalised path; the form to route and
- *        authorise on, never the form to forward
+ *        authorise on, never the form to forward. For an input that bears a scheme
+ *        ({@code scheme://...}) it is percent-decoded but <em>not</em> dot-segment-normalised:
+ *        see "Scheme-bearing input" above
  * @param wire the form to forward: {@code decoded} with every character that RFC 3986 does not
  *        admit unescaped in a path segment percent-encoded as UTF-8 with upper-case hex digits
  * @since 3.4

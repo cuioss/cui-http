@@ -315,7 +315,9 @@ likewise gated only on their own contents.
 | Whole `/`-delimited path segment, compared against `URL_PATH` only — a parameter value is not a
   path, so segment matching is not applied to `PARAMETER_VALUE`. The pattern's leading and trailing `/` are stripped, so `/etc/` matches an `etc` segment. A pattern
   containing a backslash is matched as a substring instead — its own delimiters already anchor it,
-  and a decoded backslash cannot occur in a legitimate URL path.
+  and a decoded backslash cannot occur in a legitimate URL path. Under a configuration that admits
+  path parameters (`allowPathParameters`), a segment is also compared without its path parameter,
+  so `etc` matches the segment `etc;x`.
 
 | `blockedParameterNames`
 | empty (block-none)
@@ -330,6 +332,14 @@ The matchers are deliberately precise rather than substring-based. `blockedPathP
 whole segment is what keeps `/documents/document.envelope` accepted under a list containing `.env`,
 and the scheme check anchoring on the *whole* value — not on each segment — is what keeps
 `/v1/data:export` and `/api/profile:read` accepted.
+
+A configuration that admits path parameters, as `lenient()` does, returns a `;` inside the path, and
+a Servlet-style back-end strips everything from the `;` to the end of the segment before it matches
+the path: `/config/etc;x/settings` is `/config/etc/settings` to it. The path block-list therefore
+compares each segment a second time without its path parameter, and a list containing `etc` rejects
+`/config/etc;x/settings` as it rejects `/config/etc/settings`. The comparison stays one of whole
+segments: `/config/etcetera;x/settings` and `/config/sketch;etc/settings` are accepted. Where path
+parameters are refused, the path is rejected for the `;` with `MATRIX_PARAMETER_DETECTED`.
 
 The scheme anchor is applied to the value a URL *parser* would read: ASCII TAB, CR and LF are
 removed from anywhere in the value and leading C0 controls and spaces are skipped before the

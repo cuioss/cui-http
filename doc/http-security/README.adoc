@@ -122,7 +122,7 @@ xref:specification/specification.adoc#_validation_stages[the specification]; the
 
 `URLPathValidationPipeline`::
 `LengthValidationStage` → `CharacterValidationStage` → `PatternMatchingStage` → `DecodingStage` → `NormalizationStage` → `PatternMatchingStage`.
-Pattern matching runs xref:specification/specification.adoc#_two_pass_pattern_matching[twice by design] — once on the raw input and once after normalization — so this pipeline performs six stage invocations, not five. Behind them it applies `PathParameterPolicyStage` to the result, so that every detection before it keeps its own verdict.
+Pattern matching runs xref:specification/specification.adoc#_two_pass_pattern_matching[twice by design] — once on the raw input and once after normalization — so this pipeline performs six stage invocations, not five. Behind them it applies `PathParameterPolicyStage` to the result, so that every detection before it keeps its own verdict. The exception is a `..` segment that carries a path parameter (`/..;/`): `PatternMatchingStage` detects it and reports it as `MATRIX_PARAMETER_DETECTED` where the configuration refuses path parameters, and as `PATH_TRAVERSAL_DETECTED` where it admits them.
 
 `URLParameterValidationPipeline` (parameter *values*)::
 `LengthValidationStage` → `CharacterValidationStage` → `DecodingStage` → `NormalizationStage` → `PatternMatchingStage`.
