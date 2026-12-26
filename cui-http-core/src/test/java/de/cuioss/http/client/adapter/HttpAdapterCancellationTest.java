@@ -249,7 +249,7 @@ class HttpAdapterCancellationTest {
         CountingAdapter adapter = new CountingAdapter(adapterFor(url));
         CompletableFuture<Boolean> derived = call.starter.apply(adapter, pausing(LONG_PAUSE).build())
                 .thenApply(HttpResult::isSuccess);
-        AnnouncedRetry.awaitPause();
+        adapter.awaitOutcomeHandled();
 
         assertTrue(derived.cancel(true), DERIVED_REPORTS_CANCELLATION);
 
@@ -259,7 +259,7 @@ class HttpAdapterCancellationTest {
                 .wrap(adapter, pausing(LONG_PAUSE.plusMillis(250)).maxAttempts(2).build()).get()
                 .get(LONG_PAUSE.toSeconds() + SETUP_SECONDS, TimeUnit.SECONDS);
         assertFalse(later.isSuccess(), "the later call has used up its attempts");
-        AnnouncedRetry.awaitDueAttempts();
+        DueAttempts.awaitMade();
         assertEquals(3, adapter.attempts(), "one attempt of the cancelled call and two of the later one");
     }
 

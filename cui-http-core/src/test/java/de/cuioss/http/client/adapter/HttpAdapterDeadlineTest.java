@@ -136,10 +136,10 @@ class HttpAdapterDeadlineTest {
     @ModuleDispatcher
     void deadlineReleasesTheConnection(boolean behindRetryingAdapter, URIBuilder uriBuilder) throws Exception {
         try (StalledBodyServer server = new StalledBodyServer()) {
-            CountingAdapter plain = new CountingAdapter(
-                    adapterFor(server.url(), HttpHandler.DEFAULT_READ_TIMEOUT_SECONDS));
+            HttpAdapter<String> plain = adapterFor(server.url(), HttpHandler.DEFAULT_READ_TIMEOUT_SECONDS);
+            CountingAdapter retried = new CountingAdapter(plain);
             HttpAdapter<String> adapter = behindRetryingAdapter
-                    ? ResilientHttpAdapter.wrap(plain, quickRetry().build())
+                    ? ResilientHttpAdapter.wrap(retried, quickRetry().build())
                     : plain;
             CompletableFuture<HttpResult<String>> exchange = adapter.get();
             assertTrue(server.headersSent().await(WAIT_SECONDS, TimeUnit.SECONDS), HEADERS_HAD_BEEN_SENT);
@@ -159,9 +159,10 @@ class HttpAdapterDeadlineTest {
                     quickRetry().initialDelay(QUICK_PAUSE.plusMillis(250)).maxAttempts(2).build()).get()
                     .get(WAIT_SECONDS, TimeUnit.SECONDS);
             assertFalse(later.isSuccess(), "the later call has used up its attempts");
-            AnnouncedRetry.awaitDueAttempts();
+            DueAttempts.awaitMade();
             assertAll("the call the deadline ended",
-                    () -> assertEquals(1, plain.attempts(), "it made one attempt"),
+                    () -> assertEquals(behindRetryingAdapter ? 1 : 0, retried.attempts(),
+                            "the retrying adapter made one attempt"),
                     () -> assertEquals(1, server.connectionsSoFar(), "it opened one connection"));
         }
     }

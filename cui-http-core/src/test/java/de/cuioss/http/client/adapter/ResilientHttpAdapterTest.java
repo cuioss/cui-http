@@ -646,7 +646,7 @@ class ResilientHttpAdapterTest {
                 retry.initialDelay(pause.plusMillis(250)).maxAttempts(2).build()).get()
                 .get(pause.toSeconds() + 10, TimeUnit.SECONDS);
         assertFalse(later.isSuccess(), "The later chain has used up its attempts");
-        AnnouncedRetry.awaitDueAttempts();
+        DueAttempts.awaitMade();
         assertEquals(3, attemptCount.get(), "One attempt of the cancelled chain and two of the later one");
     }
 

@@ -312,7 +312,7 @@ class ResilientHttpAdapterIntegrationTest {
                     .build());
             CompletableFuture<HttpResult<String>> pending =
                     ResilientHttpAdapter.wrap(baseAdapter, retry.maxAttempts(5).build()).get();
-            AnnouncedRetry.awaitPause();
+            baseAdapter.awaitOutcomeHandled();
 
             assertTrue(pending.cancel(true), "The returned future must be cancellable during the pause");
 
@@ -322,7 +322,7 @@ class ResilientHttpAdapterIntegrationTest {
                     retry.initialDelay(pause.plusMillis(250)).maxAttempts(2).build()).get()
                     .get(pause.toSeconds() + 10, TimeUnit.SECONDS);
             assertFalse(later.isSuccess(), "The later call has used up its attempts");
-            AnnouncedRetry.awaitDueAttempts();
+            DueAttempts.awaitMade();
             assertEquals(3, baseAdapter.attempts(), "One attempt of the cancelled chain and two of the later one");
         }
     }

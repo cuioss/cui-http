@@ -21,17 +21,24 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 /**
- * Counts the GET calls that reach another adapter, which it passes every call on to. It shows the
- * attempts of a retrying adapter in front of it at the moment they are made.
+ * Counts the GET calls that reach another adapter, which it passes every call on to, and tells when
+ * the first of them has been dealt with. It shows both for a retrying adapter in front of it.
  */
 final class CountingAdapter implements HttpAdapter<String> {
 
     private final HttpAdapter<String> delegate;
 
     private final AtomicInteger attempts = new AtomicInteger();
+
+    /** Released when everything that follows on the outcome of the first GET has run. */
+    private final CountDownLatch outcomeHandled = new CountDownLatch(1);
 
     CountingAdapter(HttpAdapter<String> delegate) {
         this.delegate = delegate;
@@ -41,10 +48,35 @@ final class CountingAdapter implements HttpAdapter<String> {
         return attempts.get();
     }
 
+    /**
+     * Waits until the retrying adapter in front has dealt with the outcome of the first GET. After
+     * a failure that is retried its pause has begun then. The record about the retry does not show
+     * that, as it is written before the pause is scheduled, and neither does the server, which
+     * counts a request before it answers.
+     * <p>
+     * To be called by the thread that started the GET, once the retrying adapter has returned.
+     */
+    void awaitOutcomeHandled() throws InterruptedException {
+        assertTrue(outcomeHandled.await(10, TimeUnit.SECONDS), "the first attempt has an outcome");
+    }
+
     @Override
     public CompletableFuture<HttpResult<String>> get(Map<String, String> additionalHeaders) {
         attempts.incrementAndGet();
-        return delegate.get(additionalHeaders);
+        CompletableFuture<HttpResult<String>> call = delegate.get(additionalHeaders);
+        // Completed here and not by the delegate: a completion runs the stages that depend on it
+        // before it returns, or the thread that adds such a stage runs it.
+        CompletableFuture<HttpResult<String>> passedOn = new CompletableFuture<>();
+        passedOn.whenComplete((_, _) -> call.cancel(true));
+        call.whenComplete((result, failure) -> {
+            if (failure == null) {
+                passedOn.complete(result);
+            } else {
+                passedOn.completeExceptionally(failure);
+            }
+            outcomeHandled.countDown();
+        });
+        return passedOn;
     }
 
     @Override
