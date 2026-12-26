@@ -189,6 +189,17 @@ although every step succeeded, and the command after it is then not run: read th
   which files you are about to put in that state before you change them, and remove the note when they are restored:
   after a compaction or a restart nothing else says that the sources are not the ones to commit. A restart that finds
   the note restores those files before anything is committed.
+- When a test stays green although you disabled or changed what it guards, check first that the change alters the
+  behaviour at all, before you call the test too weak: a first change of the retry code had no effect, which cost a run
+  of the tests. A guard whose removal changes nothing a caller can see is named as such in the landing.
+- A test that asserts that something does not happen (no further retry, no second request) waits for a signal that comes
+  after the point where it would have happened, tied to the code under test. A log record is no such signal for what
+  the code does after it: the WARN record of a retry is written before its pause is scheduled, and a test that took it
+  as the proof could pass too early. It cost a commit and another round of builds and checks. To test the signal, put a
+  stall between the two steps, remove the guard and see the test fail.
+- When a "Done when" compares durations, measure the base and the head one after the other, on the same machine under
+  the same load, and not the base at the start of the run and the head at its end: the same build of the same commit
+  took 131 s in the afternoon and 91 s in the evening, so the base had to be measured again.
 - Read why a test fails before the fix: only the assertion the fix is to meet counts, not an error of the test itself (a
   wrong cast, a wrong literal), which is corrected and run again before the fix. This holds for every test a "Done when"
   names, a browser test included.
@@ -290,10 +301,11 @@ although every step succeeded, and the command after it is then not run: read th
    the entry of the kind `review_body` in `ci pr comments`; `ci pr reviews` lists reviewer, state and time only. Answer
    each body finding in a comment on the pull request (`ci pr reply`). Take the landing's `review_body_findings_total`
    from your own count, and say in the landing where the gate's figure differs. A `--disposition` of `review-gate`
-   (`"{reviewer} {section} {id} — {sha|reason}"`) attaches to a finding the gate parsed; for one it did not parse, the
-   comment is the record. The `unresolved` of `ci pr comments` is no count of threads: it counts the review bodies and
-   the comments on the pull request too, and has read 6 with every thread resolved. The open threads are
-   `unresolved_review_threads` of `review-gate`.
+   (`"{reviewer} {section} {id} — {sha|reason}"`) attaches to a finding the gate parsed, and only under the section and
+   the id the gate gave it (`minor minor-1`): run the gate once without a disposition and take both from its list
+   `undisposed`. For a finding it did not parse, the comment is the record. The `unresolved` of `ci pr comments` is no
+   count of threads: it counts the review bodies and the comments on the pull request too, and has read 6 with every
+   thread resolved. The open threads are `unresolved_review_threads` of `review-gate`.
    - After a push, trigger a required reviewer again if its last review predates the head, unless `resolve` marks it
      `review_complete_after_handling` and its review is on record. When you merge on such a review, name in the landing
      the commits no reviewer saw. A spec that asks for the reviews of the final head is stricter and wins: then, unless
