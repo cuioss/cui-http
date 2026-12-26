@@ -371,9 +371,11 @@ class HttpAdapterCancellationTest {
     void deadlineOnDerivedStageEndsTheRequest(Call call) throws Exception {
         try (StalledBodyServer server = new StalledBodyServer()) {
             CompletableFuture<HttpResult<String>> future = call.start.apply(adapterFor(server.url()));
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
+            // The deadline starts once the body is stalling, so a slow start of the request is
+            // not taken for it.
             CompletableFuture<HttpResult<String>> bounded = HttpAdapter.withDeadline(
                     future.thenApply(Function.identity()), STILL_RUNNING_FOR);
-            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
 
             HttpResult<String> result = bounded.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS);
 
