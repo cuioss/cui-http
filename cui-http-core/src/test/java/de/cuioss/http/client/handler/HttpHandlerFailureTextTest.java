@@ -96,9 +96,29 @@ class HttpHandlerFailureTextTest {
             "mailto:someone@example.org,                       mailto:",
             "ftp:/user:secret@api.example.org/data,            ftp:",
             "https:/user:secret@api.example.org/data,          https:",
-            "https:user:secret@api.example.org/da ta?k=secret, https:"})
+            "https:user:secret@api.example.org/da ta?k=secret, https:",
+            "user:se?cret@api.example.org/cb,                  user:",
+            "mailto:joe?cc=a@b.example,                        mailto:",
+            "https:/user:se#cret@api.example.org/data,         https:",
+            "http:///user:secret@api.example.org/data,         http://",
+            "file:///etc/hosts,                                file:///etc/hosts",
+            "https://user:se?cret@api.example.org/data,        https://",
+            "https://user:se#cret@api.example.org/data,        https://",
+            "https://api.example.org?mail=a@b.example,         https://",
+            "https://api.example.org?page=2,                   https://api.example.org",
+            "https:// http:/user:secret@api.example.org/data,  https://",
+            "https://user:pa/ss@api.example.org/data,          https://",
+            "https://api.example.org:8443/mail/a@b.example,    https://api.example.org:8443/mail/a@b.example",
+            "https://[::1]:8443/mail/a@b.example,              https://[::1]:8443/mail/a@b.example",
+            "https://user:pass@[::1]:8443/data,                https://[::1]:8443/data"})
     void targetIsReportedWithoutQueryAndFragment(String target, String expected) {
         assertEquals(expected, HttpHandler.targetForMessage(target));
+    }
+
+    @Test
+    @DisplayName("A target whose authority holds a control character is not reported behind its scheme")
+    void targetWithAControlCharacterInItsAuthorityIsNamedByItsScheme() {
+        assertEquals("https://", HttpHandler.targetForMessage("https://ht\ttp:/user:secret@api.example.org/data"));
     }
 
     @Test
@@ -212,6 +232,13 @@ class HttpHandlerFailureTextTest {
                         "Invalid URL: user:"),
                 rejected("cleartext URI whose authority is missing a slash", () -> HttpHandler.builder()
                         .url("http:/user:" + OWN_SECRET + "@api.example.org/data"), " http:; "),
+                rejected("cleartext URI without an authority whose password holds a question mark",
+                        () -> HttpHandler.builder().url("http:user:se?" + OWN_SECRET + "@api.example.org/data"),
+                        " http:; "),
+                rejected("cleartext URI with an empty authority", () -> HttpHandler.builder()
+                        .url("http:///user:" + OWN_SECRET + "@api.example.org/data"), " http://; "),
+                rejected("URL string with a blank in front", () -> HttpHandler.builder()
+                        .url(" http:/user:" + OWN_SECRET + "@api.example.org/data"), "Invalid URL: https://"),
                 rejected("host and port without a scheme that are no URI", () -> HttpHandler.builder()
                                 .url("api.example.org:8443/da ta?api_key=" + OWN_SECRET),
                         "Invalid URL: https://api.example.org:8443/da ta"));

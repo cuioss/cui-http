@@ -323,6 +323,39 @@ class URLPathCanonicalPathTest {
         }
 
         /**
+         * Which preset rejects an input for its scheme: a scheme of the protocol handlers under
+         * the two presets that fail on a suspicious pattern, and {@code http} under none.
+         */
+        @ParameterizedTest(name = "{0}: http passes, file is rejected: {1}")
+        @CsvSource({
+            "strict,   true",
+            "paranoid, true",
+            "defaults, false",
+            "lenient,  false"})
+        @DisplayName("rejects a protocol-handler scheme under the presets that fail on a suspicious pattern")
+        void shouldRejectAProtocolHandlerSchemeWhereThePresetFailsOnSuspiciousPatterns(String preset,
+                boolean rejectsProtocolHandler) {
+            SecurityConfiguration configuration = switch (preset) {
+                case "strict" -> SecurityConfiguration.strict();
+                case "paranoid" -> SecurityConfiguration.paranoid();
+                case "defaults" -> SecurityConfiguration.defaults();
+                default -> SecurityConfiguration.lenient();
+            };
+            URLPathValidationPipeline underPreset = new URLPathValidationPipeline(configuration,
+                    new SecurityEventCounter());
+
+            assertEquals(new CanonicalPath("http://example.com/a/./b", "http://example.com/a/./b"),
+                    underPreset.validateWirePath("http://example.com/a/./b").orElseThrow());
+            if (rejectsProtocolHandler) {
+                assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED,
+                        rejection(() -> underPreset.validateWirePath("file://host/a")).getFailureType());
+            } else {
+                assertEquals(new CanonicalPath("file://host/a", "file://host/a"),
+                        underPreset.validateWirePath("file://host/a").orElseThrow());
+            }
+        }
+
+        /**
          * The fold rewrites the path that is forwarded: a full-width letter comes back as the
          * ASCII letter, in both forms. A caller that routes on the decoded form and forwards the
          * wire form sends the next hop the path it authorised.

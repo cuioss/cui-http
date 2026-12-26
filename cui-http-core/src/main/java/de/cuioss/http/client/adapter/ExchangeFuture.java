@@ -77,13 +77,17 @@ final class ExchangeFuture<T> extends CompletableFuture<T> {
         // call: a stage that was ended before has given the call up or left it running already.
         // This stage first: cancelling the call completes its dependents, and a stage the call
         // completed before its own cancellation would not report itself as cancelled.
-        boolean endedThisStage = completeExceptionally(new CancellationException());
+        if (isDone() || !completeExceptionally(new CancellationException())) {
+            // Done before, or ended by another thread at this moment: the answer of the JDK for a
+            // finished stage, and nothing reaches the call.
+            return super.cancel(mayInterruptIfRunning);
+        }
         // Empty once the call is done. It can still name this future, when this is the future of
         // the call and another thread is completing it: there is nothing left to cancel then.
         CompletableFuture<?> pending = call.get();
-        if (endedThisStage && mayInterruptIfRunning && pending != null && pending != this) {
+        if (mayInterruptIfRunning && pending != null && pending != this) {
             pending.cancel(true);
         }
-        return endedThisStage || isCancelled();
+        return true;
     }
 }

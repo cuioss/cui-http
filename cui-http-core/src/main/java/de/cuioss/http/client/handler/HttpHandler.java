@@ -276,17 +276,15 @@ public final class HttpHandler implements AutoCloseable {
     /** The query string and the fragment of a target: everything from its first {@code ?} or {@code #}. */
     private static final Pattern QUERY_OR_FRAGMENT = Pattern.compile("[?#].*", Pattern.DOTALL);
 
-    /**
-     * The user information of a target's authority: what stands between the {@code //} that opens
-     * the authority and the last {@code @} before the path begins. Group 1 is the part to keep.
-     */
-    private static final Pattern USER_INFORMATION = Pattern.compile("^([^/]*//)[^/]*@");
+    /** The scheme of a target and its colon. */
+    private static final Pattern SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:");
 
     /**
-     * The scheme of a target that names no authority: a scheme and its colon with no {@code //}
-     * behind them, as in {@code mailto:someone@example.org} and in {@code https:/host/path}.
+     * The host of an authority and its optional port (RFC 3986, section 3.2): a registered name,
+     * an IPv4 address or a bracketed IP literal, and a port of digits.
      */
-    private static final Pattern SCHEME_WITHOUT_AUTHORITY = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:(?!//)");
+    private static final Pattern HOST_AND_PORT = Pattern.compile(
+            "(?:\\[[0-9A-Za-z:.%_~-]*]|[A-Za-z0-9._~%!$&'()*+,;=-]+)(?::[0-9]*)?");
 
     /** Placeholder substituted for each neutralized character. */
     private static final char NEUTRALIZED_CHARACTER_PLACEHOLDER = '?';
@@ -748,15 +746,19 @@ public final class HttpHandler implements AutoCloseable {
             // left it running already.
             // This stage first: cancelling the exchange completes its dependents, and a stage the
             // exchange completed before its own cancellation would not report itself as cancelled.
-            boolean endedThisStage = completeExceptionally(new CancellationException());
+            if (isDone() || !completeExceptionally(new CancellationException())) {
+                // Done before, or ended by another thread at this moment: the answer of the JDK
+                // for a finished stage, and nothing reaches the exchange.
+                return super.cancel(mayInterruptIfRunning);
+            }
             // Empty once the exchange is done. It can still name this future, when this is the
             // future of the exchange and another thread is completing it: nothing is left to
             // cancel then.
             CompletableFuture<?> running = exchange.get();
-            if (endedThisStage && mayInterruptIfRunning && running != null && running != this) {
+            if (mayInterruptIfRunning && running != null && running != this) {
                 running.cancel(true);
             }
-            return endedThisStage || isCancelled();
+            return true;
         }
     }
 
@@ -1024,25 +1026,57 @@ public final class HttpHandler implements AutoCloseable {
      * port and path are enough to tell which hop a message is about. The exception that reports a
      * refusal still returns the complete URIs from its accessors.
      * <p>
-     * User information can only be told from the rest inside an authority, which {@code //} opens.
-     * A target with a scheme and no {@code //} behind it has none: an opaque URI such as
-     * {@code mailto:someone@example.org}, and a URI whose authority lost a slash, such as
-     * {@code https:/user:password@host/path}. Where such a target holds an {@code @}, what stands
-     * before it may be a credential, so the target is named by its scheme alone. Without an
-     * {@code @}, as in {@code urn:isbn:0451450523}, it is named as it is.
+     * User information can only be told from the rest inside an authority, which {@code //} opens
+     * and the next {@code /} ends. Where that is not certain and an {@code @} follows, what stands
+     * before the {@code @} may be a credential, and the target is named only as far as it is
+     * certain:
+     * <ul>
+     *   <li>A target with a scheme and no authority - an opaque URI such as
+     *       {@code mailto:someone@example.org}, or a URI whose authority lost a slash, such as
+     *       {@code https:/user:password@host/path} - is named by its scheme alone where it holds
+     *       an {@code @}, its query and fragment included. Without an {@code @}, as in
+     *       {@code urn:isbn:0451450523}, it is named as it is.</li>
+     *   <li>A target whose authority is not certain is named by its opening alone, such as
+     *       {@code https://}, where an {@code @} follows that authority. It is not certain where
+     *       it is empty ({@code http:///user:password@host/path}), where what it holds is no
+     *       host with an optional port of digits - a blank or a control character in it, or the
+     *       start of a password with a {@code /} that was not escaped
+     *       ({@code https://user:pa/ss@host/path}) - and where a {@code ?} or {@code #} ends it
+     *       and not a {@code /}, as that of such a password does
+     *       ({@code https://user:pa#ss@host/path}).</li>
+     * </ul>
+     * What this cannot tell apart stays as it is: {@code https://user:1234/x@host/path}, whose
+     * password would have to hold a {@code /} behind digits alone, reads as host, port and path.
      *
      * @param target the target as text: a URI, or a {@code Location} value that did not parse as one
      * @return the target up to, and not including, its first {@code ?} or {@code #}, without the
-     *         user information of its authority, sanitized; the scheme and its colon alone for a
-     *         target without an authority that holds an {@code @}
+     *         user information of its authority, sanitized; cut down to its scheme or to its
+     *         opening in the two cases above
      */
     static String targetForMessage(String target) {
+        return sanitizeForMessage(withoutCredentialParts(target));
+    }
+
+    /** What {@link #targetForMessage(String)} keeps of a target, before it is sanitized. */
+    private static String withoutCredentialParts(String target) {
         String withoutQuery = QUERY_OR_FRAGMENT.matcher(target).replaceFirst("");
-        Matcher schemeWithoutAuthority = SCHEME_WITHOUT_AUTHORITY.matcher(withoutQuery);
-        if (schemeWithoutAuthority.find() && withoutQuery.indexOf('@') >= 0) {
-            return sanitizeForMessage(schemeWithoutAuthority.group());
+        int opened = withoutQuery.indexOf("//");
+        if (opened < 0 || withoutQuery.indexOf('/') < opened) {
+            // No authority: nothing tells user information from the rest.
+            Matcher scheme = SCHEME.matcher(withoutQuery);
+            return scheme.find() && target.indexOf('@') >= 0 ? scheme.group() : withoutQuery;
         }
-        return sanitizeForMessage(USER_INFORMATION.matcher(withoutQuery).replaceFirst("$1"));
+        String opening = withoutQuery.substring(0, opened + 2);
+        int pathStart = withoutQuery.indexOf('/', opened + 2);
+        String authority = withoutQuery.substring(opened + 2, pathStart < 0 ? withoutQuery.length() : pathStart);
+        String host = authority.substring(authority.lastIndexOf('@') + 1);
+        // What stands behind the authority: the path, or the query or fragment that ended it.
+        String behind = pathStart < 0 ? target.substring(withoutQuery.length()) : withoutQuery.substring(pathStart);
+        boolean certain = pathStart >= 0 && HOST_AND_PORT.matcher(host).matches();
+        if (!certain && behind.indexOf('@') >= 0) {
+            return opening;
+        }
+        return opening + host + (pathStart < 0 ? "" : behind);
     }
 
     /**

@@ -399,12 +399,14 @@ The adapter reports the message of a refused redirect as the handler composed it
 the target cut one by one, so HTTP-200 and the failure result name the reason however long the two
 are; that text can be longer than 256 characters. A target with a scheme and no `//` behind it,
 such as `mailto:someone@example.org` or `https:/user:password@host/path`, has no authority to take
-the user information out of, and is named by its scheme alone where it holds an `@`. The messages
-of the `IllegalArgumentException`
-and `IllegalStateException` that `HttpHandler.builder().build()` throws for a URI it rejects name
-that URI in the same way, without query string and user information. That includes a URL string
-that is no URI: its message starts with `Invalid URL:` and no longer is the text of the URI
-parser, which quoted the whole string; the parser's exception is the cause.
+the user information out of, and is named by its scheme alone where it holds an `@`. A target
+whose authority is not certain - it is empty, it is no host with an optional port, or a `?` or `#`
+ends it, as the password of `https://user:pa#ss@host/path` does - is named by its opening alone
+(`https://`) where an `@` follows; `doc/LogMessages.adoc` lists the cases. The messages of the
+`IllegalArgumentException` and `IllegalStateException` that `HttpHandler.builder().build()` throws
+for a URI it rejects name that URI in the same way, without query string and user information.
+That includes a URL string that is no URI: its message starts with `Invalid URL:` and no longer is
+the text of the URI parser, which quoted the whole string; the parser's exception is the cause.
 
 *Who is affected.* Code, alert rules and log analysis that match the complete text of one of these
 records or of `HttpResult.getErrorMessage()`: a text of more than 256 characters, a text with a line

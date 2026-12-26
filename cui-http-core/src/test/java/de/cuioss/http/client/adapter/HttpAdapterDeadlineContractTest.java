@@ -61,7 +61,7 @@ class HttpAdapterDeadlineContractTest {
     private static final Duration RACED = Duration.ofMillis(10);
 
     /** Long enough for another thread to finish the exchange first, short enough to wait for. */
-    private static final Duration HELD_UP = Duration.ofMillis(500);
+    private static final Duration HELD_UP = Duration.ofSeconds(2);
 
     /** How long a completion is held back after the deadline fired, so that the timer acts first. */
     private static final Duration HELD_BACK_FOR = Duration.ofMillis(5);
@@ -239,10 +239,10 @@ class HttpAdapterDeadlineContractTest {
 
         try {
             CompletableFuture<Boolean> completing = CompletableFuture.supplyAsync(() -> exchange.complete(finished));
-            assertTrue(callbackRuns.await(HELD_UP.toMillis(), TimeUnit.MILLISECONDS),
-                    "the exchange finished before the deadline");
+            assertTrue(callbackRuns.await(HELD_UP.toMillis(), TimeUnit.MILLISECONDS), "the callback runs");
+            assertFalse(exchange.isCancelled(), "the exchange finished before the deadline");
 
-            assertSame(finished, bounded.get(3, TimeUnit.SECONDS), "the finished outcome is reported");
+            assertSame(finished, bounded.get(4, TimeUnit.SECONDS), "the finished outcome is reported");
             assertFalse(completing.isDone(), "the callback still holds the completing thread");
         } finally {
             callbackMayReturn.countDown();

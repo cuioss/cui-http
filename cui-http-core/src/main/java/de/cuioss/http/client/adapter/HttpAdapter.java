@@ -576,7 +576,8 @@ public interface HttpAdapter<T> {
      *
      * <p>A timeout failure is not a statement about the server: the request may have arrived and
      * taken effect. And after a timeout, what is chained to the returned future runs on the thread
-     * on which the JDK fires its timers; keep it short, or chain it with an {@code *Async} method.
+     * on which the JDK fires its timers, as it does for an outcome that arrives just as the
+     * deadline passes; keep it short, or chain it with an {@code *Async} method.
      *
      * @param <T>      Response body type
      * @param exchange the future of a call of this interface, such as {@code adapter.get()};

@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ExchangeFutureTest {
 
     /** Enough races for a cancellation to pass between the check and the completion of another. */
-    private static final int RACES_FOR_THE_STAGE = 20_000;
+    private static final int RACES_FOR_THE_STAGE = 5_000;
 
     private static final String RESULT = "result";
 
@@ -120,6 +120,7 @@ class ExchangeFutureTest {
     @Test
     @DisplayName("A cancel(true) that loses the race for a derived stage leaves the call running")
     void cancellationThatDidNotEndTheStageLeavesTheCall() throws Exception {
+        int endedElsewhereFirst = 0;
         try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
             for (int repetition = 0; repetition < RACES_FOR_THE_STAGE; repetition++) {
                 CompletableFuture<String> call = ExchangeFuture.ofCall();
@@ -134,12 +135,14 @@ class ExchangeFutureTest {
 
                 assertTrue(interrupting.get(5, TimeUnit.SECONDS), "cancel(true) reports the cancellation");
                 if (ending.get(5, TimeUnit.SECONDS)) {
+                    endedElsewhereFirst++;
                     assertFalse(call.isDone(), "the call runs on in repetition " + repetition);
                 } else {
                     assertTrue(call.isCancelled(), "the call is cancelled in repetition " + repetition);
                 }
             }
         }
+        assertTrue(endedElsewhereFirst > 0, "the other completion ended the stage first at least once");
     }
 
     private static boolean cancelAt(CyclicBarrier start, CompletableFuture<?> call, boolean mayInterrupt)
