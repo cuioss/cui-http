@@ -138,10 +138,11 @@ sanitised in the same way:
 
 * The query string and the fragment are left out: the target ends before its first `?` or `#`.
 * The user information of the authority (`user:password@`) is left out.
-* A target with a scheme and no `//` behind it has no authority to take the user information out
-  of: an opaque URI such as `mailto:someone@example.org`, and a URI whose authority lost a slash,
-  such as `https:/user:password@host/path`. Where such a target holds an `@`, its query and
-  fragment included, it is named by its scheme alone (`mailto:`, `https:`); without an `@`, as
+* A target with a scheme and no `//` right behind it has no authority to take the user
+  information out of, also where a `//` stands further on, in its path: an opaque URI such as
+  `mailto:someone@example.org`, and a URI whose authority lost a slash, such as
+  `https:/user:password@host/path`. Where such a target holds an `@`, its query and fragment
+  included, it is named by its scheme alone (`mailto:`, `https:`); without an `@`, as
   `urn:isbn:0451450523`, it is named as it is.
 * A target whose authority is not certain is named by its opening alone (`https://`) where an `@`
   follows that authority. The authority is not certain where it is empty

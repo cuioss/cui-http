@@ -1027,7 +1027,9 @@ public final class HttpHandler implements AutoCloseable {
      * refusal still returns the complete URIs from its accessors.
      * <p>
      * User information can only be told from the rest inside an authority, which {@code //} opens
-     * and the next {@code /} ends. Where that is not certain and an {@code @} follows, what stands
+     * right behind the scheme, or at the first slash of a target without a scheme, and which the
+     * next {@code /} ends; a doubled slash further on is part of a path. Where that is not certain
+     * and an {@code @} follows, what stands
      * before the {@code @} may be a credential, and the target is named only as far as it is
      * certain:
      * <ul>
@@ -1060,13 +1062,31 @@ public final class HttpHandler implements AutoCloseable {
     /** What {@link #targetForMessage(String)} keeps of a target, before it is sanitized. */
     private static String withoutCredentialParts(String target) {
         String withoutQuery = QUERY_OR_FRAGMENT.matcher(target).replaceFirst("");
+        Matcher scheme = SCHEME.matcher(withoutQuery);
+        boolean hasScheme = scheme.find();
         int opened = withoutQuery.indexOf("//");
-        if (opened < 0 || withoutQuery.indexOf('/') < opened) {
-            // No authority: nothing tells user information from the rest.
-            Matcher scheme = SCHEME.matcher(withoutQuery);
-            return scheme.find() && target.indexOf('@') >= 0 ? scheme.group() : withoutQuery;
+        // An authority opens right behind the scheme and, in a target without one, at its first
+        // slash. A doubled slash further on is part of a path.
+        boolean opensAuthority = hasScheme ? opened == scheme.end()
+                : opened >= 0 && withoutQuery.indexOf('/') == opened;
+        if (opensAuthority) {
+            return withoutUserInformation(target, withoutQuery, opened);
         }
-        String opening = withoutQuery.substring(0, opened + 2);
+        // No authority: nothing tells user information from the rest.
+        return hasScheme && target.indexOf('@') >= 0 ? scheme.group() : withoutQuery;
+    }
+
+    /**
+     * What is kept of a target with an authority.
+     *
+     * @param target       the target
+     * @param withoutQuery the target up to its first {@code ?} or {@code #}
+     * @param opened       where the {@code //} of the authority stands
+     */
+    private static String withoutUserInformation(String target, String withoutQuery, int opened) {
+        // In front of the authority stands the scheme or, where the target has none, text that
+        // is no part of a URI; such text is left out where it holds an @.
+        String opening = withoutQuery.lastIndexOf('@', opened) < 0 ? withoutQuery.substring(0, opened + 2) : "//";
         int pathStart = withoutQuery.indexOf('/', opened + 2);
         String authority = withoutQuery.substring(opened + 2, pathStart < 0 ? withoutQuery.length() : pathStart);
         String host = authority.substring(authority.lastIndexOf('@') + 1);

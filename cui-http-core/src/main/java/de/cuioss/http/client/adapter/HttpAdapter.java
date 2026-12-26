@@ -579,6 +579,11 @@ public interface HttpAdapter<T> {
      * on which the JDK fires its timers, as it does for an outcome that arrives just as the
      * deadline passes; keep it short, or chain it with an {@code *Async} method.
      *
+     * <p>The same thread ends the exchange when the deadline passes, and that runs what the caller
+     * chained to the exchange itself before it reports the timeout. A callback on the exchange
+     * that blocks therefore delays the timeout failure for as long as it blocks; chain such a
+     * callback with an {@code *Async} method as well.
+     *
      * @param <T>      Response body type
      * @param exchange the future of a call of this interface, such as {@code adapter.get()};
      *                 cancelled when the deadline passes or the returned future is cancelled

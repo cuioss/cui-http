@@ -97,6 +97,10 @@ class HttpHandlerFailureTextTest {
             "ftp:/user:secret@api.example.org/data,            ftp:",
             "https:/user:secret@api.example.org/data,          https:",
             "https:user:secret@api.example.org/da ta?k=secret, https:",
+            "https:user:secret@api.example.org//da ta,         https:",
+            "x-app:user:secret@api.example.org//cb,            x-app:",
+            "' https:user:secret@api.example.org//cb',         //cb",
+            "urn:example:a//b,                                 urn:example:a//b",
             "user:se?cret@api.example.org/cb,                  user:",
             "mailto:joe?cc=a@b.example,                        mailto:",
             "https:/user:se#cret@api.example.org/data,         https:",
@@ -235,6 +239,9 @@ class HttpHandlerFailureTextTest {
                 rejected("cleartext URI without an authority whose password holds a question mark",
                         () -> HttpHandler.builder().url("http:user:se?" + OWN_SECRET + "@api.example.org/data"),
                         " http:; "),
+                rejected("URL string without an authority and with a doubled slash in its path",
+                        () -> HttpHandler.builder().url("https:user:" + OWN_SECRET + "@api.example.org//da ta"),
+                        "Invalid URL: https:"),
                 rejected("cleartext URI with an empty authority", () -> HttpHandler.builder()
                         .url("http:///user:" + OWN_SECRET + "@api.example.org/data"), " http://; "),
                 rejected("URL string with a blank in front", () -> HttpHandler.builder()

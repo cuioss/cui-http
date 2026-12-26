@@ -326,24 +326,16 @@ class URLPathCanonicalPathTest {
          * Which preset rejects an input for its scheme: a scheme of the protocol handlers under
          * the two presets that fail on a suspicious pattern, and {@code http} under none.
          */
-        @ParameterizedTest(name = "{0}: http passes, file is rejected: {1}")
-        @CsvSource({
-                "strict,   true",
-                "paranoid, true",
-                "defaults, false",
-                "lenient,  false"})
+        @ParameterizedTest(name = "{0}: http passes, file is rejected: {2}")
+        @MethodSource("presetsWithTheirAnswerToAProtocolHandler")
         @DisplayName("rejects a protocol-handler scheme under the presets that fail on a suspicious pattern")
         void shouldRejectAProtocolHandlerSchemeWhereThePresetFailsOnSuspiciousPatterns(String preset,
-                boolean rejectsProtocolHandler) {
-            SecurityConfiguration configuration = switch (preset) {
-                case "strict" -> SecurityConfiguration.strict();
-                case "paranoid" -> SecurityConfiguration.paranoid();
-                case "defaults" -> SecurityConfiguration.defaults();
-                default -> SecurityConfiguration.lenient();
-            };
+                SecurityConfiguration configuration, boolean rejectsProtocolHandler) {
             URLPathValidationPipeline underPreset = new URLPathValidationPipeline(configuration,
                     new SecurityEventCounter());
 
+            assertEquals(rejectsProtocolHandler, configuration.failOnSuspiciousPatterns(),
+                    "the setting of " + preset + "()");
             assertEquals(new CanonicalPath("http://example.com/a/./b", "http://example.com/a/./b"),
                     underPreset.validateWirePath("http://example.com/a/./b").orElseThrow());
             if (rejectsProtocolHandler) {
@@ -353,6 +345,19 @@ class URLPathCanonicalPathTest {
                 assertEquals(new CanonicalPath("file://host/a", "file://host/a"),
                         underPreset.validateWirePath("file://host/a").orElseThrow());
             }
+        }
+
+        /**
+         * The four presets, each with the answer its Javadoc and that of {@link CanonicalPath}
+         * state for a protocol-handler scheme. The answers are written out and not read from
+         * the configuration: they are what the documents promise.
+         */
+        static Stream<Arguments> presetsWithTheirAnswerToAProtocolHandler() {
+            return Stream.of(
+                    Arguments.of("strict", SecurityConfiguration.strict(), true),
+                    Arguments.of("paranoid", SecurityConfiguration.paranoid(), true),
+                    Arguments.of("defaults", SecurityConfiguration.defaults(), false),
+                    Arguments.of("lenient", SecurityConfiguration.lenient(), false));
         }
 
         /**

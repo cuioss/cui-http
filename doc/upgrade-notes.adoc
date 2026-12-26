@@ -397,7 +397,7 @@ HTTP-115, HTTP-116 and HTTP-117. Before, the message of a refused redirect named
 source and target, bounded to 256 characters each, and the other records named the complete URI.
 The adapter reports the message of a refused redirect as the handler composed it, the source and
 the target cut one by one, so HTTP-200 and the failure result name the reason however long the two
-are; that text can be longer than 256 characters. A target with a scheme and no `//` behind it,
+are; that text can be longer than 256 characters. A target with a scheme and no `//` right behind it,
 such as `mailto:someone@example.org` or `https:/user:password@host/path`, has no authority to take
 the user information out of, and is named by its scheme alone where it holds an `@`. A target
 whose authority is not certain - it is empty, it is no host with an optional port, or a `?` or `#`
