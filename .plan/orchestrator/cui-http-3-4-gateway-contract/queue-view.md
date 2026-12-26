@@ -4,7 +4,7 @@
 
 ## START HERE
 
-**Resume anchor**: 2026-12-26: PLAN-01 to PLAN-06 LANDED and archived. PLAN-07 (ping answers UNKNOWN for a host the JDK refuses, a limit for the blocking test calls, two passages of the upgrade notes) is STAGED, not emitted. No Open Defect, no open question. The ledger is unlanded since pull request 341. NEXT: /plan-orchestrator land, then next emits PLAN-07. After PLAN-07 landed: analyze, land; the operator dismisses code-scanning alerts 98 and 103 and cuts 3.4 with the release skill; tell the API Sheriff epic quality-report-2026-12 to un-park its PLAN-09, tell Token-Sheriff, then close the epic.
+**Resume anchor**: 2026-12-27: PLAN-01 to PLAN-06 LANDED and archived. PLAN-07 (ping answers UNKNOWN for a host the JDK refuses, a limit for the blocking test calls, two passages of the upgrade notes) is EMITTED, row still staged until the operator confirms it runs: /land-spec .plan/orchestrator/cui-http-3-4-gateway-contract/plans/PLAN-07-ping-unknown.md. The ledger is landed up to pull request 344 (d9e6cbc), main holds the current spec. No Open Defect, no open question. NEXT: on the operator's word, transition PLAN-07 to running; when its landing message arrives, analyze, then land. After PLAN-07 landed: the operator dismisses code-scanning alerts 98 and 103 and cuts 3.4 with the release skill; tell the API Sheriff epic quality-report-2026-12 to un-park its PLAN-09, tell Token-Sheriff, then close the epic.
 **Phase**: orchestrating
 **Archived**: 6 rows in queue/archive/, 6 files in plans/archive/ and 1 charters in workstreams/archive/
 **Queue** (staged, in order):
