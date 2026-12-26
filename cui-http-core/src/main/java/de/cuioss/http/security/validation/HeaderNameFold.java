@@ -127,22 +127,27 @@ public final class HeaderNameFold {
      * @param incomingName the header name a request carries, must not be {@code null}
      * @return {@code true} when {@code incomingName} folds to the same form as a managed name
      *         and differs from every such managed name in more than letter case
-     * @throws NullPointerException if an argument or a managed name is {@code null}
+     * @throws NullPointerException if an argument or a managed name is {@code null}, wherever in
+     *         {@code managedNames} that name stands and whatever {@code incomingName} is
      */
     public static boolean isOtherSpellingOfAny(Collection<String> managedNames, String incomingName) {
         Objects.requireNonNull(managedNames, "managedNames must not be null");
         Objects.requireNonNull(incomingName, "incomingName must not be null");
         boolean otherSpelling = false;
+        boolean managedItself = false;
+        // Every managed name is read, also once the answer is known: whether a collection with a
+        // null in it is rejected must not depend on where the null stands.
         for (String managed : managedNames) {
             Objects.requireNonNull(managed, "managedNames must not contain null");
             if (sameFolded(managed, incomingName)) {
                 if (sameIgnoringAsciiCase(managed, incomingName)) {
-                    return false;
+                    managedItself = true;
+                } else {
+                    otherSpelling = true;
                 }
-                otherSpelling = true;
             }
         }
-        return otherSpelling;
+        return otherSpelling && !managedItself;
     }
 
     /** Both names are known to have the same length and the same folded form. */
