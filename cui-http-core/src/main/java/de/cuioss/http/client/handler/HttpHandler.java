@@ -1023,43 +1023,6 @@ public final class HttpHandler implements AutoCloseable {
     }
 
     /**
-     * Prepares the URI a handler is being built for, for an exception message or a log record:
-     * {@link #targetForMessage(String)}, which takes the query and the user information of an
-     * authority out. An opaque URI has no authority to tell user information from. One that
-     * holds an {@code @}, such as {@code user:secret@host/path} read as a URI of the scheme
-     * {@code user}, may be an authority with a credential whose scheme was left out, so it is
-     * named by its scheme alone; any other, such as {@code urn:isbn:0451450523}, is named as it
-     * is.
-     *
-     * @param uri the URI a builder resolved
-     * @return the text to name the URI by
-     */
-    /**
-     * Prepares a URL string that did not parse as a URI for an exception message, by the rule of
-     * {@link #uriForMessage(URI)} read off the text: a string whose scheme is not followed by
-     * {@code //} has no authority to take user information out of, so one that holds an
-     * {@code @} is named by its scheme alone.
-     *
-     * @param url the URL string, with its scheme
-     * @return the text to name the URL by
-     */
-    private static String unparsedUrlForMessage(String url) {
-        int schemeEnd = url.indexOf(':');
-        boolean opaque = schemeEnd >= 0 && !url.startsWith("//", schemeEnd + 1);
-        if (opaque && url.indexOf('@') >= 0) {
-            return sanitizeForMessage(url.substring(0, schemeEnd + 1));
-        }
-        return targetForMessage(url);
-    }
-
-    private static String uriForMessage(URI uri) {
-        if (uri.isOpaque() && uri.getRawSchemeSpecificPart().indexOf('@') >= 0) {
-            return sanitizeForMessage(uri.getScheme() + ":");
-        }
-        return targetForMessage(uri.toString());
-    }
-
-    /**
      * Rebuilds {@code request} for the next hop, applying the RFC 9110 method-and-body rules and the
      * policy's credential-forwarding verdict.
      * <p>
@@ -1763,5 +1726,41 @@ public final class HttpHandler implements AutoCloseable {
             throw new IllegalArgumentException("URI must not be null or empty.");
         }
 
+        /**
+         * Prepares the URI a handler is being built for, for an exception message or a log
+         * record: {@link HttpHandler#targetForMessage(String)}, which takes the query and the
+         * user information of an authority out. An opaque URI has no authority to tell user
+         * information from. One that holds an {@code @}, such as {@code user:secret@host/path}
+         * read as a URI of the scheme {@code user}, may be an authority with a credential whose
+         * scheme was left out, so it is named by its scheme alone; any other, such as
+         * {@code urn:isbn:0451450523}, is named as it is.
+         *
+         * @param uri the URI a builder resolved
+         * @return the text to name the URI by
+         */
+        private static String uriForMessage(URI uri) {
+            if (uri.isOpaque() && uri.getRawSchemeSpecificPart().indexOf('@') >= 0) {
+                return sanitizeForMessage(uri.getScheme() + ":");
+            }
+            return targetForMessage(uri.toString());
+        }
+
+        /**
+         * Prepares a URL string that did not parse as a URI for an exception message, by the
+         * rule of {@link #uriForMessage(URI)} read off the text: a string whose scheme is not
+         * followed by {@code //} has no authority to take user information out of, so one that
+         * holds an {@code @} is named by its scheme alone.
+         *
+         * @param url the URL string, with its scheme
+         * @return the text to name the URL by
+         */
+        private static String unparsedUrlForMessage(String url) {
+            int schemeEnd = url.indexOf(':');
+            boolean opaque = schemeEnd >= 0 && !url.startsWith("//", schemeEnd + 1);
+            if (opaque && url.indexOf('@') >= 0) {
+                return sanitizeForMessage(url.substring(0, schemeEnd + 1));
+            }
+            return targetForMessage(url);
+        }
     }
 }
