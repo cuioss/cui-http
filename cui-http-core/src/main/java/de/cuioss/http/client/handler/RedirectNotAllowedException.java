@@ -36,7 +36,9 @@ import java.net.URI;
  * try {
  *     HttpResponse&lt;String&gt; response = handler.send(request, bodyHandler);
  * } catch (RedirectNotAllowedException e) {
- *     LOGGER.warn("Refused redirect %s -&gt; %s (%s)", e.getFrom(), e.getTo(), e.getReason());
+ *     // The message names both URIs without query string and user information, each bounded,
+ *     // and the reason; getFrom() and getTo() are the complete URIs and are not for a log.
+ *     LOGGER.debug("Redirect refused (%s): %s", e.getReason(), e.getMessage());
  * }
  * </pre>
  *
@@ -85,7 +87,10 @@ public class RedirectNotAllowedException extends RuntimeException {
      * remote-controlled target that only passed the origin/allowlist check on its host, not on its
      * path or query. Both therefore lose their query string and fragment, are bounded in length and
      * have their control characters replaced before they reach a message a downstream caller (e.g.
-     * {@code ETagAwareHttpAdapter}'s {@code .exceptionally()} handler) may log or surface.
+     * {@code ETagAwareHttpAdapter}'s {@code .exceptionally()} handler) may log or surface. Each is
+     * bounded by itself, so the reason at the end of the message is kept however long they are;
+     * the adapter relies on that and reports the message of this exception without cutting it
+     * again.
      *
      * @param from   the URI the refused redirect response was received from
      * @param to     the refused redirect target, or {@code null} for

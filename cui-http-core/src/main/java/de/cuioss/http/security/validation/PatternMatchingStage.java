@@ -24,6 +24,7 @@ import de.cuioss.http.security.exceptions.UrlSecurityException;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -605,6 +606,17 @@ ValidationType validationType) implements HttpSecurityValidator {
      * leading and trailing {@code /} stripped, so {@code /etc/} rejects
      * {@code /config/etc/settings} but not {@code /api/sketches}.</p>
      *
+     * <p><strong>A segment is also compared without its path parameter</strong> where the
+     * configuration admits path parameters ({@code allowPathParameters}, ADR-0030). A
+     * Servlet-style container strips everything from the {@code ;} to the end of the segment
+     * before it matches the path, so {@code /config/etc;x/settings} is
+     * {@code /config/etc/settings} to it, and {@code /etc/} rejects both. The comparison stays
+     * one of whole segments: {@code /config/etcetera;x/settings} and
+     * {@code /config/sketch;etc/settings} name no blocked segment. The segment as written is
+     * compared as before, so a pattern that itself holds a {@code ;} keeps its meaning. Where the
+     * configuration refuses path parameters, the path is rejected for the {@code ;} by
+     * {@code PathParameterPolicyStage}, and this check leaves that verdict its own type.</p>
+     *
      * <p>A backslash-bearing pattern is matched as a <em>substring</em> instead, because such a
      * pattern is already delimiter-anchored by its own spelling. This is not a weaker rule applied
      * for convenience: {@code CharacterValidationStage} rejects only a <em>raw</em> backslash in the
@@ -625,7 +637,10 @@ ValidationType validationType) implements HttpSecurityValidator {
             return;
         }
         Set<String> patterns = config.caseSensitiveComparison() ? configured : toLowercaseSet(configured);
-        Set<String> segments = Arrays.stream(testValue.split("/")).collect(Collectors.toSet());
+        Set<String> segments = Arrays.stream(testValue.split("/")).collect(Collectors.toCollection(HashSet::new));
+        if (config.allowPathParameters()) {
+            segments.addAll(segments.stream().map(PatternMatchingStage::withoutPathParameter).toList());
+        }
         for (String pattern : patterns) {
             String segment = stripSurroundingSlashes(pattern);
             boolean matched = pattern.indexOf('\\') >= 0
@@ -640,6 +655,18 @@ ValidationType validationType) implements HttpSecurityValidator {
                         .build();
             }
         }
+    }
+
+    /**
+     * The segment as a consumer that strips path parameters reads it: everything from the first
+     * {@code ;} to the end of the segment is left out, so {@code etc;x} is {@code etc}.
+     *
+     * @param segment One segment of the tested path
+     * @return The segment without its path parameters; the segment itself if it carries none
+     */
+    private static String withoutPathParameter(String segment) {
+        int parameterStart = segment.indexOf(';');
+        return parameterStart < 0 ? segment : segment.substring(0, parameterStart);
     }
 
     /**

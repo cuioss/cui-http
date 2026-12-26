@@ -27,13 +27,20 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.Optional;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
@@ -170,6 +177,26 @@ class HttpHandlerCancellationTest {
         }
     }
 
+    @ParameterizedTest(name = "cancel(true) on a derived stage that is cancelled already leaves the request, and a sibling stage receives the response ({0})")
+    @EnumSource(Derivation.class)
+    void cancellingCancelledDerivedStageLeavesTheRequest(Derivation derivation) throws Exception {
+        try (StalledBodyServer server = new StalledBodyServer()) {
+            CompletableFuture<HttpResponse<String>> exchange = sendAsync(server.url());
+            CompletableFuture<HttpResponse<String>> derived = derivation.derive.apply(exchange);
+            CompletableFuture<String> sibling = exchange.thenApply(HttpResponse::body);
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
+            assertTrue(derived.cancel(false), DERIVED_REPORTS_CANCELLATION);
+
+            boolean cancelledAgain = derived.cancel(true);
+
+            assertTrue(cancelledAgain, "a cancelled stage answers a further cancellation with true");
+            assertFalse(exchange.isDone(), "the exchange runs on");
+            server.completeBody();
+            assertEquals(StalledBodyServer.BODY, sibling.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                    "the sibling stage receives the response");
+        }
+    }
+
     @Test
     @DisplayName("cancel(true) on a derived stage that outlives the exchange cancels that stage alone")
     void cancellingDerivedStageAfterTheExchangeHasEnded() throws Exception {
@@ -272,16 +299,182 @@ class HttpHandlerCancellationTest {
         }
     }
 
+    /**
+     * The second of the two alone: the first hop has delivered its redirect response, so no
+     * cancellation can reach it any more, and the exchange ends while the handler works out the
+     * next hop. The request the test hands in ends the exchange when the handler reads its URI
+     * for that hop. What keeps the redirect from being followed is then only that an exchange
+     * that has ended issues no further hop.
+     */
+    @ParameterizedTest(name = "An exchange that ends while the redirect response is processed follows no redirect ({0})")
+    @EnumSource(value = Completion.class, names = {"CANCEL_WITH_INTERRUPT", "CANCEL_WITHOUT_INTERRUPT", "COMPLETE",
+            "COMPLETE_EXCEPTIONALLY"})
+    @ModuleDispatcher
+    void endingWhileTheRedirectResponseIsProcessedFollowsNoRedirect(Completion completion, URIBuilder uriBuilder)
+            throws Exception {
+        ProxySelector systemSelector = ProxySelector.getDefault();
+        RecordingProxySelector asked = new RecordingProxySelector(systemSelector);
+        ProxySelector.setDefault(asked);
+        try (StalledBodyServer target = new StalledBodyServer()) {
+            dispatcher.redirectTo(target.url());
+            String start = redirectingUrl(uriBuilder, RedirectToTargetDispatcher.PATH_HELD);
+            HttpHandler redirecting = handlerFor(start);
+            EndingRequest request = new EndingRequest(redirecting.requestBuilder().GET().build());
+            CompletableFuture<HttpResponse<String>> exchange = redirecting.sendAsync(request,
+                    HttpResponse.BodyHandlers.ofString());
+            assertTrue(dispatcher.heldRequestArrived().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                    "the first hop is waiting for its response");
+
+            request.endOnNextRead(() -> completion.end.accept(exchange));
+            dispatcher.releaseHeld();
+
+            assertTrue(request.ended.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                    "the handler read the request for the next hop, and the exchange ended there");
+            await().during(STILL_RUNNING_FOR).atMost(Duration.ofSeconds(2))
+                    .until(() -> target.connections() == 0);
+            assertEquals(List.of(URI.create(start)), asked.uris(), "the client started the first hop alone");
+        } finally {
+            ProxySelector.setDefault(systemSelector);
+        }
+    }
+
+    /**
+     * The counterpart: an exchange that runs on follows the redirect, and the proxy selector the
+     * test above reads is asked once for every hop the client starts.
+     */
+    @Test
+    @DisplayName("An exchange that runs on follows the redirect, and the client is asked for both hops")
+    @ModuleDispatcher
+    void runningExchangeFollowsTheRedirect(URIBuilder uriBuilder) throws Exception {
+        ProxySelector systemSelector = ProxySelector.getDefault();
+        RecordingProxySelector asked = new RecordingProxySelector(systemSelector);
+        ProxySelector.setDefault(asked);
+        try (StalledBodyServer target = new StalledBodyServer()) {
+            dispatcher.redirectTo(target.url());
+            String start = redirectingUrl(uriBuilder, RedirectToTargetDispatcher.PATH_AT_ONCE);
+            HttpHandler redirecting = handlerFor(start);
+            EndingRequest request = new EndingRequest(redirecting.requestBuilder().GET().build());
+
+            CompletableFuture<HttpResponse<String>> exchange = redirecting.sendAsync(request,
+                    HttpResponse.BodyHandlers.ofString());
+
+            assertTrue(target.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), REDIRECT_WAS_FOLLOWED);
+            assertAll("followed redirect",
+                    () -> assertFalse(exchange.isDone(), "the exchange runs on"),
+                    () -> assertEquals(List.of(URI.create(start), URI.create(target.url())), asked.uris(),
+                            "the client started both hops"));
+        } finally {
+            ProxySelector.setDefault(systemSelector);
+        }
+    }
+
+    /**
+     * A request that hands every question on to the one it wraps, and runs a hook the first time
+     * its URI is read after the hook was set. The JDK client reads a request while {@code sendAsync}
+     * is being called; the handler reads it again when it builds the next hop of a redirect.
+     */
+    private static final class EndingRequest extends HttpRequest {
+
+        private final HttpRequest delegate;
+
+        private final AtomicReference<@Nullable Runnable> onNextRead = new AtomicReference<>();
+
+        /** Released when the hook has run. */
+        private final CountDownLatch ended = new CountDownLatch(1);
+
+        EndingRequest(HttpRequest delegate) {
+            this.delegate = delegate;
+        }
+
+        void endOnNextRead(Runnable hook) {
+            onNextRead.set(hook);
+        }
+
+        @Override
+        public URI uri() {
+            Runnable hook = onNextRead.getAndSet(null);
+            if (hook != null) {
+                hook.run();
+                ended.countDown();
+            }
+            return delegate.uri();
+        }
+
+        @Override
+        public Optional<BodyPublisher> bodyPublisher() {
+            return delegate.bodyPublisher();
+        }
+
+        @Override
+        public String method() {
+            return delegate.method();
+        }
+
+        @Override
+        public Optional<Duration> timeout() {
+            return delegate.timeout();
+        }
+
+        @Override
+        public boolean expectContinue() {
+            return delegate.expectContinue();
+        }
+
+        @Override
+        public Optional<HttpClient.Version> version() {
+            return delegate.version();
+        }
+
+        @Override
+        public HttpHeaders headers() {
+            return delegate.headers();
+        }
+    }
+
+    /** Records every URI the JDK client asks a proxy for, which it does once for each request it starts. */
+    private static final class RecordingProxySelector extends ProxySelector {
+
+        private final ProxySelector delegate;
+
+        private final List<URI> uris = new CopyOnWriteArrayList<>();
+
+        RecordingProxySelector(ProxySelector delegate) {
+            this.delegate = delegate;
+        }
+
+        List<URI> uris() {
+            return List.copyOf(uris);
+        }
+
+        @Override
+        public List<Proxy> select(URI uri) {
+            uris.add(uri);
+            return delegate.select(uri);
+        }
+
+        @Override
+        public void connectFailed(URI uri, SocketAddress address, IOException failure) {
+            delegate.connectFailed(uri, address, failure);
+        }
+    }
+
     private static String redirectingUrl(URIBuilder uriBuilder, String path) {
         return uriBuilder.addPathSegments(RedirectToTargetDispatcher.BASE.substring(1), path).build().toString();
     }
 
     private CompletableFuture<HttpResponse<String>> sendAsync(String url) {
-        handler = HttpHandler.builder()
+        HttpHandler built = handlerFor(url);
+        return built.sendAsync(built.requestBuilder().GET().build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    /** Builds the handler of the running test, which {@link #closeHandler()} closes after it. */
+    private HttpHandler handlerFor(String url) {
+        HttpHandler built = HttpHandler.builder()
                 .url(url)
                 .allowInsecureHttp(true)
                 .redirectPolicy(RedirectPolicy.builder().allowedHosts(List.of(StalledBodyServer.HOST)).build())
                 .build();
-        return handler.sendAsync(handler.requestBuilder().GET().build(), HttpResponse.BodyHandlers.ofString());
+        handler = built;
+        return built;
     }
 }

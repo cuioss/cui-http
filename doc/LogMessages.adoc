@@ -32,17 +32,17 @@ LogMessages Classes:
 |HTTP-106
 |Handler
 |IO error while pinging URI %s: %s
-|Logged when IOException occurs during HTTP ping operation. Parameters: URI being pinged, as a target; error message, sanitised (see <<failure-text>>).
+|Logged when IOException occurs during HTTP ping operation. Parameters: URI being pinged, as a target; error message, sanitised (see xref:#failure-text[Failure Text in HttpLogMessages]).
 
 |HTTP-107
 |Handler
 |Interrupted while pinging URI %s: %s
-|Logged when thread is interrupted during HTTP ping operation. Parameters: URI being pinged, as a target; error message, sanitised (see <<failure-text>>).
+|Logged when thread is interrupted during HTTP ping operation. Parameters: URI being pinged, as a target; error message, sanitised (see xref:#failure-text[Failure Text in HttpLogMessages]).
 
 |HTTP-108
 |Adapter
 |Failed to serialize request body for %s request: %s
-|Logged when serializing a request body via the configured request converter fails. Parameters: HTTP method; error message, sanitised (see <<failure-text>>).
+|Logged when serializing a request body via the configured request converter fails. Parameters: HTTP method; error message, sanitised (see xref:#failure-text[Failure Text in HttpLogMessages]).
 
 |HTTP-110
 |Retry
@@ -67,22 +67,22 @@ LogMessages Classes:
 |HTTP-114
 |Adapter
 |Network error during %s request: %s
-|Logged when a network error occurs during an HTTP request. Parameters: HTTP method; error message, sanitised (see <<failure-text>>). The failure result of the request carries the same sanitised text.
+|Logged when a network error occurs during an HTTP request. Parameters: HTTP method; error message, sanitised (see xref:#failure-text[Failure Text in HttpLogMessages]). The failure result of the request carries the same sanitised text.
 
 |HTTP-115
 |Handler
 |Using cleartext HTTP for %s (allowInsecureHttp=true); data is transmitted unencrypted
-|Logged when a cleartext HTTP handler is built under the allowInsecureHttp opt-in. Parameters: URI, as a target (see <<failure-text>>).
+|Logged when a cleartext HTTP handler is built under the allowInsecureHttp opt-in. Parameters: URI, as a target (see xref:#failure-text[Failure Text in HttpLogMessages]).
 
 |HTTP-116
 |Handler
 |TLS hostname verification disabled for %s (verifyHostname=false); certificate chain validation remains enforced
-|Logged when an HTTPS handler is built under the verifyHostname(false) opt-in. Parameters: URI, as a target (see <<failure-text>>).
+|Logged when an HTTPS handler is built under the verifyHostname(false) opt-in. Parameters: URI, as a target (see xref:#failure-text[Failure Text in HttpLogMessages]).
 
 |HTTP-117
 |Handler
 |Refusing to follow redirect from %s to %s: %s
-|Logged when a redirect hop is refused by the handler's RedirectPolicy and therefore not followed. Parameters: source URI and refused target URI, each as a target (see <<failure-text>>); refusal reason.
+|Logged when a redirect hop is refused by the handler's RedirectPolicy and therefore not followed. Parameters: source URI and refused target URI, each as a target (see xref:#failure-text[Failure Text in HttpLogMessages]); refusal reason.
 |===
 
 === ERROR Level (200-299)
@@ -94,12 +94,12 @@ LogMessages Classes:
 |HTTP-200
 |Adapter
 |Configuration error during %s request: %s
-|Logged when a configuration error prevents an HTTP request from being executed. Parameters: HTTP method; error message, sanitised (see <<failure-text>>). A refused redirect is reported here by an adapter; its message names source and target as targets. The failure result of the request carries the same sanitised text.
+|Logged when a configuration error prevents an HTTP request from being executed. Parameters: HTTP method; error message, sanitised (see xref:#failure-text[Failure Text in HttpLogMessages]). A refused redirect is reported here by an adapter; its message names source and target as targets. The failure result of the request carries the same sanitised text.
 
 |HTTP-201
 |Adapter
 |Failed to build HTTP request for %s: %s
-|Logged when building an HTTP request fails. Parameters: HTTP method; error message, sanitised (see <<failure-text>>).
+|Logged when building an HTTP request fails. Parameters: HTTP method; error message, sanitised (see xref:#failure-text[Failure Text in HttpLogMessages]).
 |===
 
 [#failure-text]
@@ -109,11 +109,28 @@ The error message of HTTP-106, HTTP-107, HTTP-108, HTTP-114, HTTP-200 and HTTP-2
 an exception. A remote peer, or the path to it, can decide that text, so it is written through
 `HttpHandler.sanitizeForMessage(String)`:
 
-* At most 256 characters are kept. A longer text is cut and ends in `...[truncated]`.
+* At most 256 characters are kept. A longer text is cut and ends in `...[truncated]`. The cut never
+  falls between the two halves of a surrogate pair: a character outside the Basic Multilingual
+  Plane that would straddle it is left out whole.
 * Every C0 and C1 control character, and DEL, is replaced by `?`. That includes escape (U+001B),
   bell (U+0007), carriage return, line feed and tab, so the text cannot start a new log line or
   send a terminal control sequence.
+* The Unicode line and paragraph separators (U+2028, U+2029) are replaced by `?`: a viewer breaks a
+  line at them as it does at a line feed.
+* The bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) are
+  replaced by `?`: they reorder the text a reader sees around them.
+* A surrogate without its other half is replaced by `?`.
 * An exception without a message is written as `null`.
+
+Two messages are not the text of the exception as a whole:
+
+* A refused redirect (inside HTTP-200) names a source, a target and a reason. The source and the
+  target are sanitised and cut one by one, each to 256 characters, so the reason at the end is kept
+  however long they are.
+* A caller-supplied header value that the JDK client rejects, such as one with a line break, is not
+  repeated (HTTP-201): the message names the header, `invalid value for header "X-Api-Key"`, and
+  the failure result carries neither the value nor the exception of the JDK, whose message holds
+  it. A header value can be a credential.
 
 A request or redirect target (HTTP-106, HTTP-107, HTTP-115, HTTP-116, HTTP-117, and the redirect
 refusal inside HTTP-200) is written without the parts that can carry a credential, and is then
@@ -121,8 +138,25 @@ sanitised in the same way:
 
 * The query string and the fragment are left out: the target ends before its first `?` or `#`.
 * The user information of the authority (`user:password@`) is left out.
+* A target with a scheme and no `//` right behind it has no authority to take the user
+  information out of, also where a `//` stands further on, in its path: an opaque URI such as
+  `mailto:someone@example.org`, and a URI whose authority lost a slash, such as
+  `https:/user:password@host/path`. Where such a target holds an `@`, its query and fragment
+  included, it is named by its scheme alone (`mailto:`, `https:`); without an `@`, as
+  `urn:isbn:0451450523`, it is named as it is.
+* A target whose authority is not certain is named by its opening alone (`https://`) where an `@`
+  follows that authority. The authority is not certain where it is empty
+  (`http:///user:password@host/path`), where it is no host with an optional port of digits
+  (a blank or a control character in it, or the start of a password with a `/` that was not
+  escaped, as in `https://user:pa/ss@host/path`), and where a `?` or `#` ends it and not a `/`
+  (`https://user:pa#ss@host/path`). A target such as `https://host?mail=a@b.example` is therefore
+  named `https://` too.
 
-Scheme, host, port and path stay.
+Scheme, host, port and path stay otherwise. The messages of the exceptions that
+`HttpHandler.builder().build()` throws for a URI it rejects, a URL string that is no URI included,
+and the DEBUG line about a URL without a scheme, name the URI in the same way. The DEBUG lines of
+`ETagAwareHttpAdapter` about an `ETag` write the value a response named through
+`sanitizeForMessage` as well.
 
 The stack trace that HTTP-106 attaches is the exception itself and is not sanitised.
 

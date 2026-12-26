@@ -33,10 +33,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -423,5 +425,77 @@ class URLPathValidationPipelineTest {
             return UrlSecurityFailureType.INVALID_CHARACTER;
         }
         return UrlSecurityFailureType.PATH_TRAVERSAL_DETECTED;
+    }
+
+    /**
+     * Under a configuration that admits path parameters, a Servlet-style container matches a
+     * segment without its parameter: {@code /config/etc;x/settings} is {@code /config/etc/settings}
+     * to it. The block-list therefore compares a segment without its parameter as well.
+     */
+    @Nested
+    class BlockedSegmentWithPathParameter {
+
+        private static final SecurityConfiguration ADMITTING = SecurityConfiguration.lenient()
+                .withContentBlockLists(Set.of("etc"), Set.of());
+
+        @ParameterizedTest(name = "{0} names the blocked segment etc and is rejected")
+        @ValueSource(strings = {"/config/etc;x/settings", "/config/etc%3Bx/settings", "/config/etc;x=1;y=2/settings",
+                "/config/etc;/settings", "/etc;x", "/config/etc;x", "/config/etc/settings"})
+        void shouldFindABlockedSegmentThatCarriesAParameter(String path) {
+            URLPathValidationPipeline admitting = new URLPathValidationPipeline(ADMITTING, eventCounter);
+
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class, () -> admitting.validate(path));
+
+            assertAll(
+                    () -> assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED, exception.getFailureType()),
+                    () -> assertEquals(path, exception.getOriginalInput()),
+                    () -> assertEquals(1, eventCounter.getCount(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED)));
+        }
+
+        /**
+         * The comparison stays one of whole segments: a longer name, and a parameter that is
+         * named like the blocked segment, are other paths.
+         */
+        @ParameterizedTest(name = "{0} names no blocked segment and is accepted")
+        @ValueSource(strings = {"/config/etcetera;x/settings", "/config/sketch;etc/settings",
+                "/config/settings;dir=etc/list", "/config/etcetera/settings", "/config/;etc/settings"})
+        void shouldAcceptAnotherSegmentThatCarriesAParameter(String path) {
+            URLPathValidationPipeline admitting = new URLPathValidationPipeline(ADMITTING, eventCounter);
+
+            assertEquals(Optional.of(path), admitting.validate(path));
+        }
+
+        /**
+         * The segment as written is compared as before, so an entry that itself holds a path
+         * parameter names exactly that segment.
+         */
+        @Test
+        void shouldCompareTheSegmentAsWrittenWithAnEntryThatHoldsAParameter() {
+            URLPathValidationPipeline admitting = new URLPathValidationPipeline(
+                    SecurityConfiguration.lenient().withContentBlockLists(Set.of("etc;x"), Set.of()), eventCounter);
+
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                    () -> admitting.validate("/config/etc;x/settings"));
+
+            assertAll(
+                    () -> assertEquals(UrlSecurityFailureType.SUSPICIOUS_PATTERN_DETECTED, exception.getFailureType()),
+                    () -> assertEquals(Optional.of("/config/etc;y/settings"), admitting.validate("/config/etc;y/settings")),
+                    () -> assertEquals(Optional.of("/config/etc/settings"), admitting.validate("/config/etc/settings")));
+        }
+
+        /**
+         * Where path parameters are not admitted, the path is rejected for the parameter, and that
+         * verdict keeps its own type.
+         */
+        @Test
+        void shouldKeepThePolicyVerdictWherePathParametersAreNotAdmitted() {
+            URLPathValidationPipeline refusing = new URLPathValidationPipeline(
+                    ADMITTING.withPathParameters(false), eventCounter);
+
+            UrlSecurityException exception = assertThrows(UrlSecurityException.class,
+                    () -> refusing.validate("/config/etc;x/settings"));
+
+            assertEquals(UrlSecurityFailureType.MATRIX_PARAMETER_DETECTED, exception.getFailureType());
+        }
     }
 }

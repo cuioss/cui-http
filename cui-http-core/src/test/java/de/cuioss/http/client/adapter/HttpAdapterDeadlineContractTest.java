@@ -34,12 +34,10 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -58,6 +56,17 @@ class HttpAdapterDeadlineContractTest {
 
     /** Short, so a test of a passed deadline costs little time. */
     private static final Duration SHORT = Duration.ofMillis(50);
+
+    /** The deadline of one repetition of the race between an outcome and the deadline. */
+    private static final Duration RACED = Duration.ofMillis(10);
+
+    /** Long enough for another thread to finish the exchange first, short enough to wait for. */
+    private static final Duration HELD_UP = Duration.ofSeconds(2);
+
+    /** How long a completion is held back after the deadline fired, so that the timer acts first. */
+    private static final Duration HELD_BACK_FOR = Duration.ofMillis(5);
+
+    private static final int RACE_REPETITIONS = 200;
 
     private static final Map<String, String> HEADERS = Map.of("X-Test", "deadline");
 
@@ -178,6 +187,98 @@ class HttpAdapterDeadlineContractTest {
     }
 
     @Test
+    @DisplayName("An exchange that finishes as the deadline fires is reported with its outcome, never with the timeout")
+    void finishedOutcomeWinsOverTheDeadlineThatFiresWithIt() throws Exception {
+        HttpResult<String> finished = HttpResult.success("finished", null, 200);
+        int raced = 0;
+        for (int attempt = 0; attempt < 5 * RACE_REPETITIONS && raced < RACE_REPETITIONS; attempt++) {
+            HeldCompletionExchange exchange = new HeldCompletionExchange();
+            CompletableFuture<HttpResult<String>> bounded = HttpAdapter.withDeadline(exchange, RACED);
+            // Registered last, so it runs first when the exchange completes: the exchange then has
+            // its result, and what delivers that result to the bounded future has not run yet.
+            exchange.whenComplete((_, _) -> exchange.holdUntilTheDeadlineHasFired(bounded));
+
+            // False on a machine so slow that the deadline passed first: no race to observe.
+            if (exchange.complete(finished)) {
+                raced++;
+                assertSame(finished, bounded.get(5, TimeUnit.SECONDS),
+                        "the finished outcome is reported in repetition " + raced);
+            }
+        }
+
+        assertEquals(RACE_REPETITIONS, raced, "every repetition completed the exchange before its deadline");
+    }
+
+    /**
+     * The completing thread runs what is chained to the exchange one after the other, the last
+     * chained first, so a callback that blocks keeps the delivery to the bounded future waiting
+     * behind it. {@code CompletableFuture.cancel} would run that delivery on the timer's thread;
+     * a future that leaves a finished exchange alone, as the one here does, would not.
+     */
+    @Test
+    @DisplayName("A finished exchange whose completion another callback holds up is reported at the deadline")
+    void finishedOutcomeIsReportedAtTheDeadlineThoughItsCompletionIsHeldUp() throws Exception {
+        HttpResult<String> finished = HttpResult.success("finished", null, 200);
+        CompletableFuture<HttpResult<String>> exchange = new CompletableFuture<>() {
+            @Override
+            public boolean cancel(boolean mayInterruptIfRunning) {
+                return isDone() ? isCancelled() : super.cancel(mayInterruptIfRunning);
+            }
+        };
+        CompletableFuture<HttpResult<String>> bounded = HttpAdapter.withDeadline(exchange, HELD_UP);
+        CountDownLatch callbackRuns = new CountDownLatch(1);
+        CountDownLatch callbackMayReturn = new CountDownLatch(1);
+        exchange.whenComplete((_, _) -> {
+            callbackRuns.countDown();
+            try {
+                callbackMayReturn.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+            }
+        });
+
+        try {
+            CompletableFuture<Boolean> completing = CompletableFuture.supplyAsync(() -> exchange.complete(finished));
+            assertTrue(callbackRuns.await(HELD_UP.toMillis(), TimeUnit.MILLISECONDS), "the callback runs");
+            assertFalse(exchange.isCancelled(), "the exchange finished before the deadline");
+
+            assertSame(finished, bounded.get(4, TimeUnit.SECONDS), "the finished outcome is reported");
+            assertFalse(completing.isDone(), "the callback still holds the completing thread");
+        } finally {
+            callbackMayReturn.countDown();
+        }
+    }
+
+    @Test
+    @DisplayName("A deadline that passes on a derived stage cancels the call the stage was derived from")
+    void deadlineOnDerivedStageCancelsTheCall() throws Exception {
+        CompletableFuture<HttpResult<String>> call = ExchangeFuture.ofCall();
+        CompletableFuture<HttpResult<String>> bounded = HttpAdapter.withDeadline(
+                call.thenApply(Function.identity()), SHORT);
+
+        HttpResult<String> result = bounded.get(5, TimeUnit.SECONDS);
+
+        assertAll("deadline on a derived stage",
+                () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()),
+                () -> assertTrue(call.isCancelled(), "the call is cancelled"));
+    }
+
+    @Test
+    @DisplayName("cancel(false) on a derived stage handed to withDeadline leaves the call it was derived from")
+    void cancellingDerivedStageUnderADeadlineWithoutInterruptLeavesTheCall() {
+        CompletableFuture<HttpResult<String>> call = ExchangeFuture.ofCall();
+        CompletableFuture<HttpResult<String>> derived = call.thenApply(Function.identity());
+        CompletableFuture<HttpResult<String>> bounded = HttpAdapter.withDeadline(derived, GENEROUS);
+
+        boolean cancelled = derived.cancel(false);
+
+        assertAll("cancel(false) on the bounded stage",
+                () -> assertTrue(cancelled, "the derived stage is cancelled"),
+                () -> assertTrue(bounded.isCompletedExceptionally(), "the bounded future ends with its exchange"),
+                () -> assertFalse(call.isDone(), "the call runs on"));
+    }
+
+    @Test
     @DisplayName("An exchange that fails with an exception in time is reported with that exception")
     void failedExchangeIsReportedWithItsException() {
         IOException failure = new IOException(Generators.nonBlankStrings().next());
@@ -255,6 +356,44 @@ class HttpAdapterDeadlineContractTest {
         assertAll("names",
                 () -> assertEquals("exchange", noExchange.getMessage()),
                 () -> assertEquals("deadline", noDeadline.getMessage()));
+    }
+
+    /**
+     * An exchange whose completion a test holds back until the deadline has fired. The timer of
+     * {@code withDeadline} cancels the exchange when the deadline passes, which is what tells this
+     * class that it did.
+     * <p>
+     * A cancellation of a finished {@link CompletableFuture} runs what is chained to it, so the
+     * cancelling thread would deliver the outcome itself. This exchange leaves a finished outcome
+     * to the thread that is completing it, as a future of another kind does, and so holds the
+     * moment open in which the outcome is there and not yet delivered.
+     */
+    private static final class HeldCompletionExchange extends CompletableFuture<HttpResult<String>> {
+
+        private final CountDownLatch deadlineFired = new CountDownLatch(1);
+
+        @Override
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            boolean cancelled = !isDone() && super.cancel(mayInterruptIfRunning);
+            deadlineFired.countDown();
+            return cancelled;
+        }
+
+        /**
+         * Waits for the deadline, and then a moment longer for a timer that completes the bounded
+         * future by itself.
+         */
+        void holdUntilTheDeadlineHasFired(CompletableFuture<HttpResult<String>> bounded) {
+            try {
+                if (deadlineFired.await(5, TimeUnit.SECONDS)) {
+                    bounded.get(HELD_BACK_FOR.toMillis(), TimeUnit.MILLISECONDS);
+                }
+            } catch (TimeoutException | ExecutionException _) {
+                // The bounded future waits for this completion, as it should.
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     /** An adapter whose every call returns the one exchange the test handed in. */

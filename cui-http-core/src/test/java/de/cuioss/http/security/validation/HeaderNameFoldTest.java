@@ -219,5 +219,30 @@ class HeaderNameFoldTest {
                     () -> assertThrows(NullPointerException.class,
                             () -> HeaderNameFold.isOtherSpellingOfAny(withNull, "Accept")));
         }
+
+        /**
+         * The answer is known as soon as the incoming name is found among the managed ones. The
+         * {@code null} is rejected all the same: whether a collection is accepted must not depend
+         * on where in it the {@code null} stands, nor on the name that is asked for.
+         */
+        @ParameterizedTest(name = "a null managed name is rejected when {0} is asked for")
+        @ValueSource(strings = {"x-user-id", "X-User-Id", "X_User_Id", "Accept"})
+        @DisplayName("rejects a null managed name wherever it stands")
+        void rejectsNullManagedNameWhereverItStands(String incoming) {
+            List<String> nullLast = Arrays.asList("X-User-Id", null);
+            List<String> nullFirst = Arrays.asList(null, "X-User-Id");
+
+            assertAll(
+                    () -> assertThrows(NullPointerException.class,
+                            () -> HeaderNameFold.isOtherSpellingOfAny(nullLast, incoming)),
+                    () -> assertThrows(NullPointerException.class,
+                            () -> HeaderNameFold.isOtherSpellingOfAny(nullFirst, incoming)));
+        }
+
+        @Test
+        @DisplayName("answers for the managed name itself when no managed name is null")
+        void managedNameItselfAmongOthers() {
+            assertFalse(HeaderNameFold.isOtherSpellingOfAny(Arrays.asList("X-User-Id", "X-Tenant"), "x-user-id"));
+        }
     }
 }

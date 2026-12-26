@@ -18,6 +18,7 @@ package de.cuioss.http.client.handler;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -28,6 +29,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * A server on a plain socket that answers every connection with response headers and no body, and
@@ -39,11 +41,17 @@ import java.util.concurrent.atomic.AtomicInteger;
  * written, which can be before the client has read them. Both say that the client gave the
  * request up. A write to the connection is no substitute, because the JDK client closes a channel
  * in two steps and a write still succeeds for a moment after the peer has read the end.
+ * <p>
+ * A test that needs the request to run to its end sends the missing body with
+ * {@link #completeBody()}: the exchange then completes with {@link #BODY}.
  */
 public final class StalledBodyServer implements AutoCloseable {
 
     /** The host a redirect policy must allow for a redirect to {@link #url()}. */
     public static final String HOST = "127.0.0.1";
+
+    /** The body {@link #completeBody()} sends: as long as the headers announce. */
+    public static final String BODY = "b".repeat(100);
 
     private static final int MAX_WAIT_FOR_CLOSE_MILLIS = 4000;
 
@@ -54,6 +62,9 @@ public final class StalledBodyServer implements AutoCloseable {
     private final CompletableFuture<Boolean> endedByClient = new CompletableFuture<>();
 
     private final AtomicInteger connections = new AtomicInteger();
+
+    /** The response stream of the first connection, once its headers are written. */
+    private final AtomicReference<OutputStream> stalledResponse = new AtomicReference<>();
 
     private final ServerSocket serverSocket;
 
@@ -82,6 +93,22 @@ public final class StalledBodyServer implements AutoCloseable {
         return connections.get();
     }
 
+    /**
+     * Sends the body the headers announced, so that the stalled exchange completes with
+     * {@link #BODY}. Call it after {@link #headersSent()} was released.
+     *
+     * @throws IOException if the client has ended the connection meanwhile
+     * @throws IllegalStateException if no connection has received its headers yet
+     */
+    public void completeBody() throws IOException {
+        OutputStream response = stalledResponse.get();
+        if (response == null) {
+            throw new IllegalStateException("no connection is stalling yet");
+        }
+        response.write(BODY.getBytes(StandardCharsets.US_ASCII));
+        response.flush();
+    }
+
     /** The URL whose response stalls after the headers. */
     public String url() {
         return "http://" + HOST + ":" + serverSocket.getLocalPort() + "/stalled";
@@ -107,6 +134,7 @@ public final class StalledBodyServer implements AutoCloseable {
             readRequestHead(requestStream);
             connection.getOutputStream().write(HEADERS.getBytes(StandardCharsets.US_ASCII));
             connection.getOutputStream().flush();
+            stalledResponse.compareAndSet(null, connection.getOutputStream());
             headersSent.countDown();
             endedByClient.complete(requestStream.read() == -1);
         } catch (SocketTimeoutException _) {

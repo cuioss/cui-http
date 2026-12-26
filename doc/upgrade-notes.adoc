@@ -59,14 +59,21 @@ validate with `strict()`, `paranoid()`, `defaults()` or a builder configuration
 
 |xref:#u34-header-name-fold[The header-name lists match `_` and `-` as one character]
 |applications that set `allowedHeaderNames` or `blockedHeaderNames` and receive a header whose
-name differs from an entry only in `_` and `-`
+name differs from an entry only in `_` and `-`, and applications whose list names an entry in the
+underscore spelling
 |not possible; the lists cannot tell the two spellings apart
 
 |xref:#u34-header-script-scheme[A header value that starts with `javascript:` or `vbscript:` is rejected by `strict()` and `paranoid()`]
 |applications that validate header values with `strict()`,
-`paranoid()` or a configuration that sets `failOnSuspiciousPatterns`
+`paranoid()` or a configuration that sets `failOnSuspiciousPatterns`, a free-text header value
+included; code that constructs `PatternMatchingStage` with `HEADER_VALUE` or reads the stages of
+the header-value pipeline
 |`failOnSuspiciousPatterns(false)`, which also switches the scheme check of URL paths and
 parameter values off
+
+|xref:#u34-blocked-segment-parameter[A blocked path segment is found with its path parameter]
+|applications that set `blockedPathPatterns` on a configuration that admits path parameters
+|not possible
 
 |xref:#u34-api[`SecurityConfiguration` and `UrlSecurityFailureType` gained members]
 |code that calls the `SecurityConfiguration` record constructor or switches exhaustively over
@@ -82,7 +89,12 @@ parameter values off
 The release also adds a deadline for a whole exchange: `HttpAdapter.withDeadline(...)` and a variant
 of each `*Blocking` method that takes a `Duration`. Existing calls keep their behaviour, so the
 deadline is no entry of this page; it is described in
-xref:client-handlers-readme.adoc#read-timeout-and-deadline[Read timeout and deadline]. A class that
+xref:client-handlers-readme.adoc#read-timeout-and-deadline[Read timeout and deadline]. The deadline
+lies outside the adapter it bounds: `HttpAdapter.withDeadline(resilient.get(), ..)` and
+`resilient.getBlocking(Duration)` bound all attempts and pauses of a `ResilientHttpAdapter`
+together, so a timeout is never retried by the adapter, although its failure result answers
+`isRetryable()` with `true`. An exchange that completes at the moment the deadline passes is
+reported with its own outcome, not as a timeout. A class that
 implements `HttpAdapter` and declares a method with the name and parameters of one of the new
 default methods, for example `getBlocking(Duration)`, now overrides it.
 
@@ -96,10 +108,12 @@ Three further additions break nothing. `HeaderNameFold` folds a header name to t
 `X_User_Id` and `X-User-Id` are one name, and answers whether an incoming name is another spelling
 of a managed one (xref:security-readme.adoc#header-name-fold[Folded header names]).
 `ForwardedResolverConfig.Builder.managedFamilies(...)` declares the forwarded-header families the
-front proxy overwrites or strips, and `ForwardedResolverConfig.unmanagedHeaderNames()` names the
-headers of all the others, for the caller to remove
+front proxy overwrites or strips. `ForwardedResolverConfig.unmanagedHeaderNames()` names the
+headers of all the others, for the caller to remove, and `managedHeaderNames()` names the headers
+of the managed families, for the caller to remove their other spellings with
+`HeaderNameFold.isOtherSpellingOfAny`
 (xref:forwarded-header-resolution.adoc#managed-families[Managed families]). By default every family
-counts as managed and the set is empty. `SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES` holds the
+counts as managed and the first set is empty. `SecurityDefaults.HEADER_VALUE_SCRIPT_SCHEMES` holds the
 two schemes of the header-value check.
 
 [#u34-header-name-fold]
@@ -127,13 +141,19 @@ The content-type lists are unchanged.
 * Applications whose block-list is meant to leave the underscore spelling of a blocked name
   alone, and applications whose allow-list is meant to reject the underscore spelling of an
   allowed name.
+* Applications whose allow-list is written with the underscore spelling, for example
+  `allowedHeaderNames = {X_Request_Id}` for a client that sends that spelling. In 3.3 the entry
+  admitted `X_Request_Id` and rejected `X-Request-Id`; now it admits both, so the hyphen
+  spelling, which the list was not written for, passes.
 
 *What to do.* An application that blocked the underscore spelling on its own removes that entry
 and takes out the client's spelling itself, with
 `HeaderNameFold.isOtherSpellingOfAny(managedNames, name)`, which answers `true` for `X_User_Id`
 and `false` for the managed `X-User-Id`. Nothing is to do where the lists guard an upstream that reads `_` and `-` as one character,
 as CGI, WSGI and PHP do: the lists now cover both spellings. An application that must tell the
-two spellings apart compares the names itself; the lists cannot.
+two spellings apart compares the names itself; the lists cannot. That holds for an allow-list
+written with the underscore spelling too: where only that spelling may pass, compare the name
+itself behind the list.
 
 *Reference.* https://github.com/cuioss/cui-http/pull/336[#336],
 xref:security-readme.adoc#header-name-fold[Folded header names].
@@ -149,6 +169,20 @@ value that starts with `javascript:` or `vbscript:` is rejected with
 scheme. `strict()` and `paranoid()` set the flag; `defaults()` and `lenient()` do
 not, and accept such a value as in 3.3.
 
+Two things follow for code that uses the stages themselves:
+
+* `HTTPHeaderValidationPipeline.getStages()` returns three stages for a header value, under every
+  configuration: `LengthValidationStage`, `CharacterValidationStage` and `PatternMatchingStage`.
+  In 3.3 it returned the first two. For a header name it returns three as before.
+* A `PatternMatchingStage` constructed directly with `ValidationType.HEADER_VALUE` passed every
+  value through in 3.3. It now rejects a value that starts with one of the two schemes where its
+  configuration sets `failOnSuspiciousPatterns`. With `HEADER_NAME` it is a pass-through as
+  before.
+
+The check reads the value and nothing else. It cannot tell a script URI from free text that
+starts with the same characters, so a header that carries a title, a search phrase or a comment
+is refused when its value starts with the scheme.
+
 .Header values under `strict()` and `paranoid()`
 [cols="3,1,1",options="header"]
 |===
@@ -159,6 +193,10 @@ not, and accept such a value as in 3.3.
 |rejected
 
 |`javascript:alert(1)` behind leading spaces or tabs
+|accepted
+|rejected
+
+|Free text that starts with the scheme: `JavaScript: The Good Parts`, `javascript: how to`
 |accepted
 |rejected
 
@@ -174,21 +212,39 @@ not, and accept such a value as in 3.3.
 Nothing else of the path and parameter checks applies to a header value: a `Referer` with `../`
 in its query string and a `Cookie` with a percent-encoded sequence are accepted as before.
 
+Under two combinations of settings, which no preset has, the check lets a value through:
+
+* `failOnSuspiciousPatterns` with `allowExtendedAscii`: a value with a non-ASCII blank in front
+  of the scheme, such as the no-break space U+00A0 before `javascript:alert(1)`, is accepted. The
+  check skips leading ASCII spaces and control characters only. Under `strict()` and `paranoid()`
+  the character check rejects that value with `INVALID_CHARACTER` before the scheme is read.
+* `failOnSuspiciousPatterns` with `caseSensitiveComparison`: the comparison is exact, so
+  `JavaScript:alert(1)` is accepted and only the lower-case spelling is rejected.
+
+An application that builds such a configuration and relies on the check compares the start of the
+value itself.
+
 The forwarded-header resolver does not run this check: it sanitizes a forwarded value with the
 length and character checks alone, as in 3.3, so no forwarded resolution changes
 (xref:forwarded-header-resolution.adoc#_configuring_the_sanitization[Configuring the sanitization]).
 
 `ContentTypeValidationPipeline` is unchanged and runs no pattern check.
 
-*Who is affected.* Applications that validate header values with `strict()`, `paranoid()` or a
-configuration that sets `failOnSuspiciousPatterns`, and that receive such a value as legitimate
-content.
+*Who is affected.*
+
+* Applications that validate header values with `strict()`, `paranoid()` or a configuration that
+  sets `failOnSuspiciousPatterns`, and that receive such a value as legitimate content. That
+  includes a header with free text, where a user or a client chooses the first word.
+* Code that constructs `PatternMatchingStage` with `ValidationType.HEADER_VALUE` under such a
+  configuration, and code that reads or counts the stages of the header-value pipeline.
 
 *What to do.* Nothing for the standard request headers; none of them takes a script URI as its
-value. An application-defined header that does carry one is validated with a configuration that
-leaves `failOnSuspiciousPatterns` unset.
+value. An application-defined header that does carry one, or that carries free text, is validated
+with a configuration that leaves `failOnSuspiciousPatterns` unset. Code that asserted two stages
+for a header value expects three.
 
 *Reference.* https://github.com/cuioss/cui-http/pull/336[#336],
+https://github.com/cuioss/cui-http/pull/339[#339],
 xref:adr/0015-A_pattern_literal_enforced_by_a_named_preset_must_be_decidable_from_the_HTTP_component_alone.adoc[ADR-0015].
 
 [#u34-path-parameter]
@@ -247,6 +303,33 @@ under the new type, which that predicate does not cover.
 xref:adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admits_it.adoc[ADR-0030],
 xref:http-security/configuration.adoc#path-parameters-per-preset[Path parameters per preset].
 
+[#u34-blocked-segment-parameter]
+=== A blocked path segment is found with its path parameter
+
+*Change.* Under a configuration that admits path parameters, `blockedPathPatterns` compares each
+segment of the path a second time without its path parameter. A list that holds `etc` rejects
+`/config/etc;x/settings` with `SUSPICIOUS_PATTERN_DETECTED`, as it rejects
+`/config/etc/settings`. In 3.3 the segment `etc;x` was compared as written and passed.
+
+The comparison stays one of whole segments: `/config/etcetera;x/settings` and
+`/config/sketch;etc/settings` are accepted as before. The literal and the encoded spelling of the
+`;` receive one verdict.
+
+*Why.* A Servlet-style back-end strips everything from the `;` to the end of the segment before
+it matches the path, so it serves `/config/etc/settings` for `/config/etc;x/settings`.
+
+*Who is affected.* Applications that set `blockedPathPatterns` on a configuration that admits
+path parameters. No preset is one: `lenient()` admits path parameters and has an empty list, and
+`paranoid()` has a list and refuses path parameters, so it rejects such a path with
+`MATRIX_PARAMETER_DETECTED` (xref:#u34-path-parameter[A `;` in a URL path is rejected]). The
+combination is built with `withPathParameters(true)`, `withContentBlockLists(...)` or the builder.
+
+*What to do.* Nothing where the list is meant to keep a segment from a back-end. An application
+that needs a blocked name as a segment with a path parameter removes the entry from the list.
+
+*Reference.* https://github.com/cuioss/cui-http/pull/339[#339],
+xref:http-security/configuration.adoc#seeding-the-lists[Seeding the lists].
+
 [#u34-api]
 === `SecurityConfiguration` and `UrlSecurityFailureType` gained members
 
@@ -294,20 +377,42 @@ xref:adr/0030-A_path_parameter_is_rejected_in_a_URL_path_unless_the_preset_admit
 records HTTP-114 and HTTP-200 and into the message of the failure result as it arrived. It now
 passes through `HttpHandler.sanitizeForMessage(String)` first: at most 256 characters are kept, a
 longer text ends in `...[truncated]`, and every control character (escape, bell, carriage return,
-line feed, tab and the other C0 and C1 characters) is replaced by `?`. The same holds for HTTP-108
+line feed, tab and the other C0 and C1 characters) is replaced by `?`, and so are the Unicode line
+and paragraph separators (U+2028, U+2029), the bidirectional controls (U+061C, U+200E, U+200F,
+U+202A to U+202E, U+2066 to U+2069) and a surrogate without its other half. The cut never falls
+inside a surrogate pair. The same holds for HTTP-108
 and HTTP-201 and their failure results (`Failed to serialize request body: ...`,
 `Failed to build HTTP request: ...`), and for the error message of HTTP-106 and HTTP-107.
+
+A caller-supplied header value that the JDK client rejects, such as one that holds a line break, is
+no longer repeated in HTTP-201 and in the failure result: the message reads
+`invalid value for header "<name>"`, and `HttpResult.getCause()` is an `IllegalArgumentException`
+with that message instead of the exception of the JDK, whose message holds the value. A rejected
+header name is reported as before.
 
 A request or redirect target is written without its query string, its fragment and the user
 information of its authority (`user:password@`): in the message of `RedirectNotAllowedException`,
 and so in HTTP-200 and in the failure result of a refused redirect, and in HTTP-106, HTTP-107,
 HTTP-115, HTTP-116 and HTTP-117. Before, the message of a refused redirect named the complete
 source and target, bounded to 256 characters each, and the other records named the complete URI.
+The adapter reports the message of a refused redirect as the handler composed it, the source and
+the target cut one by one, so HTTP-200 and the failure result name the reason however long the two
+are; that text can be longer than 256 characters. A target with a scheme and no `//` right behind it,
+such as `mailto:someone@example.org` or `https:/user:password@host/path`, has no authority to take
+the user information out of, and is named by its scheme alone where it holds an `@`. A target
+whose authority is not certain - it is empty, it is no host with an optional port, or a `?` or `#`
+ends it, as the password of `https://user:pa#ss@host/path` does - is named by its opening alone
+(`https://`) where an `@` follows; `doc/LogMessages.adoc` lists the cases. The messages of the
+`IllegalArgumentException` and `IllegalStateException` that `HttpHandler.builder().build()` throws
+for a URI it rejects name that URI in the same way, without query string and user information.
+That includes a URL string that is no URI: its message starts with `Invalid URL:` and no longer is
+the text of the URI parser, which quoted the whole string; the parser's exception is the cause.
 
 *Who is affected.* Code, alert rules and log analysis that match the complete text of one of these
 records or of `HttpResult.getErrorMessage()`: a text of more than 256 characters, a text with a line
 break, or a query string in a named target. A message of up to 256 characters without control
-characters and without a target is unchanged.
+characters, without one of the other replaced characters and without a target is unchanged. Code
+that reads the rejected header value from the message of a failed request build.
 
 *What to do.* Match the stable part of the text: the identifier, the HTTP method, the start of the
 message. Read the complete, unchanged exception from `HttpResult.getCause()`, and the complete URIs
@@ -331,16 +436,29 @@ cancels the request on whichever hop the exchange is. `cancel(false)` on a deriv
 that stage only, in 3.3 and now.
 
 A stage cancelled this way now is a cancelled future: `isCancelled()` answers `true`, and `join()`
-and `get()` throw a `CancellationException`. In 3.3 the JDK client completed it exceptionally
-instead: `isCancelled()` answered `false`, and `join()` threw a `CompletionException` whose cause
-was the `CancellationException`. The future of the `ETagAwareHttpAdapter` call itself is then
-cancelled too, and the adapter writes no log record for it: a cancellation is no failure of the
-exchange.
+and `get()` throw a `CancellationException`. The future of the `ETagAwareHttpAdapter` call itself
+is then cancelled too, and the adapter writes no log record for it: a cancellation is no failure
+of the exchange. In 3.3 the outcome depended on the future the stage was derived from:
+
+* A stage derived from the future of `HttpHandler.sendAsync(...)` was completed exceptionally by
+  the JDK client: `isCancelled()` answered `false`, and `join()` threw a `CompletionException` whose
+  cause was the `CancellationException`.
+* An `ETagAwareHttpAdapter` call whose derived stage was cancelled completed normally, with a
+  failure result: the category `CONFIGURATION_ERROR`, the message
+  `Request failed: java.util.concurrent.CancellationException: Request cancelled`, the cancellation
+  as its cause, and a record HTTP-200 at ERROR. The derived stage completed with that result.
+* A stage that was cancelled before its request was under way was a cancelled future, as it is now.
+
+A cancellation reaches the call the stage was derived from, and no other. A call started inside
+the chain, such as the second one of `adapter.get().thenCompose(first -> adapter.post(body))`, has
+a future of its own: `cancel(true)` on the composed stage ends the first call while that is running
+and leaves the second one alone, in 3.3 and now.
 
 *Who is affected.* Code that cancels such a future, or a stage derived from it, after a redirect
 was followed and relies on the request of the later hop reaching the server completely anyway.
 Code that tells a cancelled derived stage from a failed one by `isCancelled()` or by the class of
-the exception `join()` throws.
+the exception `join()` throws. Code or log analysis that reads the failure result or the HTTP-200
+record of an `ETagAwareHttpAdapter` call whose derived stage was cancelled: there is neither now.
 
 *What to do.* Do not cancel a future whose request must complete. Drop the reference instead, or
 wait for the result. Where the outcome of a cancelled stage is examined, expect a
@@ -359,7 +477,13 @@ The future of a `ResilientHttpAdapter` call already ended the call with every co
 
 This holds for the future the call returns. A stage derived from it, such as
 `future.thenApply(..)` or `future.copy()`, passes on `cancel(true)` only; every other completion
-of a derived stage completes that stage alone, in 3.3 and now.
+of a derived stage completes that stage alone, in 3.3 and now. A stage that is done stays out of
+it: `cancel(true)` on a derived stage that `cancel(false)` ended before changes nothing.
+
+What ends the request is an action the library chained to the future before it returned it. A
+completion runs the actions of a future one after the other on the completing thread, and the
+caller's own callbacks on the returned future run first. A callback that blocks therefore delays
+the end of the request for as long as it blocks; chain such a callback with an `*Async` method.
 
 *Who is affected.* Code that stops waiting for an exchange by completing its future, for example
 with `future.orTimeout(..)` or `future.cancel(false)`, and relies on the request reaching the

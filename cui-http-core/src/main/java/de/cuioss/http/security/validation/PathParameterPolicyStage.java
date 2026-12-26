@@ -46,7 +46,11 @@ import java.util.Optional;
  *   <li>Every detection of the stages before it keeps its own, more specific failure type - a
  *       traversal, a null byte, a line break, a second encoding layer, a protocol-handler scheme,
  *       a configured block-list entry - whether the {@code ;} next to it is literal or
- *       encoded.</li>
+ *       encoded. The exception is a {@code ..} segment that carries a path parameter
+ *       ({@code /..;/}): {@code PatternMatchingStage} detects it and, for a URL path under a
+ *       configuration that refuses path parameters, reports it with this stage's type
+ *       {@code MATRIX_PARAMETER_DETECTED} instead of {@code PATH_TRAVERSAL_DETECTED}
+ *       (ADR-0030).</li>
  * </ul>
  *
  * <h3>Scope</h3>

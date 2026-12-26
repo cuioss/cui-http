@@ -56,7 +56,11 @@ import java.util.regex.Pattern;
  *       percent-encoded {@code /} or {@code \} ({@code %2F}, {@code %5C}) with
  *       {@code ENCODED_PATH_SEPARATOR} unless
  *       {@link SecurityConfiguration#allowEncodedPathSeparators()} admits it (ADR-0029). It is
- *       the last check, so that every detection above keeps its own, more specific verdict</li>
+ *       the last check, so that every detection above keeps its own, more specific verdict.
+ *       This stage reports no path parameter: a {@code ;} is the subject of
+ *       {@code PathParameterPolicyStage}, and a {@code ..} segment that carries one is reported
+ *       by {@code PatternMatchingStage}, as {@code MATRIX_PARAMETER_DETECTED} where the
+ *       configuration refuses path parameters and as a traversal where it admits them</li>
  * </ol>
  *
  * <h3>Raw and encoded spellings receive the same verdict</h3>

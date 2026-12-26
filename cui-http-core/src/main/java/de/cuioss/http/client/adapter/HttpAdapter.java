@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 /**
@@ -145,6 +146,12 @@ import java.util.function.Supplier;
  * exchange. See {@link #withDeadline(CompletableFuture, Duration)} for what the cancellation
  * releases.
  *
+ * <p>The deadline lies outside the adapter it bounds. A retrying adapter never sees the timeout:
+ * its attempts and pauses all run inside the one deadline, and when that passes the call is
+ * cancelled as a whole. So a timeout is never retried by the adapter, although its result answers
+ * {@link HttpResult#isRetryable()} with {@code true}; that answer is for the caller, who may start
+ * a new call with a new deadline.
+ *
  * <h3 id="cancellation">Cancellation</h3>
  *
  * <p>A caller gives up on a call through the future it holds. For the adapters of this library
@@ -162,6 +169,8 @@ import java.util.function.Supplier;
  *       call in the same way, for every other stage derived from the same future too.
  *       {@code cancel(false)} and every other completion of a derived stage, an
  *       {@code orTimeout(..)} on it included, complete that stage only, and the call runs on.
+ *       A stage that is done stays out of it for good: {@code cancel(true)} on a stage that
+ *       {@code cancel(false)} ended before changes nothing.
  *       Bound such a chain with a deadline, or keep the returned future and complete that.</li>
  * </ul>
  *
@@ -171,15 +180,32 @@ import java.util.function.Supplier;
  * {@code anyOf(future)}, and the future of {@code minimalCompletionStage().toCompletableFuture()}
  * do not pass a cancellation on.
  *
+ * <p>A cancellation reaches the call the stage was derived from, and no other. A call that is
+ * started inside the chain, such as the second one of
+ * {@code adapter.get().thenCompose(first -> adapter.post(body))}, belongs to a future of its own:
+ * {@code cancel(true)} on the composed stage ends the first call while that is running and leaves
+ * the second one alone. Keep the future of the inner call, or bound the chain with a deadline for
+ * each call, where the inner call must end too.
+ *
  * <p>A call that was ended through a derived stage leaves the returned future cancelled, as a
  * cancellation of that future itself does: {@code isCancelled()} answers {@code true}. A
  * cancellation is a decision of the caller, so it is neither logged nor turned into a failure
- * result.
+ * result. Up to 3.3 an {@link ETagAwareHttpAdapter} call that was ended through a derived stage
+ * completed normally instead, with a failure result of the category
+ * {@link HttpErrorCategory#CONFIGURATION_ERROR} whose cause was the cancellation, and the adapter
+ * logged it as HTTP-200.
  *
  * <p>{@code cancel(true)} on a derived stage completes that stage first, which runs what is
  * chained to it on the calling thread, and cancels the call after that. What is chained to a
  * derived stage must therefore not block, and above all not wait for the returned future: the call
  * is told to stop only once it has returned.
+ *
+ * <p>The same holds for the returned future itself. What ends the request in flight is an action
+ * the adapter chained to that future before it handed it out, and a completion of the future runs
+ * its actions one after the other on the completing thread, those of the caller first. A callback
+ * of the caller that blocks therefore delays the end of the request for as long as it blocks.
+ * Chain a callback that may block with an {@code *Async} method, which leaves the completing
+ * thread at once.
  *
  * <pre>{@code
  * CompletableFuture<Optional<User>> user = adapter.get().thenApply(HttpResult::getContent);
@@ -550,7 +576,13 @@ public interface HttpAdapter<T> {
      *
      * <p>A timeout failure is not a statement about the server: the request may have arrived and
      * taken effect. And after a timeout, what is chained to the returned future runs on the thread
-     * on which the JDK fires its timers; keep it short, or chain it with an {@code *Async} method.
+     * on which the JDK fires its timers, as it does for an outcome that arrives just as the
+     * deadline passes; keep it short, or chain it with an {@code *Async} method.
+     *
+     * <p>The same thread ends the exchange when the deadline passes, and that runs what the caller
+     * chained to the exchange itself before it reports the timeout. A callback on the exchange
+     * that blocks therefore delays the timeout failure for as long as it blocks; chain such a
+     * callback with an {@code *Async} method as well.
      *
      * @param <T>      Response body type
      * @param exchange the future of a call of this interface, such as {@code adapter.get()};
@@ -568,7 +600,7 @@ public interface HttpAdapter<T> {
 
         CompletableFuture<HttpResult<T>> bounded = ExchangeFuture.ofCall();
         AtomicBoolean deadlinePassed = new AtomicBoolean();
-        exchange.whenComplete((result, throwable) -> {
+        BiConsumer<@Nullable HttpResult<T>, @Nullable Throwable> deliverOutcome = (result, throwable) -> {
             if (throwable == null) {
                 bounded.complete(result);
             } else if (deadlinePassed.get() && exchange.isCancelled()) {
@@ -576,7 +608,8 @@ public interface HttpAdapter<T> {
             } else {
                 bounded.completeExceptionally(throwable);
             }
-        });
+        };
+        exchange.whenComplete(deliverOutcome);
         // orTimeout removes its scheduled task as soon as the timer completes, so a call that ends
         // in time leaves nothing behind that would keep its result reachable until the deadline.
         // The timer references neither the exchange nor the result.
@@ -592,7 +625,16 @@ public interface HttpAdapter<T> {
                 // future, so a caller is released only once the exchange has been cancelled.
                 deadlinePassed.set(true);
                 exchange.cancel(true);
-                bounded.complete(deadlineExceeded(deadline));
+                // An exchange that is done and not cancelled finished by itself at this very
+                // moment. Its outcome stands: the timeout must not overtake a result that is
+                // already there. It is delivered right here, since the delivery chained above
+                // may still wait behind another callback of the exchange; chained to a finished
+                // exchange, it runs at once on this thread.
+                if (exchange.isCancelled() || !exchange.isDone()) {
+                    bounded.complete(deadlineExceeded(deadline));
+                } else {
+                    exchange.whenComplete(deliverOutcome);
+                }
             }
         });
         // However the bounded future ends, nothing may be left running: after an outcome in time

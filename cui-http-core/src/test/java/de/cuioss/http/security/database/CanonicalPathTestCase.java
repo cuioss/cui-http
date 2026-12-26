@@ -24,6 +24,34 @@ package de.cuioss.http.security.database;
  * {@code canonicalWirePath} once both yield {@code decodedPath}, apart from the dot segments and
  * empty segments a case declares in {@code wirePath}.</p>
  *
+ * <h3>Usage Example</h3>
+ * <p>The cases ship in the {@code generators} classifier of {@code cui-http}.
+ * {@code CanonicalPathDatabase.CaseProvider} hands each of them to a parameterized test, which
+ * holds a path validator of its own to all three spellings:</p>
+ * <pre>
+ * &#64;ParameterizedTest
+ * &#64;ArgumentsSource(CanonicalPathDatabase.CaseProvider.class)
+ * void shouldReturnBothForms(CanonicalPathTestCase testCase) {
+ *     URLPathValidationPipeline pipeline =
+ *             PipelineFactory.createCanonicalUrlPathPipeline(SecurityConfiguration.strict(), counter);
+ *
+ *     // The wire form a client sent: accepted, and returned in its two forms
+ *     CanonicalPath path = pipeline.validateWirePath(testCase.wirePath()).orElseThrow();
+ *     assertEquals(testCase.decodedPath(), path.decoded());
+ *     assertEquals(testCase.canonicalWirePath(), path.wire());
+ *
+ *     // The same path, held decoded: the same result
+ *     assertEquals(path, pipeline.validateDecodedPath(testCase.decodedPath()).orElseThrow());
+ * }
+ * </pre>
+ * <p>A single case is a constant of the database, for a test of one spelling:</p>
+ * <pre>
+ * CanonicalPathTestCase testCase = CanonicalPathDatabase.SPACE_PERCENT_PIPE_UMLAUT;
+ * testCase.wirePath();              // "/files/a%20b%25c%7Cd/%C3%BC"
+ * testCase.decodedPath();           // "/files/a b%c|d/ü"
+ * testCase.isCanonicalOnTheWire();  // true: the client sent the canonical wire form
+ * </pre>
+ *
  * @param wirePath the path as a client may send it: percent-encoded, not necessarily canonical
  * @param decodedPath the percent-decoded, dot-segment-normalised path
  * @param canonicalWirePath {@code decodedPath} with exactly the characters escaped that an

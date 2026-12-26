@@ -121,7 +121,10 @@ import java.util.Set;
  *        values are not affected. A {@code ..} segment that carries a path parameter
  *        ({@code /..;/}) is rejected whatever this flag is set to (ADR-0028): with
  *        {@code MATRIX_PARAMETER_DETECTED} when {@code false}, with
- *        {@code PATH_TRAVERSAL_DETECTED} when {@code true}.
+ *        {@code PATH_TRAVERSAL_DETECTED} when {@code true}; {@code PatternMatchingStage} names
+ *        that verdict. When {@code true}, {@code PatternMatchingStage} also compares each path
+ *        segment with {@code blockedPathPatterns} without its path parameter, so that
+ *        {@code /config/etc;x/settings} is found by the entry {@code etc}.
  * @param allowExtendedAscii Whether extended ASCII (128-255) and applicable Unicode characters are
  *        allowed. <strong>Defaults to {@code false}</strong> (fail-secure); {@link #lenient()} still
  *        enables it. The flag has two blast radii, and the second is easy to miss: for

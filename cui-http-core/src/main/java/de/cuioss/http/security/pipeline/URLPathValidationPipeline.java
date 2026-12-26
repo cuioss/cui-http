@@ -58,7 +58,11 @@ import java.util.Optional;
  * ({@code PathParameterPolicyStage}, ADR-0030) to their result: a {@code ;} in the decoded path
  * is rejected with {@code MATRIX_PARAMETER_DETECTED} unless the configuration admits path
  * parameters. It runs last, so that every detection of the stages keeps its own verdict, and it
- * is not an element of {@link #getStages()}.</p>
+ * is not an element of {@link #getStages()}. One detection of the stages is the exception: a
+ * {@code ..} segment that carries a path parameter ({@code /..;/}) is found by
+ * {@code PatternMatchingStage}, which reports it under the policy's type
+ * {@code MATRIX_PARAMETER_DETECTED} where the configuration refuses path parameters, and as
+ * {@code PATH_TRAVERSAL_DETECTED} where it admits them (ADR-0028, ADR-0030).</p>
  *
  * <p>Pattern matching runs on both sides of decoding by design. The pre-decode pass catches raw
  * attack literals that decoding would otherwise consume or rewrite before they could be seen; the
@@ -249,10 +253,30 @@ public final class URLPathValidationPipeline extends AbstractValidationPipeline 
      * input held a {@code .} segment, a doubled slash, a lower-case or unnecessary escape - it is
      * run through the stages once more and must come back as the same decoded path. A path whose
      * wire form this pipeline would not accept is rejected here, so the path a caller forwards is
-     * never one the caller could not have received. That is the one case in which this method
-     * rejects an input {@code validate} accepts: under a configuration that admits raw characters
-     * outside the path set, such as unencoded extended ASCII, a path short enough on input can
-     * exceed {@code maxPathLength} once those characters are escaped.</p>
+     * never one the caller could not have received.</p>
+     *
+     * <p><strong>Two inputs that {@code validate} accepts are rejected here</strong>, both with
+     * {@code PATH_TOO_LONG}, because the wire form can be longer than the input and the length
+     * limit applies to what is forwarded:</p>
+     * <ul>
+     *   <li><em>A raw character outside the path set.</em> Under a configuration that admits
+     *       one unescaped, such as unencoded extended ASCII in {@code lenient()}, a path short
+     *       enough on input can exceed {@code maxPathLength} once those characters are
+     *       escaped: a raw {@code ü} is one character on input and six on the wire.</li>
+     *   <li><em>A length the Unicode fold expands.</em> Where the configuration normalises
+     *       Unicode ({@code normalizeUnicode}, as {@code defaults()}, {@code strict()} and
+     *       {@code paranoid()} do), the decoded path is the NFKC form, and a compatibility
+     *       character can fold to many: {@code %EF%B7%BA} (U+FDFA) is nine characters on input
+     *       and folds to eighteen characters that take ninety-nine on the wire. Eleven of them
+     *       pass {@code validate} under {@code strict()} and are rejected here.</li>
+     * </ul>
+     *
+     * <p><strong>The fold rewrites the path that is forwarded.</strong> Under such a
+     * configuration both forms hold the folded path, not the characters of the request:
+     * {@code /%EF%BD%81dmin}, whose first letter is the full-width {@code a} (U+FF41), comes
+     * back as {@code /admin} in the decoded form and in the wire form. The next hop receives
+     * the path the caller routed and authorised on, and not the spelling the client sent; a
+     * back-end that distinguishes the two spellings no longer sees the difference.</p>
      *
      * <p><strong>An escape of a character a segment admits is not kept.</strong> The wire form is
      * built from the decoded form, which does not record how a character was spelled. An escaped

@@ -62,6 +62,16 @@ import java.util.*;
  * with the folded name of each incoming header, so that {@code X_Forwarded_For} is removed along
  * with {@code X-Forwarded-For}. By default every family counts as managed and the set is
  * empty.</p>
+ * <p>That is one half of the stripping. The other half is about the managed families themselves:
+ * the proxy overwrites or strips a managed header by its name, and that leaves the header in its
+ * other spelling in the request, {@code X_Forwarded_For} beside {@code X-Forwarded-For}. An
+ * upstream that reads {@code _} as {@code -} receives it as the header itself. So remove, too,
+ * every incoming header that is another spelling of one of the {@link #managedHeaderNames()},
+ * with
+ * {@link de.cuioss.http.security.validation.HeaderNameFold#isOtherSpellingOfAny(java.util.Collection, String)}.
+ * The managed name itself, which the proxy wrote, stays. The resolver asks its accessor for each
+ * header by its canonical name, so this half protects above all what the request is forwarded
+ * to, and a resolution whose accessor answers for the other spelling too.</p>
  *
  * <h3 id="trusted-range-composition">Composition rule — a trusted range must contain only proxies</h3>
  * <p>The client-IP chain walk consumes the forwarded chain right-to-left and <em>skips</em> every
@@ -101,7 +111,12 @@ import java.util.*;
  *     .build();
  * Set<String> toStrip = xForwardedOnly.unmanagedHeaderNames();
  * // [x-proxycontextpath, x-proxyhost, x-proxyport, x-proxyscheme, forwarded]
- * headers.keySet().removeIf(name -> toStrip.contains(HeaderNameFold.fold(name)));
+ * Set<String> managed = xForwardedOnly.managedHeaderNames();
+ * // [x-forwarded-for, x-forwarded-host, x-forwarded-port, x-forwarded-prefix, x-forwarded-proto]
+ *
+ * // Removes Forwarded and X-Proxy*, and X_Forwarded_For; keeps X-Forwarded-For.
+ * headers.keySet().removeIf(name -> toStrip.contains(HeaderNameFold.fold(name))
+ *         || HeaderNameFold.isOtherSpellingOfAny(managed, name));
  * }</pre>
  *
  * <p>This class is immutable and thread-safe.</p>
@@ -142,6 +157,7 @@ public final class ForwardedResolverConfig {
     private final DeFactoFamily deFactoPrecedence;
     private final Set<ForwardedHeaderFamily> managedFamilies;
     private final Set<String> unmanagedHeaderNames;
+    private final Set<String> managedHeaderNames;
 
     private ForwardedResolverConfig(Builder builder) {
         this.trustAll = builder.trustAll;
@@ -156,6 +172,11 @@ public final class ForwardedResolverConfig {
             unmanaged.addAll(new TreeSet<>(family.headerNames()));
         }
         this.unmanagedHeaderNames = Collections.unmodifiableSet(unmanaged);
+        Set<String> managed = new LinkedHashSet<>();
+        for (ForwardedHeaderFamily family : this.managedFamilies) {
+            managed.addAll(new TreeSet<>(family.headerNames()));
+        }
+        this.managedHeaderNames = Collections.unmodifiableSet(managed);
     }
 
     /**
@@ -221,7 +242,8 @@ public final class ForwardedResolverConfig {
      * compare it with the folded name of an incoming header:
      * {@code unmanagedHeaderNames().contains(HeaderNameFold.fold(name))} also finds
      * {@code X_Forwarded_For}. The resolver itself does not apply this set — it reads all three
-     * families under every configuration.</p>
+     * families under every configuration. {@link #managedHeaderNames()} is the other half of the
+     * stripping: the other spellings of the managed headers.</p>
      *
      * @return the folded names of the unmanaged headers as an unmodifiable set, in the order of
      *         the families and sorted within a family; empty when every family is managed
@@ -229,6 +251,40 @@ public final class ForwardedResolverConfig {
      */
     public Set<String> unmanagedHeaderNames() {
         return unmanagedHeaderNames;
+    }
+
+    /**
+     * The names of the forwarded headers the front proxy <em>does</em> manage: every header of
+     * every one of the {@link #managedFamilies()}. Together with {@link #unmanagedHeaderNames()}
+     * these are all the headers the resolver reads.
+     *
+     * <p>The set is the second half of the stripping recipe. The front proxy overwrites or strips
+     * a managed header by its name, and a comparison by name does not find the header in its
+     * other spelling: {@code X_Forwarded_For} passes a proxy that manages
+     * {@code X-Forwarded-For}, and an upstream that reads {@code _} as {@code -} then receives it
+     * as the header itself. So remove every incoming header that is another spelling of a managed
+     * name, and keep the managed name itself, which the proxy wrote:</p>
+     *
+     * <pre>{@code
+     * Set<String> toStrip = config.unmanagedHeaderNames();
+     * Set<String> managed = config.managedHeaderNames();
+     *
+     * headers.keySet().removeIf(name -> toStrip.contains(HeaderNameFold.fold(name))
+     *         || HeaderNameFold.isOtherSpellingOfAny(managed, name));
+     * }</pre>
+     *
+     * <p>Each name is in its
+     * {@link de.cuioss.http.security.validation.HeaderNameFold#fold(String) folded} form, which
+     * for these names is the lower-case name with its hyphens. The resolver itself does not apply
+     * this set.</p>
+     *
+     * @return the folded names of the managed headers as an unmodifiable set, in the order of
+     *         the families and sorted within a family; never empty
+     * @see de.cuioss.http.security.validation.HeaderNameFold#isOtherSpellingOfAny(java.util.Collection, String)
+     * @since 3.4
+     */
+    public Set<String> managedHeaderNames() {
+        return managedHeaderNames;
     }
 
     /**
@@ -402,6 +458,43 @@ public final class ForwardedResolverConfig {
          * Configure the stripping first; set this knob only to say which family your ingress
          * actually writes.</p>
          *
+         * <p><strong>It is independent of {@link #managedFamilies(Set)}.</strong> The resolver reads
+         * this knob and never the declaration, and the builder accepts every combination of the
+         * two. The knob decides one thing: a field that <em>both</em> de-facto families state with
+         * different values - the scheme, the host, the port. What a combination means for such a
+         * field when one of the two families is declared unmanaged:</p>
+         * <ul>
+         *   <li><em>This knob names the unmanaged family</em>, for example
+         *       {@code managedFamilies(Set.of(X_FORWARDED))} with {@code deFactoPrecedence(X_PROXY)}.
+         *       A header of the unmanaged family that is left in the request then wins the
+         *       disagreement: a value a client wrote is honored over the one the proxy wrote. Once
+         *       the headers {@link ForwardedResolverConfig#unmanagedHeaderNames()} names are
+         *       removed, as the declaration asks, no such header arrives, the families never
+         *       disagree and this knob is never read. The combination is safe only with the
+         *       stripping in place, and says nothing then; name the managed family instead.</li>
+         *   <li><em>This knob names the managed family</em> and the other de-facto family is
+         *       declared unmanaged, which is what the default {@code X_FORWARDED} amounts to under
+         *       {@code managedFamilies(Set.of(X_FORWARDED))}. For a field both families state, the
+         *       value the proxy wrote wins with and without the stripping, and the header that
+         *       was left in the request shows as the disagreement warning HTTP-127.</li>
+         * </ul>
+         * <p><strong>Naming the managed family does not replace the stripping.</strong> Whatever
+         * this knob names, a header of an unmanaged family that is left in the request is honored
+         * in three cases the knob does not reach:</p>
+         * <ul>
+         *   <li>The context path. {@code X-ProxyContextPath} is read ahead of
+         *       {@code X-Forwarded-Prefix} under either setting, so a client-written
+         *       {@code X-ProxyContextPath} wins over the prefix the proxy wrote, and no
+         *       disagreement is logged.</li>
+         *   <li>A field only the unmanaged header states. It is taken unopposed: the port of a
+         *       client-written {@code X-ProxyHost: host:9443} beside a managed
+         *       {@code X-Forwarded-Host: host} that names no port, and every field whose managed
+         *       header is absent.</li>
+         *   <li>The {@code Forwarded} header. It is no de-facto family; a field it states
+         *       differently from the de-facto result is contested and dropped, so a client-written
+         *       {@code Forwarded} costs the field the proxy wrote.</li>
+         * </ul>
+         *
          * @param deFactoPrecedence the family that wins a de-facto disagreement
          * @return this builder
          * @throws NullPointerException if {@code deFactoPrecedence} is {@code null}
@@ -417,8 +510,12 @@ public final class ForwardedResolverConfig {
          *
          * <p>The declaration changes nothing the resolver reads or returns. It decides what
          * {@link ForwardedResolverConfig#unmanagedHeaderNames()} answers: the headers of every
-         * other family, which the caller removes before resolving and forwarding. See the
-         * class-level <a href="#managed-families">managed families</a> section.</p>
+         * other family, which the caller removes before resolving and forwarding, and what
+         * {@link ForwardedResolverConfig#managedHeaderNames()} answers: the headers of these
+         * families, whose other spellings the caller removes as well. See the
+         * class-level <a href="#managed-families">managed families</a> section, and
+         * {@link #deFactoPrecedence(DeFactoFamily)} for what the tie-breaker means for a family
+         * that is not declared here.</p>
          *
          * @param managedFamilies the families the front proxy overwrites or strips; at least one
          * @return this builder

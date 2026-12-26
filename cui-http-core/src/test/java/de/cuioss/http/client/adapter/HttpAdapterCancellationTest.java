@@ -43,6 +43,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.io.IOException;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Arrays;
@@ -50,6 +51,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -73,6 +75,9 @@ class HttpAdapterCancellationTest {
 
     /** The "Done when" bound: a request that was given up ends within three seconds. */
     private static final long ENDED_WITHIN_SECONDS = 3;
+
+    /** Longer than the two seconds a test observes a held callback for, so the latch outlasts the observation. */
+    private static final long CALLBACK_HELD_AT_MOST_SECONDS = 5;
 
     private static final String BODY_IS_STALLING = "the body is stalling";
 
@@ -133,18 +138,22 @@ class HttpAdapterCancellationTest {
 
     /** The futures of this library a caller can hold for one GET. */
     enum Call {
-        ETAG_AWARE(false, HttpAdapter::get),
-        RESILIENT(true, adapter -> ResilientHttpAdapter.wrap(adapter, RETRY).get()),
-        WITH_DEADLINE(false, adapter -> HttpAdapter.withDeadline(adapter.get(), DISTANT_DEADLINE)),
-        RESILIENT_WITH_DEADLINE(true, adapter -> HttpAdapter.withDeadline(
+        ETAG_AWARE(false, false, HttpAdapter::get),
+        RESILIENT(true, false, adapter -> ResilientHttpAdapter.wrap(adapter, RETRY).get()),
+        WITH_DEADLINE(false, true, adapter -> HttpAdapter.withDeadline(adapter.get(), DISTANT_DEADLINE)),
+        RESILIENT_WITH_DEADLINE(true, true, adapter -> HttpAdapter.withDeadline(
                 ResilientHttpAdapter.wrap(adapter, RETRY).get(), DISTANT_DEADLINE));
 
         private final boolean retrying;
 
+        private final boolean bounded;
+
         private final Function<HttpAdapter<String>, CompletableFuture<HttpResult<String>>> start;
 
-        Call(boolean retrying, Function<HttpAdapter<String>, CompletableFuture<HttpResult<String>>> start) {
+        Call(boolean retrying, boolean bounded,
+                Function<HttpAdapter<String>, CompletableFuture<HttpResult<String>>> start) {
             this.retrying = retrying;
+            this.bounded = bounded;
             this.start = start;
         }
     }
@@ -254,6 +263,49 @@ class HttpAdapterCancellationTest {
         assertTrue(future.cancel(true), "the call was still retrying");
     }
 
+    /**
+     * What ends the request is an action the library chained to the returned future before the
+     * caller got it. A completion runs the actions of a future one after the other on the
+     * completing thread, the caller's first, so the request ends only when the caller's callback
+     * has returned. The order is the one the JDK runs dependent actions in; its documentation
+     * does not promise it.
+     */
+    @ParameterizedTest(name = "A callback on the returned future that blocks delays the end of the request ({0})")
+    @EnumSource(Call.class)
+    void blockingCallbackOnTheReturnedFutureDelaysTheEndOfTheRequest(Call call) throws Exception {
+        try (StalledBodyServer server = new StalledBodyServer()) {
+            CompletableFuture<HttpResult<String>> future = call.start.apply(adapterFor(server.url()));
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
+            CountDownLatch callbackRuns = new CountDownLatch(1);
+            CountDownLatch callbackMayReturn = new CountDownLatch(1);
+            future.whenComplete((_, _) -> {
+                callbackRuns.countDown();
+                awaitQuietly(callbackMayReturn);
+            });
+
+            CompletableFuture<Boolean> cancelling = CompletableFuture.supplyAsync(() -> future.cancel(true));
+
+            assertTrue(callbackRuns.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the caller's callback runs");
+            await().during(STILL_RUNNING_FOR).atMost(Duration.ofSeconds(2))
+                    .until(() -> !cancelling.isDone() && !server.endedByClient().isDone());
+            callbackMayReturn.countDown();
+            assertAll("after the callback has returned",
+                    () -> assertTrue(cancelling.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the cancellation returns"),
+                    () -> assertTrue(server.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                            SERVER_SAW_THE_END));
+        }
+    }
+
+    /** Waits for a latch the test releases, for a bounded time, so that a failed test leaves no thread blocked. */
+    private static boolean awaitQuietly(CountDownLatch latch) {
+        try {
+            return latch.await(CALLBACK_HELD_AT_MOST_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException _) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     @ParameterizedTest(name = "cancel(false) on a derived stage completes that stage only, and the request runs on ({0})")
     @EnumSource(Call.class)
     void cancellingDerivedStageWithoutInterruptLeavesTheRequest(Call call) throws Exception {
@@ -270,6 +322,123 @@ class HttpAdapterCancellationTest {
             assertTrue(server.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
                     ROOT_STILL_ENDS_IT);
         }
+    }
+
+    @ParameterizedTest(name = "cancel(true) on a derived stage that is cancelled already leaves the request, and a sibling stage receives the response ({0})")
+    @EnumSource(Call.class)
+    void cancellingCancelledDerivedStageLeavesTheRequest(Call call) throws Exception {
+        try (StalledBodyServer server = new StalledBodyServer()) {
+            CompletableFuture<HttpResult<String>> future = call.start.apply(adapterFor(server.url()));
+            CompletableFuture<Boolean> derived = future.thenApply(HttpResult::isSuccess);
+            CompletableFuture<Optional<String>> sibling = future.thenApply(HttpResult::getContent);
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
+            assertTrue(derived.cancel(false), DERIVED_REPORTS_CANCELLATION);
+
+            boolean cancelledAgain = derived.cancel(true);
+
+            assertTrue(cancelledAgain, "a cancelled stage answers a further cancellation with true");
+            assertFalse(future.isDone(), "the call runs on");
+            server.completeBody();
+            assertEquals(Optional.of(StalledBodyServer.BODY), sibling.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                    "the sibling stage receives the response");
+        }
+    }
+
+    /** The adapters whose future a caller derives a stage from before it bounds that stage. */
+    static Stream<Call> callsWithoutDeadline() {
+        return Arrays.stream(Call.values()).filter(call -> !call.bounded);
+    }
+
+    @ParameterizedTest(name = "cancel(false) on a derived stage handed to withDeadline leaves the request ({0})")
+    @MethodSource("callsWithoutDeadline")
+    void cancellingDerivedStageUnderADeadlineWithoutInterruptLeavesTheRequest(Call call) throws Exception {
+        try (StalledBodyServer server = new StalledBodyServer()) {
+            CompletableFuture<HttpResult<String>> future = call.start.apply(adapterFor(server.url()));
+            CompletableFuture<HttpResult<String>> derived = future.thenApply(Function.identity());
+            CompletableFuture<HttpResult<String>> bounded = HttpAdapter.withDeadline(derived, DISTANT_DEADLINE);
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
+
+            assertTrue(derived.cancel(false), DERIVED_REPORTS_CANCELLATION);
+
+            assertTrue(bounded.isCompletedExceptionally(), "the bounded future reports the end of its exchange");
+            assertFalse(future.isDone(), "the call runs on");
+            server.completeBody();
+            assertEquals(Optional.of(StalledBodyServer.BODY),
+                    future.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS).getContent(),
+                    "the call completes with the response");
+        }
+    }
+
+    @ParameterizedTest(name = "A deadline that passes on a derived stage ends the request ({0})")
+    @MethodSource("callsWithoutDeadline")
+    void deadlineOnDerivedStageEndsTheRequest(Call call) throws Exception {
+        try (StalledBodyServer server = new StalledBodyServer()) {
+            CompletableFuture<HttpResult<String>> future = call.start.apply(adapterFor(server.url()));
+            CompletableFuture<HttpResult<String>> bounded = HttpAdapter.withDeadline(
+                    future.thenApply(Function.identity()), STILL_RUNNING_FOR);
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
+
+            HttpResult<String> result = bounded.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS);
+
+            assertAll("deadline on a derived stage",
+                    () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()),
+                    () -> assertTrue(future.isCancelled(), "the call is cancelled"),
+                    () -> assertTrue(server.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                            SERVER_SAW_THE_END));
+        }
+    }
+
+    /**
+     * A failure of the converter and the record the adapter writes for it while the call is still
+     * wanted.
+     */
+    record ConversionFailure(String identifier, TestLogLevel level, RuntimeException failure) {
+
+        @Override
+        public String toString() {
+            return identifier;
+        }
+    }
+
+    static Stream<ConversionFailure> conversionFailures() {
+        return Stream.of(
+                new ConversionFailure("HTTP-114", TestLogLevel.WARN,
+                        new CompletionException(new IOException("conversion lost the stream"))),
+                new ConversionFailure("HTTP-200", TestLogLevel.ERROR, new IllegalStateException("conversion failed")));
+    }
+
+    @ParameterizedTest(name = "A call given up while the response is converted is not logged as {0}")
+    @MethodSource("conversionFailures")
+    @ModuleDispatcher(providerMethod = "getUnavailableDispatcher")
+    void callGivenUpWhileTheConverterRunsIsNotLogged(ConversionFailure conversion, URIBuilder uriBuilder)
+            throws Exception {
+        String url = uriBuilder.addPathSegments(UnavailableDispatcher.BASE.substring(1), UnavailableDispatcher.PATH_OK)
+                .build().toString();
+        HeldConverter converter = new HeldConverter(conversion.failure());
+        CompletableFuture<HttpResult<String>> future = adapterFor(url, converter).get();
+        assertTrue(converter.converting.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the response is there");
+
+        assertTrue(future.cancel(true), "the caller gives the call up");
+        converter.proceed.countDown();
+
+        assertTrue(converter.converted.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the conversion ran to its end");
+        await().during(STILL_RUNNING_FOR).atMost(Duration.ofSeconds(2))
+                .untilAsserted(() -> LogAsserts.assertNoLogMessagePresent(conversion.level(), ETagAwareHttpAdapter.class));
+    }
+
+    @ParameterizedTest(name = "A conversion that fails for a call nobody gave up is logged as {0}")
+    @MethodSource("conversionFailures")
+    @ModuleDispatcher(providerMethod = "getUnavailableDispatcher")
+    void failedConversionOfARunningCallIsLogged(ConversionFailure conversion, URIBuilder uriBuilder) throws Exception {
+        String url = uriBuilder.addPathSegments(UnavailableDispatcher.BASE.substring(1), UnavailableDispatcher.PATH_OK)
+                .build().toString();
+        HeldConverter converter = new HeldConverter(conversion.failure());
+        converter.proceed.countDown();
+
+        HttpResult<String> result = adapterFor(url, converter).get().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS);
+
+        assertFalse(result.isSuccess(), "the call fails");
+        LogAsserts.assertSingleLogMessagePresentContaining(conversion.level(), conversion.identifier());
     }
 
     @ParameterizedTest(name = "cancel(true) on a derived stage that outlives the call cancels that stage alone ({0})")
@@ -429,6 +598,17 @@ class HttpAdapterCancellationTest {
         final CountDownLatch proceed = new CountDownLatch(1);
         final CountDownLatch converted = new CountDownLatch(1);
 
+        /** What the conversion ends with once it may proceed, or {@code null} for the content. */
+        private final @Nullable RuntimeException failure;
+
+        HeldConverter() {
+            this(null);
+        }
+
+        HeldConverter(@Nullable RuntimeException failure) {
+            this.failure = failure;
+        }
+
         @Override
         public Optional<String> convert(@Nullable Object rawContent) {
             converting.countDown();
@@ -440,6 +620,9 @@ class HttpAdapterCancellationTest {
                 Thread.currentThread().interrupt();
             } finally {
                 converted.countDown();
+            }
+            if (failure != null) {
+                throw failure;
             }
             return Optional.ofNullable(rawContent).map(Object::toString);
         }

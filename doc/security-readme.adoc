@@ -98,6 +98,17 @@ CanonicalPath same = pipeline.validateDecodedPath("/files/a b%c|d/ü").orElseThr
   two hex digits (`100%`, `b%c`) is accepted.
 * Use the method that matches the input. A decoded path passed to `validateWirePath` or
   `validate` is decoded a second time.
+* `validateWirePath` rejects two inputs that `validate` accepts, both with `PATH_TOO_LONG`,
+  because the length limit applies to the wire form too: a path with raw characters outside the
+  path set under a configuration that admits them, and a path whose Unicode fold is longer than
+  the input.
+* Where the configuration normalizes Unicode, both forms hold the folded path: `/%EF%BD%81dmin`,
+  whose first letter is the full-width `a`, comes back as `/admin` in `decoded()` and in `wire()`.
+* An input that bears a scheme (`http://example.com/a/./b`) is not rewritten: its single-dot and
+  empty segments stay in both forms.
+
+xref:http-security/configuration.adoc#path-result[The result of the URL-path pipeline] lists
+the settings that shape the two forms and the verdicts for a decoded input.
 
 === HTTPHeaderValidationPipeline
 
