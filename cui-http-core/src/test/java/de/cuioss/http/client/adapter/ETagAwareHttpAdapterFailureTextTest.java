@@ -257,7 +257,7 @@ class ETagAwareHttpAdapterFailureTextTest {
                 () -> assertEquals(3, etagLines.size(),
                         "the ETag is logged when it is stored, sent and stored again: " + etagLines),
                 () -> assertEquals(List.of(), etagLines.stream()
-                        .filter(line -> line.contains(HostileETagDispatcher.CONTROL_CHARACTER)).toList(),
+                                .filter(line -> line.contains(HostileETagDispatcher.CONTROL_CHARACTER)).toList(),
                         "no line carries the control character"));
     }
 
@@ -472,7 +472,7 @@ class ETagAwareHttpAdapterFailureTextTest {
         @Override
         public Optional<MockResponse> handleGet(RecordedRequest request) {
             return Optional.of(new MockResponse(200, new Headers.Builder()
-                    .addUnsafeNonAscii("ETag", "\"" + READABLE_PART + CONTROL_CHARACTER + "HTTP-999: forged\"").build(),
+                            .addUnsafeNonAscii("ETag", "\"" + READABLE_PART + CONTROL_CHARACTER + "HTTP-999: forged\"").build(),
                     "content"));
         }
 

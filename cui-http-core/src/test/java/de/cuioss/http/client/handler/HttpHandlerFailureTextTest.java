@@ -36,6 +36,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import javax.net.ssl.SSLContext;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
@@ -47,8 +48,6 @@ import java.util.function.Supplier;
 import java.util.logging.LogRecord;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
-
-import javax.net.ssl.SSLContext;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -190,20 +189,20 @@ class HttpHandlerFailureTextTest {
                 rejected("cleartext with an SSL context", () -> HttpHandler.builder().url(uriWithSecrets("http"))
                         .allowInsecureHttp(true).sslContext(defaultSslContext()), "http://api.example.org/data"),
                 rejected("cleartext without hostname verification", () -> HttpHandler.builder()
-                        .url(uriWithSecrets("http")).allowInsecureHttp(true).verifyHostname(false),
+                                .url(uriWithSecrets("http")).allowInsecureHttp(true).verifyHostname(false),
                         "http://api.example.org/data"),
                 rejected("cleartext with TLS versions", () -> HttpHandler.builder().url(uriWithSecrets("http"))
-                        .allowInsecureHttp(true).tlsVersions(new SecureSSLContextProvider()),
+                                .allowInsecureHttp(true).tlsVersions(new SecureSSLContextProvider()),
                         "http://api.example.org/data"),
                 rejected("URL string that is no URI", () -> HttpHandler.builder()
-                        .url("https://user:" + OWN_SECRET + "@api.example.org/da ta?api_key=" + OWN_SECRET),
+                                .url("https://user:" + OWN_SECRET + "@api.example.org/da ta?api_key=" + OWN_SECRET),
                         "Invalid URL: https://api.example.org/da ta"),
                 rejected("URL string that is no URI and may hold user information behind its scheme",
                         () -> HttpHandler.builder()
                                 .url("user:" + OWN_SECRET + "@api.example.org/da ta?api_key=" + OWN_SECRET),
                         "Invalid URL: user:"),
                 rejected("host and port without a scheme that are no URI", () -> HttpHandler.builder()
-                        .url("api.example.org:8443/da ta?api_key=" + OWN_SECRET),
+                                .url("api.example.org:8443/da ta?api_key=" + OWN_SECRET),
                         "Invalid URL: https://api.example.org:8443/da ta"));
     }
 

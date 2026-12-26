@@ -26,7 +26,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
@@ -210,7 +209,7 @@ class ForwardedManagedFamiliesTest {
                 () -> assertEquals(List.of("x-forwarded-for", "x-forwarded-host", "x-forwarded-port",
                         "x-forwarded-prefix", "x-forwarded-proto"), new ArrayList<>(managed)),
                 () -> assertEquals(List.of("x-proxycontextpath", "x-proxyhost", "x-proxyport", "x-proxyscheme",
-                        "forwarded"),
+                                "forwarded"),
                         new ArrayList<>(managing(ForwardedHeaderFamily.RFC_7239, ForwardedHeaderFamily.X_PROXY)
                                 .managedHeaderNames()), "in the order of the families, sorted within one"),
                 () -> assertEquals(10, all.managedHeaderNames().size(), "every header the resolver reads"),
@@ -293,17 +292,17 @@ class ForwardedManagedFamiliesTest {
      */
     @Test
     @DisplayName("the document shows the recipe this test runs")
-    void documentShowsTheRecipeTheTestRuns() throws IOException {
+    void documentShowsTheRecipeTheTestRuns() throws Exception {
         List<String> recipe = linesBetween(codeLines(Files.readAllLines(locate(TEST_SOURCE))), "recipe:start",
                 "recipe:end");
         List<String> document = codeLines(Files.readAllLines(locate(DOCUMENT)));
 
         assertAll(
                 () -> assertEquals(List.of(
-                        "Set<String> toStrip = config.unmanagedHeaderNames();",
-                        "Set<String> managed = config.managedHeaderNames();",
-                        "headers.keySet().removeIf(name -> toStrip.contains(HeaderNameFold.fold(name))",
-                        "|| HeaderNameFold.isOtherSpellingOfAny(managed, name));"), recipe,
+                                "Set<String> toStrip = config.unmanagedHeaderNames();",
+                                "Set<String> managed = config.managedHeaderNames();",
+                                "headers.keySet().removeIf(name -> toStrip.contains(HeaderNameFold.fold(name))",
+                                "|| HeaderNameFold.isOtherSpellingOfAny(managed, name));"), recipe,
                         "the lines of strip(..) between its markers"),
                 () -> assertTrue(Collections.indexOfSubList(document, recipe) >= 0,
                         "doc/forwarded-header-resolution.adoc shows these lines in this order: " + recipe));
