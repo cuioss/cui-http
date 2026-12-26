@@ -38,7 +38,7 @@ first. Done therefore means PLAN-06 landed as well, before 3.4 is cut.
   request 340 (two deadline tests wait for the call to end) is merged as `b2cb4c5`.
 - Landed and archived: PLAN-06 (pull request 342, `872dcec`), record `landings/PLAN-06.md`.
 - PLAN-07 — ping answers `UNKNOWN` for a host the JDK client refuses, plus a limit for the blocking test calls and
-  two passages of the upgrade notes. Three small deliverables. The only staged plan.
+  two passages of the upgrade notes. Three small deliverables. The last plan, running since 2026-12-27.
 
 ## Decisions
 
