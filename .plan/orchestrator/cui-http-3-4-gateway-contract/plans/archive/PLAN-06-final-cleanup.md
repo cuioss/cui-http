@@ -163,13 +163,17 @@ later; line numbers below are those of `b2cb4c5`.
 - OBSERVED: the resolver's class Javadoc names `unmanagedHeaderNames()` alone — read at `cui-http-core/src/main/java/de/cuioss/http/forwarded/ForwardedHeaderResolver.java` § class Javadoc (lines 79-86)
   - verdict: corroborated | checked_at: b2cb4c5 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: re-read by the orchestrator at b2cb4c5
 - HYPOTHESIS: the entries C3 to C21 of deliverable 1 hold as described — confirm/refute at `cui-http-core/src/test/java/de/cuioss/http/client/` § the lines each entry names (verify-at-outline)
+  - verdict: corroborated | checked_at: b2cb4c5 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: mechanism read at b2cb4c5, see landings/PLAN-06.md
 - HYPOTHESIS: the surefire configuration runs the tests of `cui-http-core` one after another in one fork — confirm/refute at `pom.xml` and the parent pom `cui-java-parent` (verify-at-outline)
+  - verdict: corroborated | checked_at: b2cb4c5 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: no fork or parallel setting in pom.xml and cui-parent-pom 2.2.0
 - HYPOTHESIS: a `Location` value with a leading blank reaches the handler over HTTP/2 and one with a leading U+00A0 over HTTP/1.1 — confirm/refute with a test at `cui-http-core/src/test/java/de/cuioss/http/client/handler/HttpHandlerFailureTextTest.java` (verify-at-outline)
+  - verdict: contradicted | checked_at: b2cb4c5 | by: cui-http-3-4-gateway-contract/analyze | rescoped: no | evidence: HTTP/2 half refuted by the run's probe, the JDK trims the blank; U+00A0 half holds
 - OBSERVED: the class Javadoc of `ForwardedHeaderFamily` names `unmanagedHeaderNames()` alone — read at `cui-http-core/src/main/java/de/cuioss/http/forwarded/ForwardedHeaderFamily.java` § class Javadoc (lines 32-36)
   - verdict: corroborated | checked_at: b2cb4c5 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: re-read by the orchestrator at b2cb4c5
 - OBSERVED: `managedHeaderNames` and `unmanagedHeaderNames` are assigned as `Collections.unmodifiableSet(..)` in the constructor and returned as they are — read at `cui-http-core/src/main/java/de/cuioss/http/forwarded/ForwardedResolverConfig.java` (lines 174, 179, 252 and 286)
   - verdict: corroborated | checked_at: b2cb4c5 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: re-read by the orchestrator at b2cb4c5
 - HYPOTHESIS: code-scanning alerts 98 and 103 are open on `main` — confirm/refute at the repository's code-scanning alerts (verify-at-outline)
+  - verdict: corroborated | checked_at: b2cb4c5 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: alerts read by the orchestrator, 98 and 103 open on main
 
 ## Expected Surface
 
