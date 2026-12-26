@@ -23,7 +23,9 @@ exchange (findings VS-1, VS-33, CL-2 there), and the adapter logs the text of a 
 of its merged code left two major points that PLAN-04 closes. Done therefore means PLAN-01, PLAN-02 and PLAN-04
 landed as well. On 2026-12-26 the operator added a closeout before the release: PLAN-05 takes up the minors
 of the four landings, because the ledger is not read after it is archived. Done therefore means PLAN-05
-landed too, before 3.4 is cut.
+landed too, before 3.4 is cut. PLAN-05 landed on 2026-12-26 (pull request 339); one of its tests failed once
+on `main`, and the operator asked for a final cleanup plan that collects every open point, the test races
+first. Done therefore means PLAN-06 landed as well, before 3.4 is cut.
 
 
 ## Queue annotations
@@ -32,8 +34,12 @@ landed too, before 3.4 is cut.
   `36b4ac2`; carried QR-035, QR-194, QR-073 and QR-130, history.md:31-33), PLAN-03 (pull request 327,
   `e7f8093`, history.md:34) and PLAN-04 (pull request 333, `162c935`, history.md:35). Each has its record under
   `landings/`.
-- PLAN-05 — closeout: the minors of `landings/PLAN-01.md` to `landings/PLAN-04.md`, six deliverables, three
-  in the client packages and three in the security and forwarded packages. The only staged plan.
+- Landed and archived: PLAN-05 (pull request 339, `365bc92`), record `landings/PLAN-05.md`. Its follow-up pull
+  request 340 (two deadline tests wait for the call to end) was open on 2026-12-26.
+- PLAN-06 — final cleanup: the 21 timing-dependent places in the client tests (C1 to C21), the target text
+  that still prints part of a password, the strip recipe in three more places, and the residue of the
+  closeout (code-scanning alerts 98 to 102, the full `verify`). Four deliverables. The only staged plan. Not
+  to be emitted while pull request 340 is open: both touch the same two test files.
 
 ## Decisions
 
@@ -102,6 +108,19 @@ landed too, before 3.4 is cut.
   ADR index, reflection-derived inventories), and that only `_` and `-` fold in a header name (fixed by the
   spec of PLAN-02).
 - 2026-12-26 — The 3.4 release now waits for PLAN-05; the release watch is changed accordingly.
+- 2026-12-26 — `analyze` of PLAN-05 (pull request 339, `365bc92`): shipped, no blocker. All 21 claims of the
+  spec corroborated at `36b4ac2`. Three majors by reading: `targetForMessage` names
+  `https://user:pa/s?s@host/data` as `https://user:pa/s` (re-read by the orchestrator); two deadline tests read
+  `isCancelled()` too early (one failed once on `main`, repaired by the open pull request 340); the builder's
+  `IllegalArgumentException` keeps the URI parser's exception, which quotes the input, as its cause.
+- 2026-12-26 — Final cleanup staged as PLAN-06 on the operator's request ("collect all open issues,
+  especially the test race conditions"). Decided by the orchestrator, for the operator to overrule: the
+  parser's exception is no longer kept as cause (in line with PLAN-05, deliverable 2(b)); pull request 340
+  stays with the run that opened it and is PLAN-06's precondition, not part of it; code-scanning alerts are
+  never dismissed by a run. Not planned, on purpose: `https://user:1234/x@host/path` (host, port and path by
+  RFC 3986), a deterministic test of the guard `pending != this` (not observable), a change of the order in
+  which `withDeadline` cancels a derived stage and the call.
+- 2026-12-26 — The 3.4 release now waits for PLAN-06 and for pull request 340.
 
 ## Open Defects
 
@@ -111,10 +130,10 @@ landed too, before 3.4 is cut.
 
 Two entries are live, verbatim from history.md:78-82; the third (history.md:83-84) was retired by `handle-open`, see Decisions.
 
-- After PLAN-05 landed (PLAN-01 to PLAN-04 have): cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
+- After PLAN-06 landed and pull request 340 is merged (PLAN-01 to PLAN-05 have landed): cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
   PLAN-09 is re-grounded and un-parked.
   [keep: owed_outside — PLAN-09 is a plan of the API Sheriff repository; the release and the notice are still owed]
-  [decided 2026-12-26: armed until PLAN-05 landed — see Decisions, closeout]
+  [decided 2026-12-26: armed until PLAN-06 landed — see Decisions, final cleanup]
 - After 3.4 is released: tell Token-Sheriff that the deadline and the sanitised failure text exist, so its
   findings VS-1, VS-33, CL-2 and VS-10 can use them.
   [decided 2026-12-26: stays armed until 3.4 is released — see Decisions, `handle-open`]
