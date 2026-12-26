@@ -1178,6 +1178,26 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
      * @param cacheKey Cache key for storing new entries
      * @return HttpResult with success or failure status
      */
+    /**
+     * Stores the representation of a fresh GET 200 under its ETag, or evicts the entry the
+     * response superseded when no replacement can be built from it.
+     *
+     * @param cacheKey Cache key of the request
+     * @param etag ETag the response named, or {@code null}
+     * @param content Converted body, empty if the conversion yielded none
+     */
+    private void maintainCacheForFreshGet(String cacheKey, @Nullable String etag, Optional<T> content) {
+        if (etag == null || content.isEmpty()) {
+            evictFromCache(cacheKey);
+            return;
+        }
+        putInCache(cacheKey, new CacheEntry<>(content.get(), etag, System.currentTimeMillis()));
+        // The ETag is chosen by the remote peer, so it is written as any remote text is.
+        if (LOGGER.isDebugEnabled()) {
+            LOGGER.debug("Cached GET response with ETag: %s", HttpHandler.sanitizeForMessage(etag));
+        }
+    }
+
     private HttpResult<T> handleHttpResponse(
             HttpResponse<?> response,
             HttpMethod method,
@@ -1217,15 +1237,7 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
         // unparseable-body cases reachable at all: evicting after that early return would never
         // execute for them, leaving a later failure free to serve content the 200 replaced.
         if (method == HttpMethod.GET && statusCode == 200) {
-            if (etag != null && content.isPresent()) {
-                putInCache(cacheKey, new CacheEntry<>(content.get(), etag, System.currentTimeMillis()));
-                // The ETag is chosen by the remote peer, so it is written as any remote text is.
-                if (LOGGER.isDebugEnabled()) {
-                    LOGGER.debug("Cached GET response with ETag: %s", HttpHandler.sanitizeForMessage(etag));
-                }
-            } else {
-                evictFromCache(cacheKey);
-            }
+            maintainCacheForFreshGet(cacheKey, etag, content);
         }
 
         // Handle conversion failure. Three exemptions: converters that intentionally produce no

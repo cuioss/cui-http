@@ -84,7 +84,10 @@ class ExchangeFutureTest {
     @DisplayName("A cancellation of the call from inside its own completion returns and leaves it cancelled")
     void cancellingTheCallFromItsOwnCompletionReturns() {
         CompletableFuture<String> call = ExchangeFuture.ofCall();
-        // Runs while the call is being completed: the reference to the call is not emptied yet.
+        // Runs while the call is being completed. The nested cancel finds the call done and
+        // passes nothing on, so the test shows that the cancellation does not recurse; it does
+        // not reach the state in which a second thread still reads the call as pending, which
+        // racingCancellationsOfTheCallReturn is for.
         call.whenComplete((_, _) -> call.cancel(true));
 
         boolean cancelled = call.cancel(true);

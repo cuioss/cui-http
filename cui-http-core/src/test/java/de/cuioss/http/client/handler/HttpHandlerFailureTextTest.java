@@ -194,7 +194,17 @@ class HttpHandlerFailureTextTest {
                         "http://api.example.org/data"),
                 rejected("cleartext with TLS versions", () -> HttpHandler.builder().url(uriWithSecrets("http"))
                         .allowInsecureHttp(true).tlsVersions(new SecureSSLContextProvider()),
-                        "http://api.example.org/data"));
+                        "http://api.example.org/data"),
+                rejected("URL string that is no URI", () -> HttpHandler.builder()
+                        .url("https://user:" + OWN_SECRET + "@api.example.org/da ta?api_key=" + OWN_SECRET),
+                        "Invalid URL: https://api.example.org/da ta"),
+                rejected("URL string that is no URI and may hold user information behind its scheme",
+                        () -> HttpHandler.builder()
+                                .url("user:" + OWN_SECRET + "@api.example.org/da ta?api_key=" + OWN_SECRET),
+                        "Invalid URL: user:"),
+                rejected("host and port without a scheme that are no URI", () -> HttpHandler.builder()
+                        .url("api.example.org:8443/da ta?api_key=" + OWN_SECRET),
+                        "Invalid URL: https://api.example.org:8443/da ta"));
     }
 
     private static Arguments rejected(String name,
@@ -281,19 +291,22 @@ class HttpHandlerFailureTextTest {
     @ModuleDispatcher
     void refusedPingIsLoggedWithoutQueryStrings(URIBuilder uriBuilder) {
         HttpStatusFamily family;
+        String startWithoutQuery;
         try (HttpHandler handler = HttpHandler.builder()
                      .url(uriBuilder.addPathSegments("handler-failure-text", "start")
                              .addQueryParameter("session", OWN_SECRET).build().toString())
                      .allowInsecureHttp(true)
                      .build()) {
+            URI start = handler.getUri();
+            startWithoutQuery = start.getScheme() + "://" + start.getRawAuthority() + start.getRawPath();
             family = handler.pingGet();
         }
 
         assertAll("HTTP-117",
                 () -> assertEquals(HttpStatusFamily.UNKNOWN, family),
-                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN, "HTTP-117"),
-                () -> LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "/handler-failure-text/start to "
-                        + QueryRedirectDispatcher.TARGET_WITHOUT_QUERY + ": CROSS_ORIGIN"),
+                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN,
+                        "HTTP-117: Refusing to follow redirect from " + startWithoutQuery + " to "
+                                + QueryRedirectDispatcher.TARGET_WITHOUT_QUERY + ": CROSS_ORIGIN"),
                 () -> assertNoRecordContains(OWN_SECRET),
                 () -> assertNoRecordContains(QueryRedirectDispatcher.TARGET_SECRET));
     }
@@ -306,8 +319,7 @@ class HttpHandlerFailureTextTest {
         }
 
         assertAll("HTTP-116",
-                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN, "HTTP-116"),
-                () -> LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN,
+                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN,
                         "HTTP-116: TLS hostname verification disabled for https://api.example.org/data (verifyHostname=false)"),
                 () -> assertNoRecordContains(OWN_SECRET));
     }
@@ -330,12 +342,10 @@ class HttpHandlerFailureTextTest {
 
         assertAll("HTTP-106 and HTTP-115",
                 () -> assertEquals(HttpStatusFamily.UNKNOWN, family),
-                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN, "HTTP-106"),
-                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN, "HTTP-115"),
-                () -> LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN,
-                        "URI http://127.0.0.1:" + closedPort + "/ping:"),
-                () -> LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN,
-                        "for http://127.0.0.1:" + closedPort + "/ping "),
+                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN,
+                        "HTTP-106: IO error while pinging URI http://127.0.0.1:" + closedPort + "/ping:"),
+                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN,
+                        "HTTP-115: Using cleartext HTTP for http://127.0.0.1:" + closedPort + "/ping "),
                 () -> assertNoRecordContains(OWN_SECRET));
     }
 
@@ -343,6 +353,7 @@ class HttpHandlerFailureTextTest {
     @DisplayName("HTTP-107 names the pinged URI without its query string")
     void interruptedPingIsLoggedWithoutQueryString() throws Exception {
         HttpStatusFamily family;
+        int silentPort;
         // Accepts the connection in its backlog and never answers, so the ping is still waiting
         // when it meets the interrupt.
         try (ServerSocket silent = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
@@ -350,13 +361,14 @@ class HttpHandlerFailureTextTest {
                      .url("http://127.0.0.1:" + silent.getLocalPort() + "/ping?api_key=" + OWN_SECRET)
                      .allowInsecureHttp(true)
                      .build()) {
+            silentPort = silent.getLocalPort();
             family = pingWhileInterrupted(handler);
         }
 
         assertAll("HTTP-107",
                 () -> assertEquals(HttpStatusFamily.UNKNOWN, family),
-                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN, "HTTP-107"),
-                () -> LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "/ping: "),
+                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN,
+                        "HTTP-107: Interrupted while pinging URI http://127.0.0.1:" + silentPort + "/ping: "),
                 () -> assertNoRecordContains(OWN_SECRET));
     }
 

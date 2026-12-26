@@ -355,8 +355,9 @@ the same path receives under the same configuration.
 |===
 
 Use the entry point that matches the input. A decoded path passed to `validate` or
-`validateWirePath` is decoded a second time: a space or a non-ASCII character is rejected as a
-character the wire form does not hold, and a literal `%41` is read as `A`. See
+`validateWirePath` is decoded a second time: a space is rejected as a character the wire form does
+not hold, as is a non-ASCII character unless the configuration admits it (`allowExtendedAscii`),
+and a literal `%41` is read as `A`. See
 xref:../security-readme.adoc#canonical-path[Decoded form and wire form of a path] for the
 guarantees of a `CanonicalPath`.
 

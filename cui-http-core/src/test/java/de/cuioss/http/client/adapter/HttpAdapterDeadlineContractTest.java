@@ -320,7 +320,6 @@ class HttpAdapterDeadlineContractTest {
                 () -> assertEquals("deadline", noDeadline.getMessage()));
     }
 
-    /** An adapter whose every call returns the one exchange the test handed in. */
     /**
      * An exchange whose completion a test holds back until the deadline has fired. The timer of
      * {@code withDeadline} cancels the exchange when the deadline passes, which is what tells this
@@ -359,6 +358,7 @@ class HttpAdapterDeadlineContractTest {
         }
     }
 
+    /** An adapter whose every call returns the one exchange the test handed in. */
     private static final class ControlledAdapter implements HttpAdapter<String> {
 
         final CompletableFuture<HttpResult<String>> exchange;

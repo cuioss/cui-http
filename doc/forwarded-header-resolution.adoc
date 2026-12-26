@@ -496,19 +496,33 @@ The builder rejects an empty set: a proxy tier that manages no family leaves the
 to rest a result on.
 
 The builder accepts every combination of `managedFamilies` and `deFactoPrecedence`: the resolver
-reads the tie-breaker and never the declaration. Where one of the two de-facto families is
-declared unmanaged, the combination means:
+reads the tie-breaker and never the declaration. The tie-breaker decides one thing, a field that
+both de-facto families state with different values: the scheme, the host, the port. Where one of
+the two families is declared unmanaged, the combination means for such a field:
 
 * *The tie-breaker names the unmanaged family*, such as `managedFamilies(Set.of(X_FORWARDED))` with
-  `deFactoPrecedence(X_PROXY)`. An `X-Proxy*` header that is left in the request then wins every
+  `deFactoPrecedence(X_PROXY)`. An `X-Proxy*` header that is left in the request then wins the
   disagreement, so a value a client wrote is honored over the one the proxy wrote. With the recipe
   above applied, no such header arrives, the families never disagree, and the tie-breaker is never
   read. Name the managed family instead.
 * *The tie-breaker names the managed family* and the other de-facto family is unmanaged, which the
   default `X_FORWARDED` amounts to under `managedFamilies(Set.of(X_FORWARDED))`. The value the
-  proxy wrote wins with and without the stripping. An unmanaged header that is left in the request
-  shows as the warning `HTTP-127` only; it is still resolved on its own where the managed header
-  is absent, so the recipe is needed here too.
+  proxy wrote wins with and without the stripping, and the `X-Proxy*` header that was left in the
+  request shows as the warning `HTTP-127`.
+
+Naming the managed family does not replace the recipe. Whatever the tie-breaker names, a header
+of an unmanaged family that is left in the request is honored in three cases the tie-breaker does
+not reach:
+
+* *The context path.* `X-ProxyContextPath` is read ahead of `X-Forwarded-Prefix` under either
+  setting. A client-written `X-ProxyContextPath` wins over the prefix the proxy wrote, and no
+  disagreement is logged.
+* *A field only the unmanaged header states.* It is taken unopposed: the port of a client-written
+  `X-ProxyHost: host:9443` beside a managed `X-Forwarded-Host: host` that names no port, and every
+  field whose managed header is absent.
+* *The `Forwarded` header.* It is no de-facto family. A field it states differently from the
+  de-facto result is contested and dropped, so a client-written `Forwarded` costs the field the
+  proxy wrote.
 
 === Client-IP resolution
 

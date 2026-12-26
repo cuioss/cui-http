@@ -140,8 +140,10 @@ sanitised in the same way:
 * The user information of the authority (`user:password@`) is left out.
 
 Scheme, host, port and path stay. The messages of the exceptions that `HttpHandler.builder().build()`
-throws for a URI it rejects, and the DEBUG line about a URL without a scheme, name the URI in the
-same way. The DEBUG lines of `ETagAwareHttpAdapter` about an `ETag` write the value a response
+throws for a URI it rejects, a URL string that is no URI included, and the DEBUG line about a URL
+without a scheme, name the URI in the same way. A URI without `//` behind its scheme has no
+authority to take the user information out of; where it holds an `@`, it is named by its scheme
+alone. The DEBUG lines of `ETagAwareHttpAdapter` about an `ETag` write the value a response
 named through `sanitizeForMessage` as well.
 
 The stack trace that HTTP-106 attaches is the exception itself and is not sanitised.

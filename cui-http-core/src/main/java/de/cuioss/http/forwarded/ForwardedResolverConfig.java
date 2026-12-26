@@ -460,12 +460,13 @@ public final class ForwardedResolverConfig {
          *
          * <p><strong>It is independent of {@link #managedFamilies(Set)}.</strong> The resolver reads
          * this knob and never the declaration, and the builder accepts every combination of the
-         * two. What a combination means when one of the two de-facto families is declared
-         * unmanaged:</p>
+         * two. The knob decides one thing: a field that <em>both</em> de-facto families state with
+         * different values - the scheme, the host, the port. What a combination means for such a
+         * field when one of the two families is declared unmanaged:</p>
          * <ul>
          *   <li><em>This knob names the unmanaged family</em>, for example
          *       {@code managedFamilies(Set.of(X_FORWARDED))} with {@code deFactoPrecedence(X_PROXY)}.
-         *       A header of the unmanaged family that is left in the request then wins every
+         *       A header of the unmanaged family that is left in the request then wins the
          *       disagreement: a value a client wrote is honored over the one the proxy wrote. Once
          *       the headers {@link ForwardedResolverConfig#unmanagedHeaderNames()} names are
          *       removed, as the declaration asks, no such header arrives, the families never
@@ -473,10 +474,25 @@ public final class ForwardedResolverConfig {
          *       stripping in place, and says nothing then; name the managed family instead.</li>
          *   <li><em>This knob names the managed family</em> and the other de-facto family is
          *       declared unmanaged, which is what the default {@code X_FORWARDED} amounts to under
-         *       {@code managedFamilies(Set.of(X_FORWARDED))}. The value the proxy wrote wins with
-         *       and without the stripping. A header of the unmanaged family that is left in the
-         *       request shows only as the disagreement warning HTTP-127; it still takes part where
-         *       the managed header is absent, so the stripping is needed here as well.</li>
+         *       {@code managedFamilies(Set.of(X_FORWARDED))}. For a field both families state, the
+         *       value the proxy wrote wins with and without the stripping, and the header that
+         *       was left in the request shows as the disagreement warning HTTP-127.</li>
+         * </ul>
+         * <p><strong>Naming the managed family does not replace the stripping.</strong> Whatever
+         * this knob names, a header of an unmanaged family that is left in the request is honored
+         * in three cases the knob does not reach:</p>
+         * <ul>
+         *   <li>The context path. {@code X-ProxyContextPath} is read ahead of
+         *       {@code X-Forwarded-Prefix} under either setting, so a client-written
+         *       {@code X-ProxyContextPath} wins over the prefix the proxy wrote, and no
+         *       disagreement is logged.</li>
+         *   <li>A field only the unmanaged header states. It is taken unopposed: the port of a
+         *       client-written {@code X-ProxyHost: host:9443} beside a managed
+         *       {@code X-Forwarded-Host: host} that names no port, and every field whose managed
+         *       header is absent.</li>
+         *   <li>The {@code Forwarded} header. It is no de-facto family; a field it states
+         *       differently from the de-facto result is contested and dropped, so a client-written
+         *       {@code Forwarded} costs the field the proxy wrote.</li>
          * </ul>
          *
          * @param deFactoPrecedence the family that wins a de-facto disagreement

@@ -76,6 +76,9 @@ class HttpAdapterCancellationTest {
     /** The "Done when" bound: a request that was given up ends within three seconds. */
     private static final long ENDED_WITHIN_SECONDS = 3;
 
+    /** Longer than the two seconds a test observes a held callback for, so the latch outlasts the observation. */
+    private static final long CALLBACK_HELD_AT_MOST_SECONDS = 5;
+
     private static final String BODY_IS_STALLING = "the body is stalling";
 
     private static final String SERVER_SAW_THE_END = "the server sees the client end the connection";
@@ -292,7 +295,7 @@ class HttpAdapterCancellationTest {
     /** Waits for a latch the test releases, for a bounded time, so that a failed test leaves no thread blocked. */
     private static boolean awaitQuietly(CountDownLatch latch) {
         try {
-            return latch.await(2 * ENDED_WITHIN_SECONDS, TimeUnit.SECONDS);
+            return latch.await(CALLBACK_HELD_AT_MOST_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
             return false;

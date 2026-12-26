@@ -1034,6 +1034,24 @@ public final class HttpHandler implements AutoCloseable {
      * @param uri the URI a builder resolved
      * @return the text to name the URI by
      */
+    /**
+     * Prepares a URL string that did not parse as a URI for an exception message, by the rule of
+     * {@link #uriForMessage(URI)} read off the text: a string whose scheme is not followed by
+     * {@code //} has no authority to take user information out of, so one that holds an
+     * {@code @} is named by its scheme alone.
+     *
+     * @param url the URL string, with its scheme
+     * @return the text to name the URL by
+     */
+    private static String unparsedUrlForMessage(String url) {
+        int schemeEnd = url.indexOf(':');
+        boolean opaque = schemeEnd >= 0 && !url.startsWith("//", schemeEnd + 1);
+        if (opaque && url.indexOf('@') >= 0) {
+            return sanitizeForMessage(url.substring(0, schemeEnd + 1));
+        }
+        return targetForMessage(url);
+    }
+
     private static String uriForMessage(URI uri) {
         if (uri.isOpaque() && uri.getRawSchemeSpecificPart().indexOf('@') >= 0) {
             return sanitizeForMessage(uri.getScheme() + ":");
@@ -1732,7 +1750,13 @@ public final class HttpHandler implements AutoCloseable {
                     }
                 }
 
-                return URI.create(urlToUse);
+                try {
+                    return URI.create(urlToUse);
+                } catch (IllegalArgumentException e) {
+                    // The parser's own message quotes the whole string, query and user
+                    // information included, so the message is composed here.
+                    throw new IllegalArgumentException("Invalid URL: " + unparsedUrlForMessage(urlToUse), e);
+                }
             }
 
             // If we get here, no valid URI source was provided

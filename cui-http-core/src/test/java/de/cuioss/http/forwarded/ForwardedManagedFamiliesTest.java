@@ -19,6 +19,7 @@ import de.cuioss.http.security.monitoring.SecurityEventCounter;
 import de.cuioss.http.security.validation.HeaderNameFold;
 import de.cuioss.test.juli.LogAsserts;
 import de.cuioss.test.juli.TestLogLevel;
+import de.cuioss.test.juli.TestLoggerFactory;
 import de.cuioss.test.juli.junit5.EnableTestLogger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.logging.LogRecord;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -207,10 +209,10 @@ class ForwardedManagedFamiliesTest {
         assertAll(
                 () -> assertEquals(List.of("x-forwarded-for", "x-forwarded-host", "x-forwarded-port",
                         "x-forwarded-prefix", "x-forwarded-proto"), new ArrayList<>(managed)),
-                () -> assertEquals(List.of("forwarded", "x-proxycontextpath", "x-proxyhost", "x-proxyport",
-                        "x-proxyscheme"),
+                () -> assertEquals(List.of("x-proxycontextpath", "x-proxyhost", "x-proxyport", "x-proxyscheme",
+                        "forwarded"),
                         new ArrayList<>(managing(ForwardedHeaderFamily.RFC_7239, ForwardedHeaderFamily.X_PROXY)
-                                .managedHeaderNames()).stream().sorted().toList()),
+                                .managedHeaderNames()), "in the order of the families, sorted within one"),
                 () -> assertEquals(10, all.managedHeaderNames().size(), "every header the resolver reads"),
                 () -> assertEquals(Set.of(), all.unmanagedHeaderNames()),
                 () -> assertThrows(UnsupportedOperationException.class, () -> managed.add("x-other")));
@@ -362,8 +364,9 @@ class ForwardedManagedFamiliesTest {
 
     /**
      * The other direction: the tie-breaker names the managed family, and the other de-facto
-     * family is declared unmanaged. The managed value wins with and without the stripping; what
-     * the stripping takes away is the disagreement.
+     * family is declared unmanaged. For a field both families state, the managed value wins with
+     * and without the stripping; what the stripping takes away is the disagreement, which is
+     * logged for the first resolution alone.
      */
     @Test
     @DisplayName("a tie-breaker that names the managed family resolves the managed value with and without the stripping")
@@ -379,7 +382,84 @@ class ForwardedManagedFamiliesTest {
 
         assertAll(
                 () -> assertEquals(Optional.of(PROXY_WRITTEN_HOST), unstripped),
-                () -> LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "HTTP-127"),
+                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN, "HTTP-127"),
+                () -> assertEquals(Optional.of(PROXY_WRITTEN_HOST), stripped));
+    }
+
+    /**
+     * The tie-breaker does not reach the context path: {@code X-ProxyContextPath} is read ahead of
+     * {@code X-Forwarded-Prefix} whatever it names. A client-written context path therefore wins
+     * over the one the proxy wrote, without a disagreement being logged, until it is stripped.
+     */
+    @ParameterizedTest(name = "under deFactoPrecedence({0})")
+    @EnumSource(ForwardedResolverConfig.DeFactoFamily.class)
+    @DisplayName("an unmanaged X-ProxyContextPath wins over the managed X-Forwarded-Prefix until it is stripped")
+    void contextPathIsOutsideTheTieBreaker(ForwardedResolverConfig.DeFactoFamily precedence) {
+        ForwardedResolverConfig.Builder builder = ForwardedResolverConfig.builder()
+                .managedFamilies(Set.of(ForwardedHeaderFamily.X_FORWARDED))
+                .deFactoPrecedence(precedence);
+        Map<String, List<String>> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        headers.put("X-Forwarded-Prefix", List.of("/app"));
+        headers.put("X-ProxyContextPath", List.of("/other"));
+
+        String unstripped = resolve(builder, headers).contextPath();
+        strip(builder.build(), headers);
+        String stripped = resolve(builder, headers).contextPath();
+
+        assertAll(
+                () -> assertEquals("/other", unstripped),
+                ForwardedManagedFamiliesTest::assertNoDisagreementLogged,
+                () -> assertEquals("/app", stripped));
+    }
+
+    /**
+     * A field only the unmanaged header states is no disagreement, so the tie-breaker is not
+     * read: the port in a client-written {@code X-ProxyHost} is taken beside a managed
+     * {@code X-Forwarded-Host} that names no port.
+     */
+    @Test
+    @DisplayName("a port only the unmanaged X-ProxyHost states is taken unopposed until it is stripped")
+    void fieldOnlyTheUnmanagedHeaderStatesIsTakenUnopposed() {
+        ForwardedResolverConfig.Builder builder = ForwardedResolverConfig.builder()
+                .managedFamilies(Set.of(ForwardedHeaderFamily.X_FORWARDED))
+                .deFactoPrecedence(ForwardedResolverConfig.DeFactoFamily.X_FORWARDED);
+        Map<String, List<String>> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        headers.put("X-Forwarded-Host", List.of(PROXY_WRITTEN_HOST));
+        headers.put("X-ProxyHost", List.of(PROXY_WRITTEN_HOST + ":9443"));
+
+        ResolvedForwarding unstripped = resolve(builder, headers);
+        strip(builder.build(), headers);
+        ResolvedForwarding stripped = resolve(builder, headers);
+
+        assertAll(
+                () -> assertEquals(Optional.of(PROXY_WRITTEN_HOST), unstripped.host()),
+                () -> assertEquals(OptionalInt.of(9443), unstripped.port()),
+                ForwardedManagedFamiliesTest::assertNoDisagreementLogged,
+                () -> assertEquals(Optional.of(PROXY_WRITTEN_HOST), stripped.host()),
+                () -> assertEquals(OptionalInt.empty(), stripped.port()));
+    }
+
+    /**
+     * {@code Forwarded} is no de-facto family, so the tie-breaker never decides for or against it:
+     * an unmanaged {@code Forwarded} header that names another host contests the field, and the
+     * resolver drops it, until the header is stripped.
+     */
+    @Test
+    @DisplayName("an unmanaged Forwarded header that disagrees costs the field until it is stripped")
+    void unmanagedForwardedHeaderContestsTheField() {
+        ForwardedResolverConfig.Builder builder = ForwardedResolverConfig.builder()
+                .managedFamilies(Set.of(ForwardedHeaderFamily.X_FORWARDED))
+                .deFactoPrecedence(ForwardedResolverConfig.DeFactoFamily.X_FORWARDED);
+        Map<String, List<String>> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        headers.put("X-Forwarded-Host", List.of(PROXY_WRITTEN_HOST));
+        headers.put("Forwarded", List.of("host=" + CLIENT_WRITTEN_HOST));
+
+        Optional<String> unstripped = resolve(builder, headers).host();
+        strip(builder.build(), headers);
+        Optional<String> stripped = resolve(builder, headers).host();
+
+        assertAll(
+                () -> assertEquals(Optional.empty(), unstripped),
                 () -> assertEquals(Optional.of(PROXY_WRITTEN_HOST), stripped));
     }
 
@@ -403,6 +483,13 @@ class ForwardedManagedFamiliesTest {
         assertAll(
                 () -> assertEquals(Optional.of(CLIENT_WRITTEN_HOST), unstripped),
                 () -> assertEquals(Optional.empty(), stripped));
+    }
+
+    /** LogAsserts has no assertion for the absence of a text, so the records are read here. */
+    private static void assertNoDisagreementLogged() {
+        assertEquals(List.of(), TestLoggerFactory.getTestHandler()
+                .resolveLogMessagesContaining(TestLogLevel.WARN, "HTTP-127").stream()
+                .map(LogRecord::getMessage).toList(), "no disagreement of the de-facto families is logged");
     }
 
     private static Map<String, List<String>> bothDeFactoHosts() {
