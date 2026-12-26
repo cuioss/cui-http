@@ -641,11 +641,12 @@ class ResilientHttpAdapterTest {
         assertTrue(controller.cancel(true), "The returned future must be cancellable during backoff");
 
         // A chain that starts now and pauses longer retries after the cancelled one would have.
-        // When it has ended, a retry that was not abandoned has been counted.
+        // When it has ended, a retry that was not abandoned is due as well.
         HttpResult<String> later = ResilientHttpAdapter.wrap(alwaysFailing,
                 retry.initialDelay(pause.plusMillis(250)).maxAttempts(2).build()).get()
                 .get(pause.toSeconds() + 10, TimeUnit.SECONDS);
         assertFalse(later.isSuccess(), "The later chain has used up its attempts");
+        AnnouncedRetry.awaitDueAttempts();
         assertEquals(3, attemptCount.get(), "One attempt of the cancelled chain and two of the later one");
     }
 

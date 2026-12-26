@@ -306,10 +306,10 @@ class ResilientHttpAdapterIntegrationTest {
         RetryConfig.Builder retry = RetryConfig.builder().initialDelay(pause).multiplier(1.0).jitter(0.0);
 
         try (HttpHandler handler = HttpHandler.builder().url(serverUrl).allowInsecureHttp(true).build()) {
-            HttpAdapter<String> baseAdapter = ETagAwareHttpAdapter.<String>builder()
+            CountingAdapter baseAdapter = new CountingAdapter(ETagAwareHttpAdapter.<String>builder()
                     .httpHandler(handler)
                     .responseConverter(new StringResponseConverter())
-                    .build();
+                    .build());
             CompletableFuture<HttpResult<String>> pending =
                     ResilientHttpAdapter.wrap(baseAdapter, retry.maxAttempts(5).build()).get();
             AnnouncedRetry.awaitPause();
@@ -317,13 +317,13 @@ class ResilientHttpAdapterIntegrationTest {
             assertTrue(pending.cancel(true), "The returned future must be cancellable during the pause");
 
             // A call that starts now and pauses longer retries after the cancelled one would have.
-            // When it has ended, a retry that was not abandoned has been counted.
+            // When it has ended, a retry that was not abandoned is due as well.
             HttpResult<String> later = ResilientHttpAdapter.wrap(baseAdapter,
                     retry.initialDelay(pause.plusMillis(250)).maxAttempts(2).build()).get()
                     .get(pause.toSeconds() + 10, TimeUnit.SECONDS);
             assertFalse(later.isSuccess(), "The later call has used up its attempts");
-            assertEquals(3, dispatcher.getCallCounter(),
-                    "One request of the cancelled chain and two of the later one");
+            AnnouncedRetry.awaitDueAttempts();
+            assertEquals(3, baseAdapter.attempts(), "One attempt of the cancelled chain and two of the later one");
         }
     }
 

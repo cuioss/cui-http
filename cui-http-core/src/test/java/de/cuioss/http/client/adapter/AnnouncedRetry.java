@@ -21,21 +21,29 @@ import de.cuioss.test.juli.TestLogLevel;
 
 import java.time.Duration;
 import java.util.ConcurrentModificationException;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.TimeUnit;
 
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The moment a retrying call has received a failed response and pauses before its next attempt.
- * <p>
- * The request itself does not mark it: a server counts a request before it answers, and a
- * cancellation at that point ends the request and never meets the pause. The record the adapter
- * writes right before it starts the pause does. It needs a test with {@code @EnableTestLogger}.
+ * The two moments a test about an abandoned retry waits for: the call pauses before its next
+ * attempt, and that attempt has been made or never will be.
  */
 final class AnnouncedRetry {
 
     private AnnouncedRetry() {
     }
 
+    /**
+     * Waits until a retrying call has received a failed response and pauses before its next attempt.
+     * <p>
+     * The request itself does not mark that moment: a server counts a request before it answers, and
+     * a cancellation at that point ends the request and never meets the pause. The record the
+     * adapter writes right before it starts the pause does. It needs a test with
+     * {@code @EnableTestLogger}.
+     */
     static void awaitPause() {
         // The test handler offers its records without a lock, so reading them can collide with a
         // record that is being written.
@@ -43,5 +51,19 @@ final class AnnouncedRetry {
                 .ignoreException(ConcurrentModificationException.class)
                 .untilAsserted(() -> LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN,
                         HttpLogMessages.WARN.REQUEST_RETRY_AFTER_FAILURE.resolveIdentifierString()));
+    }
+
+    /**
+     * Waits until every attempt whose pause has passed has reached the delegate.
+     * <p>
+     * To be called when a later call with a longer pause has made its next attempt. The JDK hands
+     * the callbacks behind a delay to the common pool in the order of their times, so an attempt
+     * that was due before has been handed over by then, and the pool is quiet once it has run. Its
+     * effect is to be read at the delegate, which the callback calls, and not at a server, which a
+     * request reaches some time later.
+     */
+    static void awaitDueAttempts() {
+        assertTrue(ForkJoinPool.commonPool().awaitQuiescence(10, TimeUnit.SECONDS),
+                "the callbacks of the common pool have ended");
     }
 }

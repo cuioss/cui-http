@@ -136,7 +136,8 @@ class HttpAdapterDeadlineTest {
     @ModuleDispatcher
     void deadlineReleasesTheConnection(boolean behindRetryingAdapter, URIBuilder uriBuilder) throws Exception {
         try (StalledBodyServer server = new StalledBodyServer()) {
-            HttpAdapter<String> plain = adapterFor(server.url(), HttpHandler.DEFAULT_READ_TIMEOUT_SECONDS);
+            CountingAdapter plain = new CountingAdapter(
+                    adapterFor(server.url(), HttpHandler.DEFAULT_READ_TIMEOUT_SECONDS));
             HttpAdapter<String> adapter = behindRetryingAdapter
                     ? ResilientHttpAdapter.wrap(plain, quickRetry().build())
                     : plain;
@@ -146,17 +147,22 @@ class HttpAdapterDeadlineTest {
             HttpResult<String> result = HttpAdapter.withDeadline(exchange, DEADLINE).get(WAIT_SECONDS, TimeUnit.SECONDS);
 
             assertAll("release",
+                    () -> assertEquals(Optional.of(deadlinePassedMessage(DEADLINE)), result.getErrorMessage(),
+                            "the deadline ended the call, and not the read timeout"),
                     () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()),
                     () -> assertTrue(server.endedByClient().get(3, TimeUnit.SECONDS),
                             "the server reads the end of the stream once the deadline has passed"));
             // A call that starts now and pauses longer retries after the abandoned one would have.
-            // When it has ended, a retry that was not abandoned has been counted.
+            // When it has ended, a retry that was not abandoned is due as well.
             HttpResult<String> later = ResilientHttpAdapter.wrap(
                     adapterFor(url(uriBuilder, StalledBodyDispatcher.PATH_UNAVAILABLE), READ_TIMEOUT_SECONDS),
                     quickRetry().initialDelay(QUICK_PAUSE.plusMillis(250)).maxAttempts(2).build()).get()
                     .get(WAIT_SECONDS, TimeUnit.SECONDS);
             assertFalse(later.isSuccess(), "the later call has used up its attempts");
-            assertEquals(1, server.connectionsSoFar(), "the call the deadline ended sent one request");
+            AnnouncedRetry.awaitDueAttempts();
+            assertAll("the call the deadline ended",
+                    () -> assertEquals(1, plain.attempts(), "it made one attempt"),
+                    () -> assertEquals(1, server.connectionsSoFar(), "it opened one connection"));
         }
     }
 
@@ -196,13 +202,16 @@ class HttpAdapterDeadlineTest {
                 () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()));
     }
 
+    private static String deadlinePassedMessage(Duration deadline) {
+        return "Request timed out: no complete response within the deadline of " + deadline;
+    }
+
     private static void assertTimeoutFailure(HttpResult<String> result, Duration deadline, Duration elapsed) {
         assertAll("timeout failure",
                 () -> assertFalse(result.isSuccess(), "the stalled exchange fails"),
                 () -> assertTrue(elapsed.compareTo(deadline) >= 0, "did not give up before the deadline: " + elapsed),
-                () -> assertEquals(
-                        Optional.of("Request timed out: no complete response within the deadline of " + deadline),
-                        result.getErrorMessage(), "the deadline ended the call, and not the read timeout"),
+                () -> assertEquals(Optional.of(deadlinePassedMessage(deadline)), result.getErrorMessage(),
+                        "the deadline ended the call, and not the read timeout"),
                 () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()),
                 () -> assertTrue(result.isRetryable(), "a retrying adapter treats it as a lost exchange"),
                 () -> assertInstanceOf(HttpTimeoutException.class, result.getCause().orElseThrow()));

@@ -281,11 +281,12 @@ public final class HttpHandler implements AutoCloseable {
 
     /**
      * The host of an authority and its optional port (RFC 3986, section 3.2): a registered name,
-     * an IPv4 address or a bracketed IP literal, and a port of digits. Letters of every script
-     * count, as {@link URI} admits them in an authority.
+     * an IPv4 address or a bracketed IP literal, and a port of digits. An internationalized name
+     * counts in its ASCII form alone ({@code xn--}): letters of another script are as likely the
+     * start of a password.
      */
     private static final Pattern HOST_AND_PORT = Pattern.compile(
-            "(?:\\[[\\w:.%~-]*]|[\\w\\p{L}\\p{M}\\p{N}.~%!$&'()*+,;=-]+)(?::\\d+)?");
+            "(?:\\[[\\w:.%~-]*]|[\\w.~%!$&'()*+,;=-]+)(?::\\d+)?");
 
     /**
      * What may stand in front of the {@code //} of a target that does not start with its scheme for
@@ -1095,8 +1096,9 @@ public final class HttpHandler implements AutoCloseable {
      *       {@code https://}, where an {@code @} follows that authority, in the query or the
      *       fragment as well as in the path. It is not certain where it is empty
      *       ({@code http:///user:password@host/path}), where what it holds is no host with an
-     *       optional port of digits - a blank or a control character in it, or the start of a
-     *       password with a {@code /} that was not escaped
+     *       optional port of digits - a blank or a control character in it, a letter outside ASCII,
+     *       which a host has in its {@code xn--} form, or the start of a password with a
+     *       {@code /} that was not escaped
      *       ({@code https://user:pa/ss@host/path}, {@code https://user:pa/s?s@host/path}) - where
      *       it holds an {@code @} already, which may be a part of the password as well
      *       ({@code https://user:p@ss/word@host/path}), and where a {@code ?} or {@code #} ends it

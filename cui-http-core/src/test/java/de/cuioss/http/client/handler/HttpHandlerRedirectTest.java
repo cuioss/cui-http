@@ -89,6 +89,9 @@ class HttpHandlerRedirectTest {
     private static final String AUTHORIZATION_VALUE = "Bearer test-token";
     private static final String COOKIE_VALUE = "session=abc";
 
+    /** The limit of a wait for a request, reached only by a request that never ends. */
+    private static final long WAIT_SECONDS = 30;
+
     /**
      * The subset of {@link RedirectDispatcher#REPRESENTATION_ECHO_FIELDS} a caller can actually set on
      * an {@link HttpRequest}: {@code Content-Length} is a restricted header the JDK derives from the
@@ -97,9 +100,6 @@ class HttpHandlerRedirectTest {
      * set — rather than a literal of its own — so a field the dispatcher starts echoing is
      * automatically asserted here too.
      */
-    /** The limit of a wait for a request, reached only by a request that never ends. */
-    private static final long WAIT_SECONDS = 30;
-
     private static final List<String> SETTABLE_REPRESENTATION_ECHO_FIELDS = RedirectDispatcher.REPRESENTATION_ECHO_FIELDS
             .stream()
             .filter(field -> !"contentLength".equals(field))

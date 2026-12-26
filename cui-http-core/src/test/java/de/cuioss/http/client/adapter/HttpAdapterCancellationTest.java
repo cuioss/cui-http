@@ -246,19 +246,21 @@ class HttpAdapterCancellationTest {
     @ModuleDispatcher
     void cancellingDerivedStageDuringThePauseAbandonsTheRetry(Call call, URIBuilder uriBuilder) throws Exception {
         String url = uriBuilder.addPathSegments(UnavailableDispatcher.BASE.substring(1), "resource").build().toString();
-        CompletableFuture<Boolean> derived = call.starter.apply(adapterFor(url), pausing(LONG_PAUSE).build())
+        CountingAdapter adapter = new CountingAdapter(adapterFor(url));
+        CompletableFuture<Boolean> derived = call.starter.apply(adapter, pausing(LONG_PAUSE).build())
                 .thenApply(HttpResult::isSuccess);
         AnnouncedRetry.awaitPause();
 
         assertTrue(derived.cancel(true), DERIVED_REPORTS_CANCELLATION);
 
         // A call that starts now and pauses longer retries after the cancelled one would have.
-        // When it has ended, a retry that was not abandoned has been counted.
+        // When it has ended, a retry that was not abandoned is due as well.
         HttpResult<String> later = ResilientHttpAdapter
-                .wrap(adapterFor(url), pausing(LONG_PAUSE.plusMillis(250)).maxAttempts(2).build()).get()
+                .wrap(adapter, pausing(LONG_PAUSE.plusMillis(250)).maxAttempts(2).build()).get()
                 .get(LONG_PAUSE.toSeconds() + SETUP_SECONDS, TimeUnit.SECONDS);
         assertFalse(later.isSuccess(), "the later call has used up its attempts");
-        assertEquals(3, unavailable.requests.get(), "one request of the cancelled call and two of the later one");
+        AnnouncedRetry.awaitDueAttempts();
+        assertEquals(3, adapter.attempts(), "one attempt of the cancelled call and two of the later one");
     }
 
     @ParameterizedTest(name = "Without a cancellation the retry follows its pause ({0})")
