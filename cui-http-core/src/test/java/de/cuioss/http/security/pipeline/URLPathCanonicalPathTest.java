@@ -328,10 +328,10 @@ class URLPathCanonicalPathTest {
          */
         @ParameterizedTest(name = "{0}: http passes, file is rejected: {1}")
         @CsvSource({
-            "strict,   true",
-            "paranoid, true",
-            "defaults, false",
-            "lenient,  false"})
+                "strict,   true",
+                "paranoid, true",
+                "defaults, false",
+                "lenient,  false"})
         @DisplayName("rejects a protocol-handler scheme under the presets that fail on a suspicious pattern")
         void shouldRejectAProtocolHandlerSchemeWhereThePresetFailsOnSuspiciousPatterns(String preset,
                 boolean rejectsProtocolHandler) {
