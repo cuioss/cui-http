@@ -316,9 +316,10 @@ class ResilientHttpAdapterIntegrationTest {
 
             assertTrue(pending.cancel(true), "The returned future must be cancellable during the pause");
 
-            // A call that starts now and pauses as long retries later than the cancelled one would.
-            // When it has ended, the cancelled retry has come, or never will.
-            HttpResult<String> later = ResilientHttpAdapter.wrap(baseAdapter, retry.maxAttempts(2).build()).get()
+            // A call that starts now and pauses longer retries after the cancelled one would have.
+            // When it has ended, a retry that was not abandoned has been counted.
+            HttpResult<String> later = ResilientHttpAdapter.wrap(baseAdapter,
+                    retry.initialDelay(pause.plusMillis(250)).maxAttempts(2).build()).get()
                     .get(pause.toSeconds() + 10, TimeUnit.SECONDS);
             assertFalse(later.isSuccess(), "The later call has used up its attempts");
             assertEquals(3, dispatcher.getCallCounter(),

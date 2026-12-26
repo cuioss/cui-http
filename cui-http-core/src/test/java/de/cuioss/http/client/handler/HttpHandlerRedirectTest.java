@@ -48,6 +48,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -96,6 +97,9 @@ class HttpHandlerRedirectTest {
      * set — rather than a literal of its own — so a field the dispatcher starts echoing is
      * automatically asserted here too.
      */
+    /** The limit of a wait for a request, reached only by a request that never ends. */
+    private static final long WAIT_SECONDS = 30;
+
     private static final List<String> SETTABLE_REPRESENTATION_ECHO_FIELDS = RedirectDispatcher.REPRESENTATION_ECHO_FIELDS
             .stream()
             .filter(field -> !"contentLength".equals(field))
@@ -158,7 +162,7 @@ class HttpHandlerRedirectTest {
     void sendAsyncShouldFollowSameOriginRedirect(URIBuilder uriBuilder) throws Exception {
         try (HttpHandler handler = handlerFor(uriBuilder, RedirectDispatcher.PATH_REDIRECT)) {
             HttpResponse<String> response = handler.sendAsync(handler.requestBuilder().GET().build(),
-                    HttpResponse.BodyHandlers.ofString()).get();
+                    HttpResponse.BodyHandlers.ofString()).get(WAIT_SECONDS, TimeUnit.SECONDS);
 
             assertEquals(200, response.statusCode(), "the async path must follow the same hop");
             assertTrue(response.body().startsWith(RedirectDispatcher.TARGET_BODY),
@@ -252,7 +256,7 @@ class HttpHandlerRedirectTest {
             RecordingBodyHandler<InputStream> recorder = streamRecorder();
 
             HttpResponse<InputStream> response = handler
-                    .sendAsync(handler.requestBuilder().GET().build(), recorder).get();
+                    .sendAsync(handler.requestBuilder().GET().build(), recorder).get(WAIT_SECONDS, TimeUnit.SECONDS);
 
             assertEquals(List.of(200), recorder.appliedStatuses(),
                     "the async recursion must apply the same discard, so the caller's handler sees only the "
@@ -350,7 +354,7 @@ class HttpHandlerRedirectTest {
             CompletableFuture<HttpResponse<String>> future = handler.sendAsync(
                     handler.requestBuilder().GET().build(), HttpResponse.BodyHandlers.ofString());
 
-            ExecutionException thrown = assertThrows(ExecutionException.class, future::get,
+            ExecutionException thrown = assertThrows(ExecutionException.class, () -> future.get(WAIT_SECONDS, TimeUnit.SECONDS),
                     "the async recursion must refuse the hop rather than fail on the parse");
             RedirectNotAllowedException refusal = assertInstanceOf(RedirectNotAllowedException.class,
                     thrown.getCause(), "the async path must surface the same typed refusal");

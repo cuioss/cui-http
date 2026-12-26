@@ -164,6 +164,18 @@ public final class StalledBodyServer implements AutoCloseable {
         send("HTTP/1.1 302 Found\r\nLocation: " + location + "\r\nContent-Length: 0\r\n\r\n");
     }
 
+    /**
+     * Answers the withheld request with a {@code 302}, or finds that the client has ended the
+     * connection and no answer can reach it.
+     */
+    public void redirectToIfStillConnected(String location) {
+        try {
+            redirectTo(location);
+        } catch (IOException _) {
+            // The connection has ended.
+        }
+    }
+
     private void send(String text) throws IOException {
         OutputStream response = stalledResponse.get();
         if (response == null) {

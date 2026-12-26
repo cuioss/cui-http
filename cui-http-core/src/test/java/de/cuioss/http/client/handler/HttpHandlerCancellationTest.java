@@ -327,6 +327,7 @@ class HttpHandlerCancellationTest {
 
             assertTrue(exchange.isCancelled(), "the exchange is cancelled");
             assertTrue(firstHop.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), SERVER_SAW_THE_END);
+            firstHop.redirectToIfStillConnected(target.url());
             assertEquals(0, target.connectionsSoFar(), "the redirect is not followed");
         }
     }
@@ -373,16 +374,16 @@ class HttpHandlerCancellationTest {
             dispatcher.redirectTo(target.url());
             String start = redirectingUrl(uriBuilder, RedirectToTargetDispatcher.PATH_HELD);
             HttpHandler redirecting = handlerFor(start);
-            EndingRequest request = new EndingRequest(redirecting.requestBuilder().GET().build());
+            HookedRequest request = new HookedRequest(redirecting.requestBuilder().GET().build());
             CompletableFuture<HttpResponse<String>> exchange = redirecting.sendAsync(request,
                     HttpResponse.BodyHandlers.ofString());
             assertTrue(dispatcher.heldRequestArrived().await(SETUP_SECONDS, TimeUnit.SECONDS),
                     "the first hop is waiting for its response");
 
-            request.endOnNextRead(() -> completion.end.accept(exchange));
+            request.onNextRead(() -> completion.end.accept(exchange));
             dispatcher.releaseHeld();
 
-            assertTrue(request.ended.await(SETUP_SECONDS, TimeUnit.SECONDS),
+            assertTrue(request.hookRan.await(SETUP_SECONDS, TimeUnit.SECONDS),
                     "the handler read the request for the next hop, and the exchange ended there");
             request.reader.awaitReturn();
             assertAll("first hop alone",
@@ -397,7 +398,7 @@ class HttpHandlerCancellationTest {
 
     /**
      * The counterpart: an exchange that runs on follows the redirect, and the proxy selector the
-     * test above reads is asked for every hop the client starts.
+     * test above reads has been asked for both hops once the thread has left the handler.
      */
     @Test
     @DisplayName("An exchange that runs on follows the redirect, and the client is asked for both hops")
@@ -408,18 +409,30 @@ class HttpHandlerCancellationTest {
         ProxySelector.setDefault(asked);
         try (StalledBodyServer target = new StalledBodyServer()) {
             dispatcher.redirectTo(target.url());
-            String start = redirectingUrl(uriBuilder, RedirectToTargetDispatcher.PATH_AT_ONCE);
+            String start = redirectingUrl(uriBuilder, RedirectToTargetDispatcher.PATH_HELD);
             HttpHandler redirecting = handlerFor(start);
-            EndingRequest request = new EndingRequest(redirecting.requestBuilder().GET().build());
+            HookedRequest request = new HookedRequest(redirecting.requestBuilder().GET().build());
 
             CompletableFuture<HttpResponse<String>> exchange = redirecting.sendAsync(request,
                     HttpResponse.BodyHandlers.ofString());
 
-            assertTrue(target.headersSent().await(SETUP_SECONDS, TimeUnit.SECONDS), REDIRECT_WAS_FOLLOWED);
+            assertTrue(dispatcher.heldRequestArrived().await(SETUP_SECONDS, TimeUnit.SECONDS),
+                    "the first hop is waiting for its response");
+
+            request.onNextRead(() -> {
+                // Nothing ends the exchange: the hook only tells the thread that reads.
+            });
+            dispatcher.releaseHeld();
+
+            assertTrue(request.hookRan.await(SETUP_SECONDS, TimeUnit.SECONDS),
+                    "the handler read the request for the next hop");
+            request.reader.awaitReturn();
             assertAll("followed redirect",
                     () -> assertFalse(exchange.isDone(), "the exchange runs on"),
                     () -> assertTrue(asked.uris().containsAll(List.of(URI.create(start), URI.create(target.url()))),
-                            "the client started both hops"));
+                            "the client started both hops"),
+                    () -> assertTrue(target.headersSent().await(SETUP_SECONDS, TimeUnit.SECONDS),
+                            REDIRECT_WAS_FOLLOWED));
             exchange.cancel(true);
         } finally {
             ProxySelector.setDefault(systemSelector);
@@ -431,33 +444,33 @@ class HttpHandlerCancellationTest {
      * its URI is read after the hook was set. The JDK client reads a request while {@code sendAsync}
      * is being called; the handler reads it again when it builds the next hop of a redirect.
      */
-    private static final class EndingRequest extends HttpRequest {
+    private static final class HookedRequest extends HttpRequest {
 
         private final HttpRequest delegate;
 
-        private final AtomicReference<@Nullable Runnable> onNextRead = new AtomicReference<>();
+        private final AtomicReference<@Nullable Runnable> nextRead = new AtomicReference<>();
 
         /** Released when the hook has run. */
-        private final CountDownLatch ended = new CountDownLatch(1);
+        private final CountDownLatch hookRan = new CountDownLatch(1);
 
         /** The thread that read the URI when the hook ran. */
         private final CallbackThread reader = new CallbackThread();
 
-        EndingRequest(HttpRequest delegate) {
+        HookedRequest(HttpRequest delegate) {
             this.delegate = delegate;
         }
 
-        void endOnNextRead(Runnable hook) {
-            onNextRead.set(hook);
+        void onNextRead(Runnable hook) {
+            nextRead.set(hook);
         }
 
         @Override
         public URI uri() {
-            Runnable hook = onNextRead.getAndSet(null);
+            Runnable hook = nextRead.getAndSet(null);
             if (hook != null) {
                 reader.entered();
                 hook.run();
-                ended.countDown();
+                hookRan.countDown();
             }
             return delegate.uri();
         }

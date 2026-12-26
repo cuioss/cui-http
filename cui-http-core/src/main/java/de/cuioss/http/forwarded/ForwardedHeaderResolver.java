@@ -81,7 +81,8 @@ import static de.cuioss.http.forwarded.ForwardedHeaderNames.*;
  * remove two groups of headers before the request is resolved and before it is forwarded: those
  * {@link ForwardedResolverConfig#unmanagedHeaderNames()} names, compared by their folded name, so
  * that {@code X_Forwarded_For} goes with {@code X-Forwarded-For}; and every other spelling of a
- * managed header, which {@link HeaderNameFold#isOtherSpellingOfAny(java.util.Collection, String)}
+ * managed header, which
+ * {@link de.cuioss.http.security.validation.HeaderNameFold#isOtherSpellingOfAny(java.util.Collection, String)}
  * finds over {@link ForwardedResolverConfig#managedHeaderNames()}, because the proxy overwrites a
  * managed header by its name alone. The <em>Managed families</em> section of
  * {@link ForwardedResolverConfig} gives the reasons and the code. The resolver itself reads all three families
@@ -811,7 +812,7 @@ public final class ForwardedHeaderResolver {
         try {
             int port = Integer.parseInt(trimmed);
             return port >= 1 && port <= MAX_PORT ? OptionalInt.of(port) : OptionalInt.empty();
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException _) {
             // A digit run longer than int can hold.
             return OptionalInt.empty();
         }
@@ -988,7 +989,7 @@ public final class ForwardedHeaderResolver {
         }
         try {
             return headerValueValidator.validate(raw);
-        } catch (UrlSecurityException e) {
+        } catch (UrlSecurityException _) {
             LOGGER.warn(ForwardedLogMessages.WARN.FORWARDED_VALUE_SANITIZATION_REJECTED,
                     headerName, sanitizeForLog(raw));
             return Optional.empty();

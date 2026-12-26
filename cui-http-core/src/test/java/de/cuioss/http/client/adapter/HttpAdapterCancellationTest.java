@@ -252,10 +252,10 @@ class HttpAdapterCancellationTest {
 
         assertTrue(derived.cancel(true), DERIVED_REPORTS_CANCELLATION);
 
-        // A call that starts now and pauses as long retries later than the cancelled one would.
-        // When it has ended, the cancelled retry has come, or never will.
+        // A call that starts now and pauses longer retries after the cancelled one would have.
+        // When it has ended, a retry that was not abandoned has been counted.
         HttpResult<String> later = ResilientHttpAdapter
-                .wrap(adapterFor(url), pausing(LONG_PAUSE).maxAttempts(2).build()).get()
+                .wrap(adapterFor(url), pausing(LONG_PAUSE.plusMillis(250)).maxAttempts(2).build()).get()
                 .get(LONG_PAUSE.toSeconds() + SETUP_SECONDS, TimeUnit.SECONDS);
         assertFalse(later.isSuccess(), "the later call has used up its attempts");
         assertEquals(3, unavailable.requests.get(), "one request of the cancelled call and two of the later one");
@@ -556,6 +556,7 @@ class HttpAdapterCancellationTest {
 
             assertTrue(future.isCancelled(), "the call is cancelled");
             assertTrue(firstHop.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), SERVER_SAW_THE_END);
+            firstHop.redirectToIfStillConnected(target.url());
             assertEquals(0, target.connectionsSoFar(), "the redirect is not followed");
         }
     }

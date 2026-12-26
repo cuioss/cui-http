@@ -281,10 +281,11 @@ public final class HttpHandler implements AutoCloseable {
 
     /**
      * The host of an authority and its optional port (RFC 3986, section 3.2): a registered name,
-     * an IPv4 address or a bracketed IP literal, and a port of digits.
+     * an IPv4 address or a bracketed IP literal, and a port of digits. Letters of every script
+     * count, as {@link URI} admits them in an authority.
      */
     private static final Pattern HOST_AND_PORT = Pattern.compile(
-            "(?:\\[[\\w:.%~-]*]|[\\w.~%!$&'()*+,;=-]+)(?::\\d*)?");
+            "(?:\\[[\\w:.%~-]*]|[\\w\\p{L}\\p{M}\\p{N}.~%!$&'()*+,;=-]+)(?::\\d+)?");
 
     /**
      * What may stand in front of the {@code //} of a target that does not start with its scheme for
@@ -520,11 +521,21 @@ public final class HttpHandler implements AutoCloseable {
      * <a href="#read-timeout">What the read timeout covers</a> for the part of an exchange it bounds.
      *
      * @return A pre-configured {@link HttpRequest.Builder}
+     * @throws IllegalArgumentException if the JDK client cannot send to the URI, because it names no
+     *                                  host or one the client does not accept, such as
+     *                                  {@code my_host}. The message names the URI without query
+     *                                  string, fragment and user information
      */
     public HttpRequest.Builder requestBuilder() {
-        return HttpRequest.newBuilder()
-                .uri(uri)
-                .timeout(Duration.ofSeconds(readTimeoutSeconds));
+        HttpRequest.Builder builder = HttpRequest.newBuilder();
+        try {
+            builder.uri(uri);
+        } catch (IllegalArgumentException _) {
+            // Not kept as the cause: its message quotes the complete URI.
+            throw new IllegalArgumentException("Unsupported URI " + targetForMessage(uri.toString())
+                    + ": it names no host the HTTP client accepts");
+        }
+        return builder.timeout(Duration.ofSeconds(readTimeoutSeconds));
     }
 
     /**
@@ -955,10 +966,12 @@ public final class HttpHandler implements AutoCloseable {
      * What a parse failure of {@link URI} says about the input without quoting it.
      *
      * @param failure the parse failure, whose own message holds the complete input
-     * @return the reason of the parser, a fixed text of the JDK, and the index in the input
+     * @return the reason of the parser, a fixed text of the JDK, and the index in the input where
+     *         the parser gave one
      */
     private static String reasonOf(URISyntaxException failure) {
-        return failure.getReason() + " at index " + failure.getIndex();
+        return failure.getIndex() < 0 ? failure.getReason()
+                : failure.getReason() + " at index " + failure.getIndex();
     }
 
     /** The {@code uri} of {@code toString}, which a caller may write to a log. */
@@ -1083,12 +1096,17 @@ public final class HttpHandler implements AutoCloseable {
      *       it is empty ({@code http:///user:password@host/path}), where what it holds is no
      *       host with an optional port of digits - a blank or a control character in it, or the
      *       start of a password with a {@code /} that was not escaped
-     *       ({@code https://user:pa/ss@host/path}, {@code https://user:pa/s?s@host/path}) - and where a {@code ?} or {@code #} ends it
+     *       ({@code https://user:pa/ss@host/path}, {@code https://user:pa/s?s@host/path}) - where
+     *       it holds an {@code @} already, which may be a part of the password as well
+     *       ({@code https://user:p@ss/word@host/path}), and where a {@code ?} or {@code #} ends it
      *       and not a {@code /}, as that of such a password does
      *       ({@code https://user:pa#ss@host/path}).</li>
      * </ul>
-     * What this cannot tell apart stays as it is: {@code https://user:1234/x@host/path}, whose
-     * password would have to hold a {@code /} behind digits alone, reads as host, port and path.
+     * What this cannot tell apart stays as it is. User information that reads as a host, or as a
+     * host and a port, up to a {@code /} that was not escaped is taken for just that: the
+     * {@code user:1234} of {@code https://user:1234/x@host/path}, and the {@code token} of
+     * {@code https://token/x@host/path}. And the name in front of the first colon of a target
+     * without {@code //} is taken for its scheme: the {@code user:} of {@code user:password@host}.
      *
      * @param target the target as text: a URI, or a {@code Location} value that did not parse as one
      * @return the target up to, and not including, its first {@code ?} or {@code #}, without the
@@ -1137,7 +1155,9 @@ public final class HttpHandler implements AutoCloseable {
         int authorityEnd = pathStart < 0 ? withoutQuery.length() : pathStart;
         String authority = withoutQuery.substring(authorityStart, authorityEnd);
         String host = authority.substring(authority.lastIndexOf('@') + 1);
-        boolean certain = pathStart >= 0 && HOST_AND_PORT.matcher(host).matches();
+        // Where user information was found and an @ follows, the @ found may be a part of the password.
+        boolean certain = pathStart >= 0 && host.length() == authority.length()
+                && HOST_AND_PORT.matcher(host).matches();
         // All of the target behind the authority counts, not its path alone: a password that holds
         // a / may hold a ? or a # as well.
         if (!certain && target.indexOf('@', authorityEnd) >= 0) {
@@ -1670,7 +1690,8 @@ public final class HttpHandler implements AutoCloseable {
             } catch (MalformedURLException | IllegalArgumentException | NullPointerException _) {
                 // Not kept as the cause: its message quotes what it read as the port, which is the
                 // start of a password where that holds a / that was not escaped.
-                throw new IllegalStateException("Failed to convert URI to URL: " + targetForMessage(resolvedUri.toString()));
+                throw new IllegalStateException("Failed to convert URI to URL: " + targetForMessage(resolvedUri.toString())
+                        + (resolvedUri.isAbsolute() ? ": unknown scheme or invalid port" : ": it has no scheme"));
             }
 
             // A null policy restores the same-origin default rather than disabling validation, so a
@@ -1862,7 +1883,7 @@ public final class HttpHandler implements AutoCloseable {
 
         /**
          * Describes the state of this builder, without what can hold a credential: a URI is named
-         * as in every message of this class, without query string, fragment and user information.
+         * as in every message of this class, see {@link HttpHandler#targetForMessage(String)}.
          *
          * @return the URI sources and the plain settings of this builder
          */

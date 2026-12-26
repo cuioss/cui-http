@@ -146,11 +146,12 @@ class HttpAdapterDeadlineTest {
                     () -> assertEquals(Optional.of(HttpErrorCategory.NETWORK_ERROR), result.getErrorCategory()),
                     () -> assertTrue(server.endedByClient().get(3, TimeUnit.SECONDS),
                             "the server reads the end of the stream once the deadline has passed"));
-            // A call that starts now and pauses as long retries later than the abandoned one would.
-            // When it has ended, the abandoned retry has come, or never will.
+            // A call that starts now and pauses longer retries after the abandoned one would have.
+            // When it has ended, a retry that was not abandoned has been counted.
             HttpResult<String> later = ResilientHttpAdapter.wrap(
                     adapterFor(url(uriBuilder, StalledBodyDispatcher.PATH_UNAVAILABLE), READ_TIMEOUT_SECONDS),
-                    quickRetry().maxAttempts(2).build()).get().get(WAIT_SECONDS, TimeUnit.SECONDS);
+                    quickRetry().initialDelay(QUICK_PAUSE.plusMillis(250)).maxAttempts(2).build()).get()
+                    .get(WAIT_SECONDS, TimeUnit.SECONDS);
             assertFalse(later.isSuccess(), "the later call has used up its attempts");
             assertEquals(1, server.connectionsSoFar(), "the call the deadline ended sent one request");
         }

@@ -44,6 +44,8 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
 import java.net.URL;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
 import java.net.http.HttpResponse;
 import java.security.NoSuchAlgorithmException;
 import java.util.List;
@@ -132,6 +134,10 @@ class HttpHandlerFailureTextTest {
             "https://user:pa/s#s@api.example.org/data,         https://",
             "https://user:pa ss/wo?rd@api.example.org,         https://",
             "https://api.example.org/data?mail=a@b.example,    https://api.example.org/data",
+            "https://user:p@ss/word@api.example.org/data,      https://",
+            "https://user:pass@api.example.org/mail/a@b.example, https://",
+            "https://user:/pass@api.example.org/data,          https://",
+            "https://b\u00FCcher.example/mail/a@b.example,     https://b\u00FCcher.example/mail/a@b.example",
             "https://host/path,                                https://host/path",
             "https://host:8443/path,                           https://host:8443/path",
             "' https:user:secret@host/x',                      host/x",
@@ -311,7 +317,7 @@ class HttpHandlerFailureTextTest {
 
     static Stream<Arguments> buildsRejectedByAParser() throws MalformedURLException {
         // A URL is no URI where it holds a character its constructor does not check.
-        @SuppressWarnings("deprecation") URL noUri = new URL("https://user:p^w@host/");
+        URL noUri = URL.of(URI.create("https://host/"), new ReplacingHandler("https://user:p^w@host/"));
         return Stream.of(
                 Arguments.of("URL string that is no URI", HttpHandler.builder().url("https://user:p^w@host/"), "p^w"),
                 Arguments.of("URL string without a scheme that is no URI",
@@ -329,6 +335,44 @@ class HttpHandlerFailureTextTest {
 
         assertEquals(List.of(), messagesOfTheCauseChain(thrown).filter(message -> message.contains(credential)).toList(),
                 name);
+    }
+
+    @ParameterizedTest(name = "{0} is reported with {1}")
+    @CsvSource({
+            "example.org/data,             example.org/data: it has no scheme",
+            "gopher2://example.org/data,   gopher2://example.org/data: unknown scheme or invalid port",
+            "https://example.org:99999999999/data, https://example.org:99999999999/data: unknown scheme or invalid port"})
+    void uriThatIsNoUrlIsReportedWithWhatIsWrong(String uri, String reported) {
+        HttpHandler.HttpHandlerBuilder builder = HttpHandler.builder().uri(URI.create(uri));
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class, builder::build);
+
+        assertEquals("Failed to convert URI to URL: " + reported, thrown.getMessage());
+    }
+
+    @Test
+    @DisplayName("A rejected URL string is reported without an index where the URI parser gives none")
+    void rejectedUrlStringIsReportedWithoutAMissingIndex() {
+        HttpHandler.HttpHandlerBuilder builder = HttpHandler.builder().url("https://[::%]/z");
+
+        IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, builder::build);
+
+        assertFalse(thrown.getMessage().contains("index"), thrown.getMessage());
+    }
+
+    @Test
+    @DisplayName("A URI the JDK client cannot send to is reported without its credentials")
+    void uriTheClientCannotSendToIsReportedWithoutCredentials() {
+        String uri = "https://user:" + OWN_SECRET + "@my_host/data?api_key=" + OWN_SECRET;
+        try (HttpHandler handler = HttpHandler.builder().url(uri).build()) {
+
+            IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, handler::requestBuilder);
+
+            assertAll("unsupported URI",
+                    () -> assertEquals("Unsupported URI https://my_host/data: it names no host the HTTP client accepts",
+                            thrown.getMessage()),
+                    () -> assertNull(thrown.getCause(), "the exception of the JDK quotes the complete URI"));
+        }
     }
 
     @Test
@@ -365,6 +409,29 @@ class HttpHandlerFailureTextTest {
                             + " (Illegal character in scheme name at index 0)", refusal.getMessage()),
                     () -> assertEquals(List.of(), messagesOfTheCauseChain(thrown)
                             .filter(message -> message.contains(OWN_SECRET)).toList(), "no cause quotes the value"));
+        }
+    }
+
+    /**
+     * The JDK client trims a blank off a header value, over HTTP/2 as over HTTP/1.1, so such a
+     * {@code Location} reaches the handler as an opaque URI, which parses.
+     */
+    @Test
+    @DisplayName("A Location behind a blank over HTTP/2 is refused without its user information")
+    void locationBehindABlankOverHttp2IsReportedWithoutUserInformation() throws Exception {
+        try (Http2RedirectServer server = new Http2RedirectServer(" https:user:" + OWN_SECRET + "@api.example.org/x");
+             HttpHandler handler = HttpHandler.builder().url(server.url()).allowInsecureHttp(true).build()) {
+            CompletableFuture<HttpResponse<String>> exchange = handler.sendAsync(
+                    handler.requestBuilder().GET().build(), HttpResponse.BodyHandlers.ofString());
+
+            ExecutionException thrown = assertThrows(ExecutionException.class, () -> exchange.get(10, TimeUnit.SECONDS));
+
+            RedirectNotAllowedException refusal = assertInstanceOf(RedirectNotAllowedException.class, thrown.getCause());
+            assertAll("refusal",
+                    () -> assertEquals(URI.create("https:user:" + OWN_SECRET + "@api.example.org/x"), refusal.getTo(),
+                            "the blank did not reach the handler"),
+                    () -> assertEquals(List.of(), messagesOfTheCauseChain(thrown)
+                            .filter(message -> message.contains(OWN_SECRET)).toList(), "no message quotes the value"));
         }
     }
 
@@ -406,7 +473,8 @@ class HttpHandlerFailureTextTest {
         IllegalStateException thrown = assertThrows(IllegalStateException.class, builder::build);
 
         assertAll("opaque URI",
-                () -> assertTrue(thrown.getMessage().endsWith(": user:"), thrown.getMessage()),
+                () -> assertEquals("Failed to convert URI to URL: user:: unknown scheme or invalid port",
+                        thrown.getMessage()),
                 () -> assertFalse(thrown.getMessage().contains(OWN_SECRET), thrown.getMessage()));
     }
 
@@ -417,7 +485,8 @@ class HttpHandlerFailureTextTest {
 
         IllegalStateException thrown = assertThrows(IllegalStateException.class, builder::build);
 
-        assertTrue(thrown.getMessage().endsWith(": urn:isbn:0451450523"), thrown.getMessage());
+        assertEquals("Failed to convert URI to URL: urn:isbn:0451450523: unknown scheme or invalid port",
+                thrown.getMessage());
     }
 
     @Test
@@ -591,6 +660,26 @@ class HttpHandlerFailureTextTest {
         @Override
         public @NonNull Set<HttpMethodMapper> supportedMethods() {
             return Set.of(HttpMethodMapper.GET);
+        }
+    }
+
+    /** Gives a {@link URL} another text than the URI it is made of, one that is no URI. */
+    private static final class ReplacingHandler extends URLStreamHandler {
+
+        private final String text;
+
+        ReplacingHandler(String text) {
+            this.text = text;
+        }
+
+        @Override
+        protected void parseURL(URL url, String spec, int start, int limit) {
+            super.parseURL(url, text, text.indexOf(':') + 1, text.length());
+        }
+
+        @Override
+        protected URLConnection openConnection(URL url) {
+            throw new UnsupportedOperationException("the URL is never opened");
         }
     }
 }
