@@ -32,7 +32,7 @@ Released version before it: 3.3.
 |code or log analysis that matches the text of HTTP-106, HTTP-107, HTTP-108, HTTP-114, HTTP-115,
 HTTP-116, HTTP-117, HTTP-200, HTTP-201 or of `HttpResult.getErrorMessage()`
 |not possible; the complete text is on `getCause()`, a `Location` or URL string that is no URI
-excepted
+and a URI the JDK client cannot send to (`Unsupported URI`) excepted
 
 |xref:#u34-cancellation[Cancelling the future of an exchange also cancels a redirect hop]
 |code that cancels a future of `HttpHandler.sendAsync` or of an adapter, or a stage derived from
@@ -404,7 +404,8 @@ the user information out of, and is named by its scheme alone where it holds an 
 whose authority is not certain - it is empty, it is no host with an optional port, it holds an `@`
 already, or a `?` or `#` ends it, as the password of `https://user:pa#ss@host/path` does - is named
 by its opening alone (`https://`) where an `@` follows. A target with neither a scheme at its start
-nor an authority is named by what stands behind its last `@`. `doc/LogMessages.adoc` lists the cases. The messages of the
+nor an authority is named by what stands behind its last `@`, and by nothing where that `@` stands
+in the query or the fragment. `doc/LogMessages.adoc` lists the cases. The messages of the
 `IllegalArgumentException` and `IllegalStateException` that `HttpHandler.builder().build()` throws
 for a URI it rejects name that URI in the same way, without query string and user information.
 That includes a URL string that is no URI: its message starts with `Invalid URL:` and no longer is
@@ -420,6 +421,11 @@ is no URL, and on a `RedirectNotAllowedException` with the reason `MALFORMED_LOC
 `HttpHandler.requestBuilder()` names a URI the JDK client cannot send to, such as one with the host
 `my_host`, in the same way: it still throws an `IllegalArgumentException`, whose message starts with
 `Unsupported URI` and no longer holds the complete URI. HTTP-201 and its failure result repeat it.
+`pingGet()` and `pingHead()` no longer throw for such a URI: up to 3.3 the
+`IllegalArgumentException` of the JDK client left the ping, where its Javadoc promised
+`HttpStatusFamily.UNKNOWN`. A ping now returns `UNKNOWN` and logs the new WARN HTTP-118, which
+names the URI in the same way. Code that caught the exception around a ping reads the return value
+instead.
 
 `HttpHandler.toString()` prints the URI of the handler without its query string, fragment and user
 information. The `toString()` of its builder does the same, and no longer lists the `SSLContext`

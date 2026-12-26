@@ -29,6 +29,7 @@ import mockwebserver3.RecordedRequest;
 import okhttp3.Headers;
 import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -55,6 +56,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.logging.LogRecord;
 import java.util.stream.IntStream;
@@ -621,6 +623,45 @@ class HttpHandlerFailureTextTest {
                 () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN,
                         "HTTP-107: Interrupted while pinging URI http://127.0.0.1:" + silentPort + "/ping: "),
                 () -> assertNoRecordContains(OWN_SECRET));
+    }
+
+    static Stream<Named<Function<HttpHandler, HttpStatusFamily>>> pings() {
+        return Stream.of(Named.of("pingHead", HttpHandler::pingHead), Named.of("pingGet", HttpHandler::pingGet));
+    }
+
+    @ParameterizedTest(name = "{0} answers UNKNOWN with one HTTP-118 for a host the JDK client refuses")
+    @MethodSource("pings")
+    void pingOfAHostTheClientRefusesAnswersUnknown(Function<HttpHandler, HttpStatusFamily> ping) {
+        HttpStatusFamily family;
+        try (HttpHandler handler = HttpHandler.builder().url("http://my_host/").allowInsecureHttp(true).build()) {
+            family = ping.apply(handler);
+        }
+
+        assertAll("HTTP-118",
+                () -> assertEquals(HttpStatusFamily.UNKNOWN, family),
+                () -> LogAsserts.assertSingleLogMessagePresent(TestLogLevel.WARN,
+                        "HTTP-118: Cannot ping URI http://my_host/: it names no host the HTTP client accepts"),
+                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN, "HTTP-118"));
+    }
+
+    @Test
+    @DisplayName("HTTP-118 names the pinged URI without its user information and its query string")
+    void pingOfAHostTheClientRefusesIsLoggedWithoutCredentials() {
+        HttpStatusFamily family;
+        try (HttpHandler handler = HttpHandler.builder()
+                     .url("http://ping-user:" + OWN_SECRET + "@my_host/ping?api_key=" + OWN_SECRET)
+                     .allowInsecureHttp(true)
+                     .build()) {
+            family = handler.pingHead();
+        }
+
+        assertAll("HTTP-118",
+                () -> assertEquals(HttpStatusFamily.UNKNOWN, family),
+                () -> LogAsserts.assertSingleLogMessagePresent(TestLogLevel.WARN,
+                        "HTTP-118: Cannot ping URI http://my_host/ping: it names no host the HTTP client accepts"),
+                () -> assertNoRecordContains(OWN_SECRET),
+                () -> assertNoRecordContains("ping-user"),
+                () -> assertNoRecordContains("api_key"));
     }
 
     /** Pings with the interrupt flag set, and clears the flag again so it does not reach the next test. */

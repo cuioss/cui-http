@@ -35,6 +35,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledForJreRange;
 import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -67,6 +68,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 @EnableMockWebServer(useHttps = false)
 @DisplayName("HttpAdapter deadline against a stalled response body")
+@Timeout(60)
 class HttpAdapterDeadlineTest {
 
     private static final Duration DEADLINE = Duration.ofSeconds(1);

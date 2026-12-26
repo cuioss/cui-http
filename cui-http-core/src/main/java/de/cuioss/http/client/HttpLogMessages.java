@@ -135,6 +135,17 @@ public final class HttpLogMessages {
                 .identifier(117)
                 .template("Refusing to follow redirect from %s to %s: %s")
                 .build();
+
+        /**
+         * Logged when a ping cannot be sent because the JDK client does not accept the URI of the
+         * handler: it names no host, or one the client refuses, such as {@code my_host}.
+         * Used in: HttpHandler.pingWithMethod (IllegalArgumentException from requestBuilder())
+         */
+        public static final LogRecord HTTP_PING_UNSUPPORTED_URI = LogRecordModel.builder()
+                .prefix(PREFIX)
+                .identifier(118)
+                .template("Cannot ping URI %s: it names no host the HTTP client accepts")
+                .build();
     }
 
     /**

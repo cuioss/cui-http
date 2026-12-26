@@ -1215,6 +1215,10 @@ public final class HttpHandler implements AutoCloseable {
 
     /**
      * Pings the URI using the HEAD method and returns the HTTP status code family.
+     * <p>
+     * Four failures are logged as a WARN and answered with {@link HttpStatusFamily#UNKNOWN} instead
+     * of thrown: an I/O error, an interrupt, a refused redirect, and a URI the JDK client cannot
+     * send to, for which {@link #requestBuilder()} throws an {@link IllegalArgumentException}.
      *
      * @return The HTTP status code family, or {@link HttpStatusFamily#UNKNOWN} if an error occurred
      */
@@ -1227,6 +1231,10 @@ public final class HttpHandler implements AutoCloseable {
 
     /**
      * Pings the URI using the GET method and returns the HTTP status code family.
+     * <p>
+     * Four failures are logged as a WARN and answered with {@link HttpStatusFamily#UNKNOWN} instead
+     * of thrown: an I/O error, an interrupt, a refused redirect, and a URI the JDK client cannot
+     * send to, for which {@link #requestBuilder()} throws an {@link IllegalArgumentException}.
      *
      * @return The HTTP status code family, or {@link HttpStatusFamily#UNKNOWN} if an error occurred
      */
@@ -1248,8 +1256,18 @@ public final class HttpHandler implements AutoCloseable {
     // lifetime is the handler's, released by HttpHandler#close().
     @SuppressWarnings("try")
     private HttpStatusFamily pingWithMethod(String method, HttpRequest.BodyPublisher bodyPublisher) {
+        HttpRequest.Builder builder;
         try {
-            HttpRequest request = requestBuilder()
+            builder = requestBuilder();
+        } catch (IllegalArgumentException _) {
+            // Caught around requestBuilder() alone, which throws it for a URI the JDK client cannot
+            // send to: an IllegalArgumentException from the exchange below is a programming error
+            // and still shows. Its message names the same target, so it is not logged with it.
+            LOGGER.warn(HttpLogMessages.WARN.HTTP_PING_UNSUPPORTED_URI, targetForMessage(uri.toString()));
+            return HttpStatusFamily.UNKNOWN;
+        }
+        try {
+            HttpRequest request = builder
                     .method(method, bodyPublisher)
                     .build();
 
