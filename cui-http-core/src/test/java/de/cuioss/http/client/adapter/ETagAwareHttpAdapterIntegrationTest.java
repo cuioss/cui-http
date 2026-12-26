@@ -47,6 +47,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import static de.cuioss.http.client.adapter.BoundedWait.resultOf;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -144,7 +145,7 @@ class ETagAwareHttpAdapterIntegrationTest {
         HttpAdapter<String> adapter = matrixAdapter(uriBuilder);
         assertTrue(adapter.getBlocking().isSuccess(), "Seeding GET should succeed and populate the cache");
 
-        HttpResult<String> result = adapter.head(CONDITIONAL_HEADERS).join();
+        HttpResult<String> result = resultOf(adapter.head(CONDITIONAL_HEADERS));
 
         assertAll("HEAD revalidated with 304",
                 () -> assertTrue(result.isSuccess(), "A 304 to HEAD is a valid revalidation"),
@@ -242,9 +243,9 @@ class ETagAwareHttpAdapterIntegrationTest {
      */
     private HttpResult<String> revalidateWith(HttpAdapter<String> adapter, HttpMethod method) {
         return switch (method) {
-            case POST -> adapter.post((String) null, CONDITIONAL_HEADERS).join();
-            case PUT -> adapter.put((String) null, CONDITIONAL_HEADERS).join();
-            case DELETE -> adapter.delete(CONDITIONAL_HEADERS).join();
+            case POST -> resultOf(adapter.post((String) null, CONDITIONAL_HEADERS));
+            case PUT -> resultOf(adapter.put((String) null, CONDITIONAL_HEADERS));
+            case DELETE -> resultOf(adapter.delete(CONDITIONAL_HEADERS));
             default -> throw new IllegalArgumentException(
                     "The 304 matrix does not drive " + method.methodName());
         };
@@ -272,7 +273,7 @@ class ETagAwareHttpAdapterIntegrationTest {
         dispatcher.withNoContentAndStatus(205);
         HttpAdapter<String> adapter = typedAdapter(uriBuilder);
 
-        HttpResult<String> result = adapter.put((String) null).join();
+        HttpResult<String> result = resultOf(adapter.put((String) null));
 
         assertAll("PUT answered with 205",
                 () -> assertTrue(result.isSuccess(), "205 carries no body by definition, so emptiness is not a conversion failure"),
@@ -313,7 +314,7 @@ class ETagAwareHttpAdapterIntegrationTest {
         dispatcher.withSuccessAndETag("", "\"etag-head-200\"");
         HttpAdapter<String> adapter = typedAdapter(uriBuilder);
 
-        HttpResult<String> result = adapter.head().join();
+        HttpResult<String> result = resultOf(adapter.head());
 
         assertAll("HEAD answered with 200",
                 () -> assertTrue(result.isSuccess(), "A HEAD response has no body by protocol, so emptiness is not a conversion failure"),
@@ -677,7 +678,7 @@ class ETagAwareHttpAdapterIntegrationTest {
         assertEquals("application/json; charset=UTF-8", dispatcher.getLastContentType().orElse(null));
 
         // Caller override wins
-        adapter.post("{\"a\":1}", Map.of("Content-Type", "text/plain")).join();
+        resultOf(adapter.post("{\"a\":1}", Map.of("Content-Type", "text/plain")));
         assertEquals("text/plain", dispatcher.getLastContentType().orElse(null),
                 "Caller-provided Content-Type must override the converter default");
     }
@@ -877,8 +878,9 @@ class ETagAwareHttpAdapterIntegrationTest {
         static final String BODY = "{\"id\":1,\"name\":\"redirected\"}";
         static final String ETAG = "\"etag-redirect\"";
 
-        // Static because the dispatcher resolver serves requests from its own instance rather than
-        // the one the test holds — the same caveat RedirectDispatcher documents.
+        // Static because the library asks a method named by providerMethod on an instance of its
+        // own, whose dispatcher the test cannot reach. The test that reads the record therefore
+        // depends on the sequential execution this project runs its tests in.
         private static final Map<String, String> IF_NONE_MATCH_BY_PATH = new ConcurrentHashMap<>();
 
         static void reset() {

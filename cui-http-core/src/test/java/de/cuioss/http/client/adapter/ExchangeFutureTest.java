@@ -15,6 +15,7 @@
  */
 package de.cuioss.http.client.adapter;
 
+import de.cuioss.http.client.handler.RacingCompletions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -61,7 +62,7 @@ class ExchangeFutureTest {
         assertAll("stage cancelled before",
                 () -> assertTrue(cancelledAgain, "a cancelled stage answers a further cancellation with true"),
                 () -> assertFalse(call.isCancelled(), "the call is not cancelled"),
-                () -> assertEquals(RESULT.length(), sibling.join(), "the sibling stage receives the result"));
+                () -> assertEquals(RESULT.length(), sibling.getNow(null), "the sibling stage receives the result"));
     }
 
     @Test
@@ -105,49 +106,37 @@ class ExchangeFutureTest {
                 Future<Boolean> first = executor.submit(() -> cancelAt(start, call, true));
                 Future<Boolean> second = executor.submit(() -> cancelAt(start, call, false));
 
-                assertTrue(first.get(5, TimeUnit.SECONDS), "cancel(true) reports the cancellation");
-                assertTrue(second.get(5, TimeUnit.SECONDS), "cancel(false) reports the cancellation");
+                assertTrue(first.get(10, TimeUnit.SECONDS), "cancel(true) reports the cancellation");
+                assertTrue(second.get(10, TimeUnit.SECONDS), "cancel(false) reports the cancellation");
                 assertTrue(call.isCancelled(), "the call is cancelled");
             }
         }
     }
 
     /**
-     * The other completion is one a test can tell from the cancellation under test: it ends the
-     * stage as {@code cancel(false)} does, with a {@link CancellationException}, and its answer
-     * says whether it was the one that ended the stage.
+     * The case of interest is the cancellation that finds the stage pending and is overtaken before
+     * it completes it. No test can force it, see {@link RacingCompletions}, so the test does not
+     * claim to have met it: it repeats the race and asserts what must hold whoever wins.
      */
     @Test
-    @DisplayName("A cancel(true) that loses the race for a derived stage leaves the call running")
+    @DisplayName("A cancel(true) reaches the call only when it was the one that ended the derived stage")
     void cancellationThatDidNotEndTheStageLeavesTheCall() throws Exception {
-        int endedElsewhereFirst = 0;
-        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+        try (RacingCompletions race = new RacingCompletions()) {
             for (int repetition = 0; repetition < RACES_FOR_THE_STAGE; repetition++) {
                 CompletableFuture<String> call = ExchangeFuture.ofCall();
                 CompletableFuture<Integer> derived = call.thenApply(String::length);
-                CancellationException endedElsewhere = new CancellationException("ended elsewhere");
-                CyclicBarrier start = new CyclicBarrier(2);
-                Future<Boolean> interrupting = executor.submit(() -> cancelAt(start, derived, true));
-                Future<Boolean> ending = executor.submit(() -> {
-                    start.await(5, TimeUnit.SECONDS);
-                    return derived.completeExceptionally(endedElsewhere);
-                });
 
-                assertTrue(interrupting.get(5, TimeUnit.SECONDS), "cancel(true) reports the cancellation");
-                if (ending.get(5, TimeUnit.SECONDS)) {
-                    endedElsewhereFirst++;
-                    assertFalse(call.isDone(), "the call runs on in repetition " + repetition);
-                } else {
-                    assertTrue(call.isCancelled(), "the call is cancelled in repetition " + repetition);
-                }
+                boolean endedElsewhere = race.otherCompletionEnded(derived);
+
+                assertEquals(!endedElsewhere, call.isCancelled(),
+                        "the call is cancelled by the cancellation that ended the stage alone, repetition " + repetition);
             }
         }
-        assertTrue(endedElsewhereFirst > 0, "the other completion ended the stage first at least once");
     }
 
     private static boolean cancelAt(CyclicBarrier start, CompletableFuture<?> call, boolean mayInterrupt)
             throws Exception {
-        start.await(5, TimeUnit.SECONDS);
+        start.await(10, TimeUnit.SECONDS);
         return call.cancel(mayInterrupt);
     }
 }

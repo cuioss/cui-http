@@ -34,6 +34,9 @@ import java.util.concurrent.Executors;
  */
 final class OneShotTlsServer implements AutoCloseable {
 
+    /** Only a client that connects and sends no complete request makes the server wait this long. */
+    private static final int MAX_WAIT_FOR_REQUEST_MILLIS = 10_000;
+
     private final SSLServerSocket serverSocket;
     private final ExecutorService executor;
 
@@ -59,16 +62,16 @@ final class OneShotTlsServer implements AutoCloseable {
         try (Socket client = serverSocket.accept();
              InputStream in = client.getInputStream();
              OutputStream out = client.getOutputStream()) {
-            // Drain the request line/headers (best effort) so the client can finish sending.
-            byte[] buffer = new byte[1024];
-            if (in.read(buffer) > 0) {
-                // ignore contents; we only need the request to arrive
-            }
+            // To the end of the request head: closing with a part of it unread resets the connection,
+            // which can overtake the response.
+            client.setSoTimeout(MAX_WAIT_FOR_REQUEST_MILLIS);
+            StalledBodyServer.readRequestHead(in);
             out.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     .getBytes(StandardCharsets.US_ASCII));
             out.flush();
-        } catch (IOException e) {
-            // Expected when the handshake is rejected by the client (hostname mismatch).
+        } catch (IOException _) {
+            // Expected when the handshake is rejected by the client (hostname mismatch), and when a
+            // client closes the connection after the handshake without a request.
         }
     }
 

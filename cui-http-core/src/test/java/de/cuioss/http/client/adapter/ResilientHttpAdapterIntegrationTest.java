@@ -34,8 +34,8 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
-import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -298,38 +298,32 @@ class ResilientHttpAdapterIntegrationTest {
     @Test
     @DisplayName("Cancelling mid-backoff issues no further server request")
     @ModuleDispatcher
-    void cancellingMidBackoffShouldIssueNoFurtherRequest(URIBuilder uriBuilder) {
+    void cancellingMidBackoffShouldIssueNoFurtherRequest(URIBuilder uriBuilder) throws Exception {
         dispatcher.withServerError();
-
         String serverUrl = uriBuilder.addPathSegments("api", "data").build().toString();
-        HttpHandler handler = HttpHandler.builder().url(serverUrl).allowInsecureHttp(true).build();
+        // Long enough for the cancellation to come inside it on a slow machine as well.
+        Duration pause = Duration.ofSeconds(3);
+        RetryConfig.Builder retry = RetryConfig.builder().initialDelay(pause).multiplier(1.0).jitter(0.0);
 
-        HttpAdapter<String> baseAdapter = ETagAwareHttpAdapter.<String>builder()
-                .httpHandler(handler)
-                .responseConverter(new StringResponseConverter())
-                .build();
+        try (HttpHandler handler = HttpHandler.builder().url(serverUrl).allowInsecureHttp(true).build()) {
+            HttpAdapter<String> baseAdapter = ETagAwareHttpAdapter.<String>builder()
+                    .httpHandler(handler)
+                    .responseConverter(new StringResponseConverter())
+                    .build();
+            CompletableFuture<HttpResult<String>> pending =
+                    ResilientHttpAdapter.wrap(baseAdapter, retry.maxAttempts(5).build()).get();
+            AnnouncedRetry.awaitPause();
 
-        RetryConfig config = RetryConfig.builder()
-                .maxAttempts(5)
-                .initialDelay(Duration.ofMillis(300))
-                .multiplier(1.0)
-                .jitter(0.0)
-                .build();
+            assertTrue(pending.cancel(true), "The returned future must be cancellable during the pause");
 
-        CompletableFuture<HttpResult<String>> pending =
-                ResilientHttpAdapter.wrap(baseAdapter, config).get();
-
-        await().atMost(Duration.ofSeconds(5))
-                .until(() -> dispatcher.getCallCounter() >= 1);
-        pending.cancel(true);
-
-        // Hold well past several backoff windows: the cancelled chain must never call again.
-        await().during(Duration.ofSeconds(1))
-                .atMost(Duration.ofSeconds(5))
-                .untilAsserted(() -> assertEquals(1, dispatcher.getCallCounter(),
-                        "Cancellation must stop the retry chain from calling the server again"));
-
-        handler.close();
+            // A call that starts now and pauses as long retries later than the cancelled one would.
+            // When it has ended, the cancelled retry has come, or never will.
+            HttpResult<String> later = ResilientHttpAdapter.wrap(baseAdapter, retry.maxAttempts(2).build()).get()
+                    .get(pause.toSeconds() + 10, TimeUnit.SECONDS);
+            assertFalse(later.isSuccess(), "The later call has used up its attempts");
+            assertEquals(3, dispatcher.getCallCounter(),
+                    "One request of the cancelled chain and two of the later one");
+        }
     }
 
     /**

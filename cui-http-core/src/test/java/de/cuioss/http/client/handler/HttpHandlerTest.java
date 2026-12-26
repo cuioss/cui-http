@@ -489,15 +489,15 @@ class HttpHandlerTest {
     @DisplayName("Ping Tests")
     class PingTests {
 
+        /** A name that never resolves: {@code .invalid} is reserved for that (RFC 6761, section 6.4). */
+        private static final String UNRESOLVABLE = "https://unreachable.invalid";
+
         @Test
         @DisplayName("pingHead should return UNKNOWN for unreachable URL")
         void pingHeadShouldReturnUnknownForUnreachableUrl() {
-            HttpHandler handler = HttpHandler.builder()
-                    .url("https://non-existent-domain-12345.example")
-                    .build();
-
-            HttpStatusFamily statusCode = handler.pingHead();
-            assertEquals(HttpStatusFamily.UNKNOWN, statusCode);
+            try (HttpHandler handler = HttpHandler.builder().url(UNRESOLVABLE).build()) {
+                assertEquals(HttpStatusFamily.UNKNOWN, handler.pingHead());
+            }
             LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN,
                     HttpLogMessages.WARN.HTTP_PING_IO_ERROR.resolveIdentifierString());
         }
@@ -505,12 +505,9 @@ class HttpHandlerTest {
         @Test
         @DisplayName("pingGet should return UNKNOWN for unreachable URL")
         void pingGetShouldReturnUnknownForUnreachableUrl() {
-            HttpHandler handler = HttpHandler.builder()
-                    .url("https://non-existent-domain-12345.example")
-                    .build();
-
-            HttpStatusFamily statusCode = handler.pingGet();
-            assertEquals(HttpStatusFamily.UNKNOWN, statusCode);
+            try (HttpHandler handler = HttpHandler.builder().url(UNRESOLVABLE).build()) {
+                assertEquals(HttpStatusFamily.UNKNOWN, handler.pingGet());
+            }
             LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN,
                     HttpLogMessages.WARN.HTTP_PING_IO_ERROR.resolveIdentifierString());
         }
