@@ -78,9 +78,13 @@ import static de.cuioss.http.forwarded.ForwardedHeaderNames.*;
  * appended header altogether — a header the client names in {@code Connection} is removed as
  * hop-by-hop by a hop that honors the listing — so that the proxy's entry never arrives. Declare the families
  * the proxy tier manages with {@link ForwardedResolverConfig.Builder#managedFamilies(Set)}, and
- * remove the headers {@link ForwardedResolverConfig#unmanagedHeaderNames()} names — compared by
- * their folded name, so that {@code X_Forwarded_For} goes with {@code X-Forwarded-For} — before
- * the request is resolved and before it is forwarded. The resolver itself reads all three families
+ * remove two groups of headers before the request is resolved and before it is forwarded: those
+ * {@link ForwardedResolverConfig#unmanagedHeaderNames()} names, compared by their folded name, so
+ * that {@code X_Forwarded_For} goes with {@code X-Forwarded-For}; and every other spelling of a
+ * managed header, which {@link HeaderNameFold#isOtherSpellingOfAny(java.util.Collection, String)}
+ * finds over {@link ForwardedResolverConfig#managedHeaderNames()}, because the proxy overwrites a
+ * managed header by its name alone. The <em>Managed families</em> section of
+ * {@link ForwardedResolverConfig} gives the reasons and the code. The resolver itself reads all three families
  * under every configuration; a family left in the request can still contest a field and have it
  * dropped.</p>
  *

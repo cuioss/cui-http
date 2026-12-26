@@ -30,8 +30,13 @@ import static de.cuioss.http.forwarded.ForwardedHeaderNames.*;
  * <p>A front proxy <em>manages</em> a family when it overwrites or strips every header of that
  * family on each request it forwards, so that no value a client wrote survives.
  * {@link ForwardedResolverConfig.Builder#managedFamilies(Set)} declares which families the proxy
- * tier manages, and {@link ForwardedResolverConfig#unmanagedHeaderNames()} answers with the names
- * of all the others - the headers to remove before the request is resolved or forwarded.</p>
+ * tier manages. Two groups of headers are to be removed before the request is resolved or
+ * forwarded: the headers of all the other families, which
+ * {@link ForwardedResolverConfig#unmanagedHeaderNames()} answers with, and every other spelling of a
+ * managed header, such as {@code X_Forwarded_For}, which
+ * {@link de.cuioss.http.security.validation.HeaderNameFold#isOtherSpellingOfAny(java.util.Collection, String)}
+ * finds over {@link ForwardedResolverConfig#managedHeaderNames()}. The <em>Managed families</em>
+ * section of {@link ForwardedResolverConfig} gives the reasons and the code.</p>
  *
  * <h3>Usage Example</h3>
  * <pre>{@code
