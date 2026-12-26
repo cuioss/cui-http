@@ -933,8 +933,9 @@ public final class HttpHandler implements AutoCloseable {
      * {@code Location} is remote-controlled and is not guaranteed to be a syntactically valid URI
      * reference. {@link URI#resolve(String)} answers a malformed one with a raw
      * {@link IllegalArgumentException}, which is not part of this class's contract, so the value is
-     * parsed first and the parse failure is converted into the same {@link RedirectNotAllowedException} refusal every other
-     * rejected hop raises: the current URI as {@code from}, no {@code to} (none was ever resolved),
+     * parsed first and the parse failure is converted into the same
+     * {@link RedirectNotAllowedException} refusal every other rejected hop raises: the current URI
+     * as {@code from}, no {@code to} (none was ever resolved),
      * and {@link RedirectPolicy.RedirectRefusal#MALFORMED_LOCATION} as the reason. Behaviour is
      * unchanged in substance — the hop is not taken either way — but the failure is now typed,
      * classifies as the non-retryable {@code CONFIGURATION_ERROR}, and carries the offending value,
@@ -1092,10 +1093,10 @@ public final class HttpHandler implements AutoCloseable {
      *       nothing of the target is named. Without an {@code @} it is named as it is.</li>
      *   <li>A target whose authority is not certain is named by its opening alone, such as
      *       {@code https://}, where an {@code @} follows that authority, in the query or the
-     *       fragment as well as in the path. It is not certain where
-     *       it is empty ({@code http:///user:password@host/path}), where what it holds is no
-     *       host with an optional port of digits - a blank or a control character in it, or the
-     *       start of a password with a {@code /} that was not escaped
+     *       fragment as well as in the path. It is not certain where it is empty
+     *       ({@code http:///user:password@host/path}), where what it holds is no host with an
+     *       optional port of digits - a blank or a control character in it, or the start of a
+     *       password with a {@code /} that was not escaped
      *       ({@code https://user:pa/ss@host/path}, {@code https://user:pa/s?s@host/path}) - where
      *       it holds an {@code @} already, which may be a part of the password as well
      *       ({@code https://user:p@ss/word@host/path}), and where a {@code ?} or {@code #} ends it

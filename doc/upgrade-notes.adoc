@@ -402,9 +402,9 @@ are; that text can be longer than 256 characters. A target with a scheme and no 
 such as `mailto:someone@example.org` or `https:/user:password@host/path`, has no authority to take
 the user information out of, and is named by its scheme alone where it holds an `@`. A target
 whose authority is not certain - it is empty, it is no host with an optional port, it holds an `@`
-already, or a `?` or `#` ends it, as the password of `https://user:pa#ss@host/path` does - is named by its opening alone
-(`https://`) where an `@` follows. A target with neither a scheme at its start nor an authority is
-named by what stands behind its last `@`. `doc/LogMessages.adoc` lists the cases. The messages of the
+already, or a `?` or `#` ends it, as the password of `https://user:pa#ss@host/path` does - is named
+by its opening alone (`https://`) where an `@` follows. A target with neither a scheme at its start
+nor an authority is named by what stands behind its last `@`. `doc/LogMessages.adoc` lists the cases. The messages of the
 `IllegalArgumentException` and `IllegalStateException` that `HttpHandler.builder().build()` throws
 for a URI it rejects name that URI in the same way, without query string and user information.
 That includes a URL string that is no URI: its message starts with `Invalid URL:` and no longer is
