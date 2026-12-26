@@ -145,6 +145,12 @@ import java.util.function.Supplier;
  * exchange. See {@link #withDeadline(CompletableFuture, Duration)} for what the cancellation
  * releases.
  *
+ * <p>The deadline lies outside the adapter it bounds. A retrying adapter never sees the timeout:
+ * its attempts and pauses all run inside the one deadline, and when that passes the call is
+ * cancelled as a whole. So a timeout is never retried by the adapter, although its result answers
+ * {@link HttpResult#isRetryable()} with {@code true}; that answer is for the caller, who may start
+ * a new call with a new deadline.
+ *
  * <h3 id="cancellation">Cancellation</h3>
  *
  * <p>A caller gives up on a call through the future it holds. For the adapters of this library
@@ -173,15 +179,32 @@ import java.util.function.Supplier;
  * {@code anyOf(future)}, and the future of {@code minimalCompletionStage().toCompletableFuture()}
  * do not pass a cancellation on.
  *
+ * <p>A cancellation reaches the call the stage was derived from, and no other. A call that is
+ * started inside the chain, such as the second one of
+ * {@code adapter.get().thenCompose(first -> adapter.post(body))}, belongs to a future of its own:
+ * {@code cancel(true)} on the composed stage ends the first call while that is running and leaves
+ * the second one alone. Keep the future of the inner call, or bound the chain with a deadline for
+ * each call, where the inner call must end too.
+ *
  * <p>A call that was ended through a derived stage leaves the returned future cancelled, as a
  * cancellation of that future itself does: {@code isCancelled()} answers {@code true}. A
  * cancellation is a decision of the caller, so it is neither logged nor turned into a failure
- * result.
+ * result. Up to 3.3 an {@link ETagAwareHttpAdapter} call that was ended through a derived stage
+ * completed normally instead, with a failure result of the category
+ * {@link HttpErrorCategory#CONFIGURATION_ERROR} whose cause was the cancellation, and the adapter
+ * logged it as HTTP-200.
  *
  * <p>{@code cancel(true)} on a derived stage completes that stage first, which runs what is
  * chained to it on the calling thread, and cancels the call after that. What is chained to a
  * derived stage must therefore not block, and above all not wait for the returned future: the call
  * is told to stop only once it has returned.
+ *
+ * <p>The same holds for the returned future itself. What ends the request in flight is an action
+ * the adapter chained to that future before it handed it out, and a completion of the future runs
+ * its actions one after the other on the completing thread, those of the caller first. A callback
+ * of the caller that blocks therefore delays the end of the request for as long as it blocks.
+ * Chain a callback that may block with an {@code *Async} method, which leaves the completing
+ * thread at once.
  *
  * <pre>{@code
  * CompletableFuture<Optional<User>> user = adapter.get().thenApply(HttpResult::getContent);

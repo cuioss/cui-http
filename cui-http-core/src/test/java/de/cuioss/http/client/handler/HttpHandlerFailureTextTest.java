@@ -15,6 +15,7 @@
  */
 package de.cuioss.http.client.handler;
 
+import de.cuioss.test.juli.LogAsserts;
 import de.cuioss.test.juli.TestLogLevel;
 import de.cuioss.test.juli.TestLoggerFactory;
 import de.cuioss.test.juli.junit5.EnableTestLogger;
@@ -23,10 +24,10 @@ import de.cuioss.test.mockwebserver.URIBuilder;
 import de.cuioss.test.mockwebserver.dispatcher.HttpMethodMapper;
 import de.cuioss.test.mockwebserver.dispatcher.ModuleDispatcher;
 import de.cuioss.test.mockwebserver.dispatcher.ModuleDispatcherElement;
-import lombok.NonNull;
 import mockwebserver3.MockResponse;
 import mockwebserver3.RecordedRequest;
 import okhttp3.Headers;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -252,12 +253,10 @@ class HttpHandlerFailureTextTest {
             assertEquals("https://api.example.org/data?api_key=" + OWN_SECRET, handler.getUri().toString());
         }
 
-        List<LogRecord> records = TestLoggerFactory.getTestHandler()
-                .resolveLogMessagesContaining(TestLogLevel.DEBUG, "URL missing scheme");
         assertAll("DEBUG line",
-                () -> assertEquals(1, records.size(), "the missing scheme is logged once"),
-                () -> assertTrue(records.getFirst().getMessage().contains("https://api.example.org/data"),
-                        records.getFirst().getMessage()),
+                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.DEBUG, "URL missing scheme"),
+                () -> LogAsserts.assertLogMessagePresentContaining(TestLogLevel.DEBUG,
+                        "prepending https://: https://api.example.org/data"),
                 () -> assertNoRecordContains(OWN_SECRET));
     }
 
@@ -290,11 +289,11 @@ class HttpHandlerFailureTextTest {
             family = handler.pingGet();
         }
 
-        String logged = singleLogMessage("HTTP-117");
         assertAll("HTTP-117",
                 () -> assertEquals(HttpStatusFamily.UNKNOWN, family),
-                () -> assertTrue(logged.contains("/handler-failure-text/start to "
-                        + QueryRedirectDispatcher.TARGET_WITHOUT_QUERY + ": CROSS_ORIGIN"), logged),
+                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN, "HTTP-117"),
+                () -> LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "/handler-failure-text/start to "
+                        + QueryRedirectDispatcher.TARGET_WITHOUT_QUERY + ": CROSS_ORIGIN"),
                 () -> assertNoRecordContains(OWN_SECRET),
                 () -> assertNoRecordContains(QueryRedirectDispatcher.TARGET_SECRET));
     }
@@ -306,10 +305,10 @@ class HttpHandlerFailureTextTest {
             assertFalse(handler.isVerifyHostname(), "the handler is built without hostname verification");
         }
 
-        String logged = singleLogMessage("HTTP-116");
         assertAll("HTTP-116",
-                () -> assertTrue(logged.contains("disabled for https://api.example.org/data (verifyHostname=false)"),
-                        logged),
+                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN, "HTTP-116"),
+                () -> LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN,
+                        "HTTP-116: TLS hostname verification disabled for https://api.example.org/data (verifyHostname=false)"),
                 () -> assertNoRecordContains(OWN_SECRET));
     }
 
@@ -329,13 +328,14 @@ class HttpHandlerFailureTextTest {
             family = handler.pingHead();
         }
 
-        String logged = singleLogMessage("HTTP-106");
-        String builtCleartext = singleLogMessage("HTTP-115");
         assertAll("HTTP-106 and HTTP-115",
                 () -> assertEquals(HttpStatusFamily.UNKNOWN, family),
-                () -> assertTrue(logged.contains("URI http://127.0.0.1:" + closedPort + "/ping:"), logged),
-                () -> assertTrue(builtCleartext.contains("for http://127.0.0.1:" + closedPort + "/ping "),
-                        builtCleartext),
+                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN, "HTTP-106"),
+                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN, "HTTP-115"),
+                () -> LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN,
+                        "URI http://127.0.0.1:" + closedPort + "/ping:"),
+                () -> LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN,
+                        "for http://127.0.0.1:" + closedPort + "/ping "),
                 () -> assertNoRecordContains(OWN_SECRET));
     }
 
@@ -353,10 +353,10 @@ class HttpHandlerFailureTextTest {
             family = pingWhileInterrupted(handler);
         }
 
-        String logged = singleLogMessage("HTTP-107");
         assertAll("HTTP-107",
                 () -> assertEquals(HttpStatusFamily.UNKNOWN, family),
-                () -> assertTrue(logged.contains("/ping: "), logged),
+                () -> LogAsserts.assertSingleLogMessagePresentContaining(TestLogLevel.WARN, "HTTP-107"),
+                () -> LogAsserts.assertLogMessagePresentContaining(TestLogLevel.WARN, "/ping: "),
                 () -> assertNoRecordContains(OWN_SECRET));
     }
 
@@ -376,13 +376,6 @@ class HttpHandlerFailureTextTest {
                 .filter(message -> message.contains(secret))
                 .toList();
         assertEquals(List.of(), leaking, "no log record names " + secret);
-    }
-
-    private static String singleLogMessage(String identifier) {
-        List<LogRecord> records = TestLoggerFactory.getTestHandler()
-                .resolveLogMessagesContaining(TestLogLevel.WARN, identifier);
-        assertEquals(1, records.size(), "exactly one " + identifier + " record is written");
-        return records.getFirst().getMessage();
     }
 
     /** Redirects to another host with a query string, which the default redirect policy refuses. */

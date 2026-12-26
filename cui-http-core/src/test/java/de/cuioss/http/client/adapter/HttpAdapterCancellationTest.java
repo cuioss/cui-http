@@ -25,7 +25,6 @@ import de.cuioss.http.client.result.HttpErrorCategory;
 import de.cuioss.http.client.result.HttpResult;
 import de.cuioss.test.juli.LogAsserts;
 import de.cuioss.test.juli.TestLogLevel;
-import de.cuioss.test.juli.TestLoggerFactory;
 import de.cuioss.test.juli.junit5.EnableTestLogger;
 import de.cuioss.test.mockwebserver.EnableMockWebServer;
 import de.cuioss.test.mockwebserver.URIBuilder;
@@ -58,7 +57,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.logging.LogRecord;
 import java.util.stream.Stream;
 
 import static org.awaitility.Awaitility.await;
@@ -258,6 +256,49 @@ class HttpAdapterCancellationTest {
         assertTrue(future.cancel(true), "the call was still retrying");
     }
 
+    /**
+     * What ends the request is an action the library chained to the returned future before the
+     * caller got it. A completion runs the actions of a future one after the other on the
+     * completing thread, the caller's first, so the request ends only when the caller's callback
+     * has returned. The order is the one the JDK runs dependent actions in; its documentation
+     * does not promise it.
+     */
+    @ParameterizedTest(name = "A callback on the returned future that blocks delays the end of the request ({0})")
+    @EnumSource(Call.class)
+    void blockingCallbackOnTheReturnedFutureDelaysTheEndOfTheRequest(Call call) throws Exception {
+        try (StalledBodyServer server = new StalledBodyServer()) {
+            CompletableFuture<HttpResult<String>> future = call.start.apply(adapterFor(server.url()));
+            assertTrue(server.headersSent().await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
+            CountDownLatch callbackRuns = new CountDownLatch(1);
+            CountDownLatch callbackMayReturn = new CountDownLatch(1);
+            future.whenComplete((_, _) -> {
+                callbackRuns.countDown();
+                awaitQuietly(callbackMayReturn);
+            });
+
+            CompletableFuture<Boolean> cancelling = CompletableFuture.supplyAsync(() -> future.cancel(true));
+
+            assertTrue(callbackRuns.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the caller's callback runs");
+            await().during(STILL_RUNNING_FOR).atMost(Duration.ofSeconds(2))
+                    .until(() -> !cancelling.isDone() && !server.endedByClient().isDone());
+            callbackMayReturn.countDown();
+            assertAll("after the callback has returned",
+                    () -> assertTrue(cancelling.get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the cancellation returns"),
+                    () -> assertTrue(server.endedByClient().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS),
+                            SERVER_SAW_THE_END));
+        }
+    }
+
+    /** Waits for a latch the test releases, for a bounded time, so that a failed test leaves no thread blocked. */
+    private static boolean awaitQuietly(CountDownLatch latch) {
+        try {
+            return latch.await(2 * ENDED_WITHIN_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException _) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     @ParameterizedTest(name = "cancel(false) on a derived stage completes that stage only, and the request runs on ({0})")
     @EnumSource(Call.class)
     void cancellingDerivedStageWithoutInterruptLeavesTheRequest(Call call) throws Exception {
@@ -340,20 +381,33 @@ class HttpAdapterCancellationTest {
         }
     }
 
-    static Stream<Arguments> conversionFailuresAfterTheCallWasGivenUp() {
+    /**
+     * A failure of the converter and the record the adapter writes for it while the call is still
+     * wanted.
+     */
+    record ConversionFailure(String identifier, TestLogLevel level, RuntimeException failure) {
+
+        @Override
+        public String toString() {
+            return identifier;
+        }
+    }
+
+    static Stream<ConversionFailure> conversionFailures() {
         return Stream.of(
-                Arguments.of("HTTP-114", new CompletionException(new IOException("conversion lost the stream"))),
-                Arguments.of("HTTP-200", new IllegalStateException("conversion failed")));
+                new ConversionFailure("HTTP-114", TestLogLevel.WARN,
+                        new CompletionException(new IOException("conversion lost the stream"))),
+                new ConversionFailure("HTTP-200", TestLogLevel.ERROR, new IllegalStateException("conversion failed")));
     }
 
     @ParameterizedTest(name = "A call given up while the response is converted is not logged as {0}")
-    @MethodSource("conversionFailuresAfterTheCallWasGivenUp")
+    @MethodSource("conversionFailures")
     @ModuleDispatcher(providerMethod = "getUnavailableDispatcher")
-    void callGivenUpWhileTheConverterRunsIsNotLogged(String identifier, RuntimeException conversionFailure,
-            URIBuilder uriBuilder) throws Exception {
+    void callGivenUpWhileTheConverterRunsIsNotLogged(ConversionFailure conversion, URIBuilder uriBuilder)
+            throws Exception {
         String url = uriBuilder.addPathSegments(UnavailableDispatcher.BASE.substring(1), UnavailableDispatcher.PATH_OK)
                 .build().toString();
-        HeldConverter converter = new HeldConverter(conversionFailure);
+        HeldConverter converter = new HeldConverter(conversion.failure());
         CompletableFuture<HttpResult<String>> future = adapterFor(url, converter).get();
         assertTrue(converter.converting.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the response is there");
 
@@ -362,32 +416,22 @@ class HttpAdapterCancellationTest {
 
         assertTrue(converter.converted.await(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS), "the conversion ran to its end");
         await().during(STILL_RUNNING_FOR).atMost(Duration.ofSeconds(2))
-                .untilAsserted(() -> assertEquals(List.of(), failureRecords(), "no " + identifier + " record is written"));
+                .untilAsserted(() -> LogAsserts.assertNoLogMessagePresent(conversion.level(), ETagAwareHttpAdapter.class));
     }
 
     @ParameterizedTest(name = "A conversion that fails for a call nobody gave up is logged as {0}")
-    @MethodSource("conversionFailuresAfterTheCallWasGivenUp")
+    @MethodSource("conversionFailures")
     @ModuleDispatcher(providerMethod = "getUnavailableDispatcher")
-    void failedConversionOfARunningCallIsLogged(String identifier, RuntimeException conversionFailure,
-            URIBuilder uriBuilder) throws Exception {
+    void failedConversionOfARunningCallIsLogged(ConversionFailure conversion, URIBuilder uriBuilder) throws Exception {
         String url = uriBuilder.addPathSegments(UnavailableDispatcher.BASE.substring(1), UnavailableDispatcher.PATH_OK)
                 .build().toString();
-        HeldConverter converter = new HeldConverter(conversionFailure);
+        HeldConverter converter = new HeldConverter(conversion.failure());
         converter.proceed.countDown();
 
         HttpResult<String> result = adapterFor(url, converter).get().get(ENDED_WITHIN_SECONDS, TimeUnit.SECONDS);
 
         assertFalse(result.isSuccess(), "the call fails");
-        assertEquals(1, failureRecords().stream().filter(message -> message.contains(identifier)).count(),
-                "one " + identifier + " record is written");
-    }
-
-    /** The messages of the records an adapter writes for a failed exchange: HTTP-114 and HTTP-200. */
-    private static List<String> failureRecords() {
-        return Stream.concat(
-                TestLoggerFactory.getTestHandler().resolveLogMessagesContaining(TestLogLevel.WARN, "HTTP-114").stream(),
-                TestLoggerFactory.getTestHandler().resolveLogMessagesContaining(TestLogLevel.ERROR, "HTTP-200").stream())
-                .map(LogRecord::getMessage).toList();
+        LogAsserts.assertSingleLogMessagePresentContaining(conversion.level(), conversion.identifier());
     }
 
     @ParameterizedTest(name = "cancel(true) on a derived stage that outlives the call cancels that stage alone ({0})")

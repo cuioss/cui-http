@@ -18,11 +18,11 @@ package de.cuioss.http.client.dispatcher;
 import de.cuioss.http.client.handler.HttpHandler;
 import de.cuioss.test.mockwebserver.dispatcher.HttpMethodMapper;
 import de.cuioss.test.mockwebserver.dispatcher.ModuleDispatcherElement;
-import lombok.NonNull;
 import mockwebserver3.MockResponse;
 import mockwebserver3.RecordedRequest;
 import okhttp3.Headers;
 import okhttp3.HttpUrl;
+import org.jspecify.annotations.NonNull;
 
 import java.util.List;
 import java.util.Map;

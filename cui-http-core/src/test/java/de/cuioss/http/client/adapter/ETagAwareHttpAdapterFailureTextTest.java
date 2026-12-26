@@ -23,6 +23,7 @@ import de.cuioss.http.client.result.HttpErrorCategory;
 import de.cuioss.http.client.result.HttpResult;
 import de.cuioss.test.generator.Generators;
 import de.cuioss.test.generator.junit.EnableGeneratorController;
+import de.cuioss.test.juli.LogAsserts;
 import de.cuioss.test.juli.TestLogLevel;
 import de.cuioss.test.juli.TestLoggerFactory;
 import de.cuioss.test.juli.junit5.EnableTestLogger;
@@ -31,10 +32,10 @@ import de.cuioss.test.mockwebserver.URIBuilder;
 import de.cuioss.test.mockwebserver.dispatcher.HttpMethodMapper;
 import de.cuioss.test.mockwebserver.dispatcher.ModuleDispatcher;
 import de.cuioss.test.mockwebserver.dispatcher.ModuleDispatcherElement;
-import lombok.NonNull;
 import mockwebserver3.MockResponse;
 import mockwebserver3.RecordedRequest;
 import okhttp3.Headers;
+import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -225,7 +226,8 @@ class ETagAwareHttpAdapterFailureTextTest {
                 () -> assertFalse(logged.contains(secret), "the value is not in HTTP-201: " + logged),
                 () -> assertFalse(causeMessage.contains(secret), "the value is not in the cause: " + causeMessage),
                 () -> assertTrue(resultMessage.contains("X-Api-Key"), "the header is named: " + resultMessage),
-                () -> assertTrue(logged.contains("X-Api-Key"), "the header is named: " + logged));
+                () -> LogAsserts.assertLogMessagePresentContaining(TestLogLevel.ERROR,
+                        "HTTP-201: Failed to build HTTP request for GET: invalid value for header \"X-Api-Key\""));
     }
 
     @Test
@@ -345,9 +347,9 @@ class ETagAwareHttpAdapterFailureTextTest {
     }
 
     private static String singleLogMessage(TestLogLevel level, String identifier) {
-        List<LogRecord> records = TestLoggerFactory.getTestHandler().resolveLogMessagesContaining(level, identifier);
-        assertEquals(1, records.size(), "exactly one " + identifier + " record is written");
-        return records.getFirst().getMessage();
+        LogAsserts.assertSingleLogMessagePresentContaining(level, identifier);
+        return TestLoggerFactory.getTestHandler().resolveLogMessagesContaining(level, identifier).getFirst()
+                .getMessage();
     }
 
     private static void assertFreeOfControlCharacters(String text) {

@@ -32,7 +32,7 @@ Builder-based HTTP client wrapper with automatic SSL context creation for HTTPS.
 * Uses `@Builder` pattern for configuration
 * Auto-creates secure SSL context via SecureSSLContextProvider when not provided
 * Configurable connection and read timeouts (default: 10 seconds); the read timeout is not a bound
-  for a whole exchange on every Java version, see <<read-timeout-and-deadline>>
+  for a whole exchange on every Java version, see xref:#read-timeout-and-deadline[Read timeout and deadline]
 * Thread-safe after construction
 
 *Scheme policy (fail-secure):* HTTPS is required by default. `build()` rejects an `http://`
@@ -265,12 +265,19 @@ holds. What a caller observes depends on the entry point.
   `cancel(true)` on to the exchange, on whichever hop it is, and so ends it for every other stage
   derived from the same future. `cancel(false)` and every other completion of a derived stage
   complete that stage only, and the request runs on; `future.copy().orTimeout(..)` is how a caller
-  stops waiting without ending the request. A stage that only takes the future as an argument
-  (`other.thenCombine(future, ..)`, `CompletableFuture.allOf(future)`, `anyOf(future)`) is not
-  derived from it and passes no cancellation on.
+  stops waiting without ending the request. A stage that is done stays out of it: `cancel(true)`
+  on a stage that `cancel(false)` ended before changes nothing. A stage that only takes the future
+  as an argument (`other.thenCombine(future, ..)`, `CompletableFuture.allOf(future)`,
+  `anyOf(future)`) is not derived from it and passes no cancellation on. Neither does a
+  cancellation reach a call that was started inside the chain: `cancel(true)` on
+  `adapter.get().thenCompose(first -> adapter.post(body))` ends the first call while that is
+  running and leaves the second one alone.
+* What ends the request is an action chained to the returned future before the caller gets it. A
+  completion runs the caller's own callbacks on that future first, so a callback that blocks
+  delays the end of the request; chain such a callback with an `*Async` method.
 * Cancelling the future an `ETagAwareHttpAdapter` operation returned cancels the exchange behind it
   in the same way, and so do every other completion of it and `cancel(true)` on a stage derived
-  from it. A deadline (<<read-timeout-and-deadline>>) relies on this.
+  from it. A deadline (xref:#read-timeout-and-deadline[Read timeout and deadline]) relies on this.
 * An adapter's `*Blocking()` method whose calling thread is interrupted restores the interrupt
   flag, cancels the future it was waiting on, and throws a `CompletionException` whose cause is the
   `InterruptedException`.
@@ -349,7 +356,10 @@ When the deadline passes:
   answers `true`.
 
 The deadline is given per call and is not a setting of the adapter. A `ResilientHttpAdapter` does
-not apply one to its single attempts: a deadline on its call bounds the whole retry chain. A
+not apply one to its single attempts: a deadline on its call bounds the whole retry chain. It lies
+outside the adapter, which never sees the timeout, so a timeout is never retried, although its
+result answers `isRetryable()` with `true`. An exchange that completes at the moment the deadline
+passes is reported with its own outcome, not as a timeout. A
 `*Blocking` method rejects a zero or negative deadline with an `IllegalArgumentException` before it
 sends anything. It starts the deadline once the asynchronous method has returned the exchange: what
 that method does on the calling thread, serialising the request body above all, is not counted.
