@@ -66,11 +66,17 @@ behaviour or lists the change, and adds the missing tests, before 3.4 is cut.
 ## Claim Labels
 
 - OBSERVED: `sendAsync` creates a plain `CompletableFuture` and returns it; the hop in flight is cancelled from a `whenComplete` of that future — read at `cui-http-core/src/main/java/de/cuioss/http/client/handler/HttpHandler.java` § `sendAsync` (line 650)
+  - verdict: corroborated | checked_at: 162c935 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: at e7f8093 sendAsync made a plain CompletableFuture; replaced by ExchangeFuture in 162c935 (HttpHandler.java:714)
 - OBSERVED: before `e7f8093` `sendAsync` returned the future of `sendAsyncHop`, composed with `thenCompose` from the one the JDK client returns — read at `cui-http-core/src/main/java/de/cuioss/http/client/handler/HttpHandler.java` § `sendAsync` at `e7f8093^` (line 603)
+  - verdict: corroborated | checked_at: 162c935 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: e7f8093^ HttpHandler.java:603-619 returned the thenCompose chain
 - HYPOTHESIS: a future derived from the one the JDK client returns passes a cancellation on to the request, so in 3.3 a cancellation of a derived stage ended the request of the first hop — confirm/refute at `cui-http-core/src/main/java/de/cuioss/http/client/handler/HttpHandler.java` § `sendAsyncHop` (the comment there states it) with the probe of deliverable 1 (verify-at-outline)
+  - verdict: corroborated | checked_at: 162c935 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: JDK 25 MinimalFuture.newIncompleteFuture and cancel hand the cancelable on (leaf reading); the lane's probe at 37b5626 agrees, for cancel(true) only
 - OBSERVED: `ETagAwareHttpAdapter` cancels the exchange only from the future it returns itself — read at `cui-http-core/src/main/java/de/cuioss/http/client/adapter/ETagAwareHttpAdapter.java` § `executeAsyncRequest` (line 773)
+  - verdict: corroborated | checked_at: 162c935 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: ETagAwareHttpAdapter.java:792 cancels the exchange from the completion of its own future
 - OBSERVED: none of the four test files PLAN-03 added issues a redirect and cancels — read at `cui-http-core/src/test/java/de/cuioss/http/client/adapter/HttpAdapterDeadlineTest.java` and its three siblings of `e7f8093`
+  - verdict: corroborated | checked_at: 162c935 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: none of the four PLAN-03 test files both redirects and cancels (HttpAdapterDeadlineContractTest.java:209)
 - OBSERVED: the upgrade notes speak of cancellation only and say existing calls keep their behaviour — read at `doc/upgrade-notes.adoc` § 3.4 (lines 47, 79-95)
+  - verdict: corroborated | checked_at: 162c935 | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: upgrade-notes.adoc at e7f8093 spoke of cancellation only; the keep-behaviour sentence was scoped to the deadline addition
 
 ## Expected Surface
 

@@ -1,0 +1,11 @@
+{
+  "id": "PLAN-04",
+  "slug": "client-cancellation-through-derived-futures",
+  "workstream": "WS-02",
+  "status": "shipped",
+  "lane": "runbook",
+  "plan_marshall_plan_id": "04-client-cancellation-through-derived-futures",
+  "pr": "333",
+  "landing": "landings/PLAN-04.md",
+  "seq": 4
+}

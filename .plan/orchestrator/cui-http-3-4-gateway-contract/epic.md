@@ -21,20 +21,19 @@ further gaps to this library, both in the HTTP client packages: a blocking call 
 exchange (findings VS-1, VS-33, CL-2 there), and the adapter logs the text of a failed exchange as it arrived
 (VS-10). They ride the same 3.4 as WS-02 / PLAN-03. PLAN-03 landed on 2026-12-25 (pull request 327); the reading
 of its merged code left two major points that PLAN-04 closes. Done therefore means PLAN-01, PLAN-02 and PLAN-04
-landed as well.
+landed as well. On 2026-12-26 the operator added a closeout before the release: PLAN-05 takes up the minors
+of the four landings, because the ledger is not read after it is archived. Done therefore means PLAN-05
+landed too, before 3.4 is cut.
+
 
 ## Queue annotations
 
-- PLAN-01 — landed 2026-12-25, pull request 326, `88990dc`; record in `landings/PLAN-01.md`, pair archived.
-  It carried the route-authorisation escape (API Sheriff QR-003) and the decode/re-encode defects (QR-011,
-  QR-012, QR-017, QR-047, QR-052, QR-188).
-- PLAN-02 — carries QR-035, QR-194, QR-073 and QR-130. Was held back until PLAN-01 landed; free since then.
-  PLAN-01 added tests under `security/validation/` and changed `PatternMatchingStage.java` and
-  `SecurityDefaults.java`, which PLAN-02 also touches: it starts from `88990dc` or later.
-- PLAN-03 — landed 2026-12-25, pull request 327, `e7f8093`; record in `landings/PLAN-03.md`, pair archived.
-- PLAN-04 — closes the two major points of the PLAN-03 landing: a cancellation of a future derived from
-  `sendAsync` no longer reaches the request, and the redirect-hop cancellation has no test. Depends on PLAN-03
-  (landed). Shares only `doc/upgrade-notes.adoc` (appended) with PLAN-01 and PLAN-02. Must land before 3.4 is cut.
+- Landed and archived: PLAN-01 (pull request 326, `88990dc`, history.md:28-30), PLAN-02 (pull request 336,
+  `36b4ac2`; carried QR-035, QR-194, QR-073 and QR-130, history.md:31-33), PLAN-03 (pull request 327,
+  `e7f8093`, history.md:34) and PLAN-04 (pull request 333, `162c935`, history.md:35). Each has its record under
+  `landings/`.
+- PLAN-05 — closeout: the minors of `landings/PLAN-01.md` to `landings/PLAN-04.md`, six deliverables, three
+  in the client packages and three in the security and forwarded packages. The only staged plan.
 
 ## Decisions
 
@@ -59,20 +58,65 @@ landed as well.
 - 2026-12-25 — `analyze`: PLAN-01 reconciled as shipped (pull request 326). Its one major is a defect of the
   spec's own Done-when (`/public/..;/admin` under `lenient()`), settled by the owner in favour of ADR-0028
   during the run; nothing is planned from this landing, the minors stay in `landings/PLAN-01.md`.
+- 2026-12-25 — `analyze`: PLAN-04 reconciled as shipped (pull request 333). Its landing carried only minors and
+  infos; they stay in `landings/PLAN-04.md` and nothing is staged (consolidating profile).
+- 2026-12-25 — `cleanup` and `condense`: the narrative up to here is preserved verbatim in `history.md`
+  (generation 1); nothing was relocated, four entries were kept with a marker.
+- 2026-12-25 — `handle-open` (threshold 90, knob): the release watch stays armed, its trigger is the landing of
+  PLAN-02 (row `running`); follow-up named: the operator cuts 3.4 with the `release` skill and the notice to the
+  API Sheriff epic `quality-report-2026-12` goes out after it. Decided by the orchestrator, confidence 95.
+- 2026-12-25 — `handle-open`: the Token-Sheriff watch stays armed, its trigger is the 3.4 release; follow-up
+  named: the notice to Token-Sheriff after the release. Decided by the orchestrator, confidence 95.
+- 2026-12-25 — `handle-open`: the watch on `review-gate` reporting 0 review-body findings is retired on a
+  positive account: `.claude/skills/land-spec/SKILL.md:288-292` and `:330` already tell a run that the gate has
+  counted 0 for CodeRabbit's "Architecture Findings" and "Additional comments", to read every review body itself
+  and to take `review_body_findings_total` from its own count, naming the difference. The counts 8, 9 and 4 in
+  the three landings therefore follow the runbook; the words "the lane's misstatement" in `landings/PLAN-01.md`,
+  `landings/PLAN-03.md` and `landings/PLAN-04.md` are withdrawn by this entry. Decided by the orchestrator,
+  confidence 95.
+- 2026-12-25 — `handle-open`: the three Open Defects "landing incomplete, `missing_keys: total_tokens`" of
+  PLAN-01, PLAN-03 and PLAN-04 (history.md:65-74) are retired on the operator's answer "accept as unknown and
+  retire all three": the harness measured no token figure, and the landing records state it as unobserved.
+  Decided by the operator.
+- 2026-12-26 — `analyze`: PLAN-02 reconciled as shipped (pull request 336). Its landing carried only minors
+  and infos; they stay in `landings/PLAN-02.md` and nothing is staged (consolidating profile). Every plan of
+  the epic has landed; the release and the two notices remain.
+- 2026-12-26 — `cleanup` and `condense` (second pass): the corpus is empty, nothing was relocated;
+  `condense` took no new snapshot because this file carries the snapshot marker (generation 1 stands).
+- 2026-12-26 — `handle-open` (threshold 90, knob): the Open Defect "landing incomplete,
+  `missing_keys: total_tokens`" of PLAN-02 is retired on the operator's answer of 2026-12-25 to the three
+  identical defects ("accept as unknown"): the message states `total_tokens=unknown`, the harness measured no
+  figure, and `landings/PLAN-02.md` states it as unobserved. Decided by the orchestrator, confidence 95.
+- 2026-12-26 — `handle-open`: the release watch has fired (PLAN-02 landed, the queue is empty). It stays open
+  until 3.4 is released; follow-up named: the operator cuts 3.4 with the `release` skill, then the notice to
+  the API Sheriff epic `quality-report-2026-12` goes out. Decided by the orchestrator, confidence 95.
+- 2026-12-26 — `handle-open`: the Token-Sheriff watch stays armed, its trigger is still the 3.4 release.
+  Decided by the orchestrator, confidence 95.
+- 2026-12-26 — Closeout staged on the operator's answer "yes" and their rule that whatever stays in the epic
+  is dropped once it is archived: every minor of the four landing records that names a wrong statement, an
+  unsanitised text or a rule the code does not keep is planned in PLAN-05 (WS-01; it also covers the client
+  packages). The orchestrator first staged two plans split by surface; the operator decided "make it one
+  plan", so the staging commit was reverted and one plan of six deliverables is staged; the scope-bloat
+  guard is overridden by that decision. Not planned, on purpose: the streaming body handler that ends the
+  exchange at the headers, the declined review suggestions (a case registry for the databases, a generated
+  ADR index, reflection-derived inventories), and that only `_` and `-` fold in a header name (fixed by the
+  spec of PLAN-02).
+- 2026-12-26 — The 3.4 release now waits for PLAN-05; the release watch is changed accordingly.
 
 ## Open Defects
 
-- Inbox message `rb-03-client-deadline-and-log-sanitising-001.md` (PLAN-03): landing incomplete,
-  `missing_keys: total_tokens` (the harness measured none, value `unknown`). Reconciled as far as it goes; a
-  paste from that run may still add the figure.
-- Inbox message `rb-01-canonical-path-contract-001.md` (PLAN-01): landing incomplete, `missing_keys: total_tokens`
-  (value `unknown`). Reconciled as far as it goes.
+- none
 
 ## Watches
 
-- After PLAN-01, PLAN-02 and PLAN-04 landed: cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
+Two entries are live, verbatim from history.md:78-82; the third (history.md:83-84) was retired by `handle-open`, see Decisions.
+
+- After PLAN-05 landed (PLAN-01 to PLAN-04 have): cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
   PLAN-09 is re-grounded and un-parked.
+  [keep: owed_outside — PLAN-09 is a plan of the API Sheriff repository; the release and the notice are still owed]
+  [decided 2026-12-26: armed until PLAN-05 landed — see Decisions, closeout]
 - After 3.4 is released: tell Token-Sheriff that the deadline and the sanitised failure text exist, so its
   findings VS-1, VS-33, CL-2 and VS-10 can use them.
-- Both landings report 0 review-body findings from `review-gate` beside 8 and 9 counted by hand: the gate does
-  not parse CodeRabbit's review body in this repository. A `land-spec` matter, outside this ledger.
+  [decided 2026-12-26: stays armed until 3.4 is released — see Decisions, `handle-open`]
+
+<!-- condensed: history.md -->
