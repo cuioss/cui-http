@@ -38,8 +38,8 @@ first. Done therefore means PLAN-06 landed as well, before 3.4 is cut.
   request 340 (two deadline tests wait for the call to end) is merged as `b2cb4c5`.
 - PLAN-06 — final cleanup: the 19 timing-dependent places left in the client tests (C3 to C21), the target
   text that still prints part of a password, the strip recipe in two class Javadocs, and the residue of the
-  closeout (code-scanning alerts 98 and 103, the full `verify`). Four deliverables. The only staged plan;
-  emitted on 2026-12-26, not started.
+  closeout (code-scanning alerts 98 and 103, the full `verify`). Four deliverables. The last plan;
+  emitted and started on 2026-12-26.
 
 ## Decisions
 
