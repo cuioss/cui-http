@@ -624,7 +624,7 @@ public interface HttpAdapter<T> {
         // when the bounded future ended first. Only the first is the deadline. It is enforced
         // right here, where the timer fires, and not handed to an executor whose backlog would
         // delay it.
-        timer.whenComplete((_, timerEnd) -> {
+        timer.whenComplete((ignoredResult, timerEnd) -> {
             if (timerEnd instanceof TimeoutException) {
                 // Cancel first: the completion of the exchange is what completes the bounded
                 // future, so a caller is released only once the exchange has been cancelled. That
@@ -646,7 +646,7 @@ public interface HttpAdapter<T> {
         // However the bounded future ends, nothing may be left running: after an outcome in time
         // the exchange is done and the timer is removed; after a cancellation by the caller the
         // exchange is still in flight and is cancelled.
-        bounded.whenComplete((_, _) -> {
+        bounded.whenComplete((ignoredResult, ignoredFailure) -> {
             timer.cancel(false);
             exchange.cancel(true);
         });
@@ -680,7 +680,7 @@ public interface HttpAdapter<T> {
         long longest = Long.MAX_VALUE / 2;
         try {
             return Math.min(deadline.toNanos(), longest);
-        } catch (ArithmeticException _) {
+        } catch (ArithmeticException ignored) {
             return longest;
         }
     }

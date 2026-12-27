@@ -135,9 +135,9 @@ class HttpAdapterCancellationTest {
 
     /** The futures of this library a caller can hold for one GET. */
     enum Call {
-        ETAG_AWARE(false, false, (adapter, _) -> adapter.get()),
+        ETAG_AWARE(false, false, (adapter, ignored) -> adapter.get()),
         RESILIENT(true, false, (adapter, retry) -> ResilientHttpAdapter.wrap(adapter, retry).get()),
-        WITH_DEADLINE(false, true, (adapter, _) -> HttpAdapter.withDeadline(adapter.get(), DISTANT_DEADLINE)),
+        WITH_DEADLINE(false, true, (adapter, ignored) -> HttpAdapter.withDeadline(adapter.get(), DISTANT_DEADLINE)),
         RESILIENT_WITH_DEADLINE(true, true, (adapter, retry) -> HttpAdapter.withDeadline(
                 ResilientHttpAdapter.wrap(adapter, retry).get(), DISTANT_DEADLINE));
 
@@ -293,7 +293,7 @@ class HttpAdapterCancellationTest {
             assertTrue(server.headersSent().await(SETUP_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
             CountDownLatch callbackRuns = new CountDownLatch(1);
             CountDownLatch callbackMayReturn = new CountDownLatch(1);
-            future.whenComplete((_, _) -> {
+            future.whenComplete((ignoredResult, ignoredFailure) -> {
                 callbackRuns.countDown();
                 awaitQuietly(callbackMayReturn);
             });
@@ -316,7 +316,7 @@ class HttpAdapterCancellationTest {
     private static boolean awaitQuietly(CountDownLatch latch) {
         try {
             return latch.await(CALLBACK_HELD_AT_MOST_SECONDS, TimeUnit.SECONDS);
-        } catch (InterruptedException _) {
+        } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
             return false;
         }
@@ -469,7 +469,7 @@ class HttpAdapterCancellationTest {
     void cancellingDerivedStageAfterTheCallHasEnded(Call call) throws Exception {
         try (StalledBodyServer server = new StalledBodyServer()) {
             CompletableFuture<HttpResult<String>> future = call.start(adapterFor(server.url()));
-            CompletableFuture<String> outliving = future.thenCompose(_ -> new CompletableFuture<>());
+            CompletableFuture<String> outliving = future.thenCompose(ignored -> new CompletableFuture<>());
             assertTrue(server.headersSent().await(SETUP_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
             future.complete(HttpResult.failure("given up", new IllegalStateException("given up"),
                     HttpErrorCategory.NETWORK_ERROR));
@@ -669,7 +669,7 @@ class HttpAdapterCancellationTest {
                 if (!proceed.await(CALLBACK_HELD_AT_MOST_SECONDS, TimeUnit.SECONDS)) {
                     return Optional.empty();
                 }
-            } catch (InterruptedException _) {
+            } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             } finally {
                 converted.countDown();

@@ -86,7 +86,7 @@ public final class RedirectToTargetDispatcher {
                     if (!releaseHeld.await(MAX_HOLD_SECONDS, TimeUnit.SECONDS)) {
                         return Optional.of(new MockResponse.Builder().code(503).build());
                     }
-                } catch (InterruptedException _) {
+                } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
                 }
             }

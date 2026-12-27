@@ -12,6 +12,15 @@
     <name>CUI HTTP</name>
     <description>Provides a number of http-related utilities.</description>
     <properties>
+        <!-- The library is compiled for Java 21 (class file version 65) although the build runs on
+             JDK 25 or later: consumers such as Apache NiFi 2 run on Java 21 and cannot load newer
+             class files. Overrides the Java 25 default of cui-java-parent for this module only;
+             cui-http-benchmarking keeps the parent's level. cui.rewrite.java.level keeps the
+             pre-commit profile from rewriting the level back to 25 and from migrating the code to
+             Java 25 API; the two properties always carry the same value.
+             See doc/upgrade-notes.adoc. -->
+        <maven.compiler.release>21</maven.compiler.release>
+        <cui.rewrite.java.level>21</cui.rewrite.java.level>
         <maven.jar.plugin.automatic.module.name>de.cuioss.http</maven.jar.plugin.automatic.module.name>
         <!-- Single authoritative definition of the packages the 'generators' classifier ships.
              Both the maven-jar-plugin execution that builds the classifier and the

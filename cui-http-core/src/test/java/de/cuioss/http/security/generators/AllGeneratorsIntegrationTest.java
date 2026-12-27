@@ -821,7 +821,7 @@ class AllGeneratorsIntegrationTest {
                 new SecurityEventCounter());
         try {
             return pipeline.validateDecodedPath(decodedPath).isPresent() ? Verdict.ACCEPTED : Verdict.REJECTED;
-        } catch (UrlSecurityException _) {
+        } catch (UrlSecurityException ignored) {
             return Verdict.REJECTED;
         }
     }

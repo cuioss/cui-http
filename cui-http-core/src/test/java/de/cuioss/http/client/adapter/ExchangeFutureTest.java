@@ -87,7 +87,7 @@ class ExchangeFutureTest {
         // passes nothing on, so the test shows that the cancellation does not recurse; it does
         // not reach the state in which a second thread still reads the call as pending, which
         // racingCancellationsOfTheCallReturn is for.
-        call.whenComplete((_, _) -> call.cancel(true));
+        call.whenComplete((ignoredResult, ignoredFailure) -> call.cancel(true));
 
         boolean cancelled = call.cancel(true);
 

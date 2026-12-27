@@ -61,7 +61,7 @@ final class Http2RedirectServer implements AutoCloseable {
      *                 number fits the short form of a length
      */
     Http2RedirectServer(String location) throws IOException {
-        serverSocket = new ServerSocket(0, 1, InetAddress.ofLiteral(StalledBodyServer.HOST));
+        serverSocket = new ServerSocket(0, 1, InetAddress.getByName(StalledBodyServer.HOST));
         executor.execute(() -> serve(location));
     }
 
@@ -80,7 +80,7 @@ final class Http2RedirectServer implements AutoCloseable {
             response.flush();
             // Until the client ends the connection: closing first could overtake the response.
             request.transferTo(OutputStream.nullOutputStream());
-        } catch (IOException _) {
+        } catch (IOException ignored) {
             // The client or the test has ended the connection.
         }
     }

@@ -102,7 +102,7 @@ class HttpHandlerCancellationTest {
     enum Derivation {
         THEN_APPLY(exchange -> exchange.thenApply(response -> response)),
         THEN_COMPOSE(exchange -> exchange.thenCompose(CompletableFuture::completedFuture)),
-        SECOND_STAGE(exchange -> exchange.handle((response, _) -> response).thenApply(response -> response)),
+        SECOND_STAGE(exchange -> exchange.handle((response, ignored) -> response).thenApply(response -> response)),
         ASYNC_STAGE(exchange -> exchange.thenApplyAsync(response -> response)),
         COPY(CompletableFuture::copy);
 
@@ -210,7 +210,7 @@ class HttpHandlerCancellationTest {
     void cancellingDerivedStageAfterTheExchangeHasEnded() throws Exception {
         try (StalledBodyServer server = new StalledBodyServer()) {
             CompletableFuture<HttpResponse<String>> exchange = sendAsync(server.url());
-            CompletableFuture<String> outliving = exchange.thenCompose(_ -> new CompletableFuture<>());
+            CompletableFuture<String> outliving = exchange.thenCompose(ignored -> new CompletableFuture<>());
             assertTrue(server.headersSent().await(SETUP_SECONDS, TimeUnit.SECONDS), BODY_IS_STALLING);
             exchange.complete(null);
 

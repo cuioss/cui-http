@@ -799,7 +799,7 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
                         result.completeExceptionally(failure);
                     }
                 });
-        result.whenComplete((_, _) -> exchange.cancel(true));
+        result.whenComplete((ignoredResult, ignoredFailure) -> exchange.cancel(true));
         return result;
     }
 
@@ -863,7 +863,7 @@ public class ETagAwareHttpAdapter<T> implements HttpAdapter<T> {
         try {
             HttpRequest.newBuilder().header(name, "value");
             return true;
-        } catch (IllegalArgumentException _) {
+        } catch (IllegalArgumentException ignored) {
             return false;
         }
     }

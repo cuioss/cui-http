@@ -577,7 +577,7 @@ class URLPathCanonicalPathTest {
         @Test
         @DisplayName("does not return a pair when a stage returns no value for a non-null path")
         void shouldNotReturnAPairWhenAStageReturnsNoValue() {
-            URLPathValidationPipeline broken = pipelineOf(_ -> Optional.empty());
+            URLPathValidationPipeline broken = pipelineOf(ignored -> Optional.empty());
 
             assertThrows(IllegalStateException.class, () -> broken.validateWirePath("/a"));
         }

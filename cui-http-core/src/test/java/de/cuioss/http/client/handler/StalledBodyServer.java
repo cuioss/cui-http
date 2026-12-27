@@ -91,7 +91,7 @@ public final class StalledBodyServer implements AutoCloseable {
 
     private StalledBodyServer(boolean sendsHeaders) throws IOException {
         this.sendsHeaders = sendsHeaders;
-        serverSocket = new ServerSocket(0, 10, InetAddress.ofLiteral(HOST));
+        serverSocket = new ServerSocket(0, 10, InetAddress.getByName(HOST));
         executor.execute(this::acceptConnections);
     }
 
@@ -166,7 +166,7 @@ public final class StalledBodyServer implements AutoCloseable {
     public void redirectToIfStillConnected(String location) {
         try {
             redirectTo(location);
-        } catch (IOException _) {
+        } catch (IOException ignored) {
             // The connection has ended.
         }
     }
@@ -198,7 +198,7 @@ public final class StalledBodyServer implements AutoCloseable {
                     open.add(socket);
                     executor.execute(() -> serve(socket));
                 }
-            } catch (IOException | RejectedExecutionException _) {
+            } catch (IOException | RejectedExecutionException ignored) {
                 // The server was closed: the test is over.
                 return;
             }
@@ -218,9 +218,9 @@ public final class StalledBodyServer implements AutoCloseable {
                 headersSent.countDown();
             }
             endedByClient.complete(requestStream.read() == -1);
-        } catch (SocketTimeoutException _) {
+        } catch (SocketTimeoutException ignored) {
             endedByClient.complete(false);
-        } catch (IOException _) {
+        } catch (IOException ignored) {
             // A reset: the client closed the connection with response bytes still unread. Or the
             // server was closed, and the client had not ended the connection until then.
             endedByClient.complete(!serverSocket.isClosed());
