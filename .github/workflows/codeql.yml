@@ -16,7 +16,7 @@ jobs:
     # Centralized in cuioss-organization, matching every other security/CI workflow in this repo.
     # build-mode: none avoids building the external-artifact benchmark module during CodeQL scanning.
     # The reusable workflow fixes the query suite to +security-and-quality org-wide.
-    uses: cuioss/cuioss-organization/.github/workflows/reusable-codeql.yml@491621c7b1098acd8be4f7b0393984600495b936 # v0.54.0
+    uses: cuioss/cuioss-organization/.github/workflows/reusable-codeql.yml@7a0807a52678f0f1d56a40897bf1d07cb4cf002e # v0.54.1
     permissions:
       security-events: write
       contents: read
