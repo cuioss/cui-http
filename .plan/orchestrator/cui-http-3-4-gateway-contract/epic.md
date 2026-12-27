@@ -160,6 +160,10 @@ landed; the 3.4 release and the two notices remain.
   on `main` still compiles for Java 25, so its next release breaks this library on Java 21; no check here
   would show it; `nifi-extensions` got no update to 3.4, because `project.yml` names `version.cui.http` and
   its POM has `version.cui-http`. The two notices can go out now.
+- 2026-12-27 — The `nifi-extensions` point of the entry above is closed: it uses 3.4 (its pull request 759) and the
+  property has the name the release looks for. Six other repositories no longer name a property it does not
+  have, and the release job fails when an update reports an error (cuioss-organization pull request 384).
+  `cui-java-tools` on Java 25 and the missing check in this repository stay open.
 
 ## Open Defects
 

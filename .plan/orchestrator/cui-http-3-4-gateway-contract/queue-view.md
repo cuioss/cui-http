@@ -4,7 +4,7 @@
 
 ## START HERE
 
-**Resume anchor**: 2026-12-27: 3.4 IS RELEASED (pull request 355, tag 3.4, on Maven Central, Java 21 bytecode). PLAN-01 to PLAN-07 landed and archived, the queue is empty. The ledger is landed up to pull request 347 (2d3d21c). NEXT: tell the API Sheriff epic quality-report-2026-12 to un-park its PLAN-09 and tell Token-Sheriff (VS-1, VS-33, CL-2, VS-10); the operator dismisses code-scanning alerts 98 and 103 and decides on the three Java 21 points of the 3.4 release entry in epic.md (cui-java-tools, a guard in this repository, the nifi-extensions property); then close and archive the epic and land the ledger a last time.
+**Resume anchor**: 2026-12-27: 3.4 IS RELEASED (pull request 355, tag 3.4, on Maven Central, Java 21 bytecode) and nifi-extensions uses it (its pull request 759). PLAN-01 to PLAN-07 landed and archived, the queue is empty. The ledger is landed up to pull request 347 (2d3d21c). NEXT: tell the API Sheriff epic quality-report-2026-12 to un-park its PLAN-09 and tell Token-Sheriff (VS-1, VS-33, CL-2, VS-10); the operator dismisses code-scanning alerts 98 and 103 and decides on the two Java 21 points left (cui-java-tools compiles for Java 25 on main, no check in this repository); then close and archive the epic and land the ledger a last time.
 **Phase**: orchestrating
 **Archived**: 7 rows in queue/archive/, 7 files in plans/archive/ and 2 charters in workstreams/archive/
 **Queue** (staged, in order):
