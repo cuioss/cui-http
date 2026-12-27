@@ -1,0 +1,11 @@
+{
+  "id": "PLAN-07",
+  "slug": "ping-unknown",
+  "workstream": "WS-01",
+  "status": "shipped",
+  "lane": "runbook",
+  "plan_marshall_plan_id": "07-ping-unknown",
+  "pr": "346",
+  "landing": "landings/PLAN-07.md",
+  "seq": 7
+}

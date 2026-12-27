@@ -80,6 +80,7 @@ of `872dcec`. This is a small plan: do not widen it.
 - OBSERVED: a blocking call waits on `future.get()` without a limit — read at `cui-http-core/src/main/java/de/cuioss/http/client/adapter/HttpAdapter.java` § `await` (lines 739-750)
   - verdict: corroborated | checked_at: a5ba25f | by: cui-http-3-4-gateway-contract/handle-open | rescoped: n/a | evidence: read by the orchestrator at a5ba25f, sources equal 872dcec
 - HYPOTHESIS: a redirect hop cannot raise the same exception, because `RedirectPolicy.refuse` answers a target without a host with `CROSS_ORIGIN` before the hop is built — confirm/refute at `cui-http-core/src/main/java/de/cuioss/http/client/handler/RedirectPolicy.java` § `refuse` (verify-at-outline)
+  - verdict: corroborated | checked_at: b3707dc | by: cui-http-3-4-gateway-contract/analyze | rescoped: n/a | evidence: nextHop asks RedirectPolicy.refuse before rebuildForHop; refuse answers a target without a host with CROSS_ORIGIN; pinned by RedirectPolicyTest.shouldRefuseTargetWithoutAParsedHost
 
 ## Expected Surface
 

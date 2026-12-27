@@ -25,7 +25,9 @@ landed as well. On 2026-12-26 the operator added a closeout before the release: 
 of the four landings, because the ledger is not read after it is archived. Done therefore means PLAN-05
 landed too, before 3.4 is cut. PLAN-05 landed on 2026-12-26 (pull request 339); one of its tests failed once
 on `main`, and the operator asked for a final cleanup plan that collects every open point, the test races
-first. Done therefore means PLAN-06 landed as well, before 3.4 is cut.
+first. Done therefore means PLAN-06 landed as well, before 3.4 is cut. PLAN-06 landed on 2026-12-26 (pull
+request 342) and PLAN-07, with the three small points it left, on 2026-12-27 (pull request 346). Every plan has
+landed; the 3.4 release and the two notices remain.
 
 
 ## Queue annotations
@@ -37,8 +39,7 @@ first. Done therefore means PLAN-06 landed as well, before 3.4 is cut.
 - Landed and archived: PLAN-05 (pull request 339, `365bc92`), record `landings/PLAN-05.md`. Its follow-up pull
   request 340 (two deadline tests wait for the call to end) is merged as `b2cb4c5`.
 - Landed and archived: PLAN-06 (pull request 342, `872dcec`), record `landings/PLAN-06.md`.
-- PLAN-07 — ping answers `UNKNOWN` for a host the JDK client refuses, plus a limit for the blocking test calls and
-  two passages of the upgrade notes. Three small deliverables. The only staged plan.
+- Landed and archived: PLAN-07 (pull request 346, `b3707dc`), record `landings/PLAN-07.md`. The last plan.
 
 ## Decisions
 
@@ -142,19 +143,30 @@ first. Done therefore means PLAN-06 landed as well, before 3.4 is cut.
   to nothing in it; the operator's rule is that nothing worth fixing stays in the ledger. Both are deliverables of
   PLAN-07. Decided by the orchestrator, confidence 95, for the operator to overrule.
 - 2026-12-26 — The 3.4 release waits for PLAN-07.
+- 2026-12-27 — `analyze` of PLAN-07 (pull request 346, `b3707dc`): shipped, no finding. P1, P2 and P3 are closed.
+  Every plan of the epic has landed.
+- 2026-12-27 — CodeRabbit's question in pull request 346, whether to open an issue for generating the tables of
+  `doc/LogMessages.adoc` from the constants, is not taken up: `LogMessagesDocumentationTest` already fails the
+  build when a row drifts, and CodeRabbit withdrew the finding. Decided by the orchestrator, confidence 95.
+- 2026-12-27 — `cleanup` and `condense` after PLAN-07: corpus empty, nothing relocated, no new snapshot
+  (generation 1 stands).
+- 2026-12-27 — `handle-open` (threshold 90, knob) after PLAN-07: no open defect, no open question. The release watch
+  has fired, nothing holds 3.4 any more; follow-up: the operator cuts it with the `release` skill, then the notice
+  to API Sheriff goes out. The Token-Sheriff watch stays armed until the release. The alert watch stays open until
+  the operator has dismissed 98 and 103; it does not hold the release. Decided by the orchestrator, confidence 95.
 
 ## Open Defects
 
-- none (P1, P2 and P3 are carried by PLAN-07, see Decisions)
+- none
 
 ## Watches
 
 Three entries are live, the first two from history.md:78-82; the third (history.md:83-84) was retired by `handle-open`, see Decisions.
 
-- After PLAN-07 landed (PLAN-01 to PLAN-06 have landed): cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
+- Fired, every plan has landed: cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
   PLAN-09 is re-grounded and un-parked.
   [keep: owed_outside — PLAN-09 is a plan of the API Sheriff repository; the release and the notice are still owed]
-  [decided 2026-12-26: armed until PLAN-07 landed — see Decisions, `handle-open`]
+  [decided 2026-12-27: open until 3.4 is released and the notice is out — see Decisions, `handle-open` after PLAN-07]
 - After 3.4 is released: tell Token-Sheriff that the deadline and the sanitised failure text exist, so its
   findings VS-1, VS-33, CL-2 and VS-10 can use them.
   [decided 2026-12-26: stays armed until 3.4 is released — see Decisions, `handle-open`]
