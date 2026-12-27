@@ -154,6 +154,12 @@ landed; the 3.4 release and the two notices remain.
   has fired, nothing holds 3.4 any more; follow-up: the operator cuts it with the `release` skill, then the notice
   to API Sheriff goes out. The Token-Sheriff watch stays armed until the release. The alert watch stays open until
   the operator has dismissed 98 and 103; it does not hold the release. Decided by the orchestrator, confidence 95.
+- 2026-12-27 — The operator released 3.4 with the `release` skill (pull request 355, tag `3.4`, on Maven Central;
+  every class of both jars has class file version 65). It contains pull request 352 (`063a023`), which compiles
+  the library for Java 21 again and was made outside this epic. Open around it, and in no plan: `cui-java-tools`
+  on `main` still compiles for Java 25, so its next release breaks this library on Java 21; no check here
+  would show it; `nifi-extensions` got no update to 3.4, because `project.yml` names `version.cui.http` and
+  its POM has `version.cui-http`. The two notices can go out now.
 
 ## Open Defects
 
