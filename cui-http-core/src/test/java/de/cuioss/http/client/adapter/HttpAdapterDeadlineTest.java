@@ -296,7 +296,7 @@ class HttpAdapterDeadlineTest {
                     sink.writeUtf8(CONTENT);
                     sink.flush();
                 }
-            } catch (InterruptedException _) {
+            } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
         }

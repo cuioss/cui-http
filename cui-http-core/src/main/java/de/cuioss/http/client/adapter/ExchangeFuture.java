@@ -59,7 +59,7 @@ final class ExchangeFuture<T> extends CompletableFuture<T> {
         AtomicReference<@Nullable CompletableFuture<?>> shared = new AtomicReference<>();
         ExchangeFuture<T> future = new ExchangeFuture<>(shared);
         shared.set(future);
-        future.whenComplete((_, _) -> shared.set(null));
+        future.whenComplete((ignoredResult, ignoredFailure) -> shared.set(null));
         return future;
     }
 

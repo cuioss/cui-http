@@ -812,7 +812,7 @@ public final class ForwardedHeaderResolver {
         try {
             int port = Integer.parseInt(trimmed);
             return port >= 1 && port <= MAX_PORT ? OptionalInt.of(port) : OptionalInt.empty();
-        } catch (NumberFormatException _) {
+        } catch (NumberFormatException ignored) {
             // A digit run longer than int can hold.
             return OptionalInt.empty();
         }
@@ -989,7 +989,7 @@ public final class ForwardedHeaderResolver {
         }
         try {
             return headerValueValidator.validate(raw);
-        } catch (UrlSecurityException _) {
+        } catch (UrlSecurityException ignored) {
             LOGGER.warn(ForwardedLogMessages.WARN.FORWARDED_VALUE_SANITIZATION_REJECTED,
                     headerName, sanitizeForLog(raw));
             return Optional.empty();

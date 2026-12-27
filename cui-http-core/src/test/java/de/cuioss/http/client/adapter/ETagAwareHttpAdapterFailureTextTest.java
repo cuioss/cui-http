@@ -375,7 +375,7 @@ class ETagAwareHttpAdapterFailureTextTest {
 
         @Override
         public HttpResponse.BodyHandler<String> getBodyHandler() {
-            return _ -> new FailingBodySubscriber(failure);
+            return ignored -> new FailingBodySubscriber(failure);
         }
 
         @Override

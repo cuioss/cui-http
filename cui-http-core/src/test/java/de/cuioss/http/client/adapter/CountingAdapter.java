@@ -67,7 +67,7 @@ final class CountingAdapter implements HttpAdapter<String> {
         // Completed here and not by the delegate: a completion runs the stages that depend on it
         // before it returns, or the thread that adds such a stage runs it.
         CompletableFuture<HttpResult<String>> passedOn = new CompletableFuture<>();
-        passedOn.whenComplete((_, _) -> call.cancel(true));
+        passedOn.whenComplete((ignoredResult, ignoredFailure) -> call.cancel(true));
         call.whenComplete((result, failure) -> {
             if (failure == null) {
                 passedOn.complete(result);

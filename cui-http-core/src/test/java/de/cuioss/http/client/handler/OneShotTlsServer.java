@@ -69,7 +69,7 @@ final class OneShotTlsServer implements AutoCloseable {
             out.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     .getBytes(StandardCharsets.US_ASCII));
             out.flush();
-        } catch (IOException _) {
+        } catch (IOException ignored) {
             // Expected when the handshake is rejected by the client (hostname mismatch), and when a
             // client closes the connection after the handshake without a request.
         }

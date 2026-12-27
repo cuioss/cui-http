@@ -531,7 +531,7 @@ public final class HttpHandler implements AutoCloseable {
         HttpRequest.Builder builder = HttpRequest.newBuilder();
         try {
             builder.uri(uri);
-        } catch (IllegalArgumentException _) {
+        } catch (IllegalArgumentException ignored) {
             // Not kept as the cause: its message quotes the complete URI.
             throw new IllegalArgumentException("Unsupported URI " + targetForMessage(uri.toString())
                     + ": it names no host the HTTP client accepts");
@@ -711,7 +711,7 @@ public final class HttpHandler implements AutoCloseable {
                 CompletableFuture.completedFuture(null));
         // Completing the exchange in any way, a cancellation included, tears down the hop that is
         // still running. After a normal completion that hop is done and the cancel changes nothing.
-        exchange.whenComplete((_, _) -> inFlight.get().cancel(true));
+        exchange.whenComplete((ignoredResult, ignoredFailure) -> inFlight.get().cancel(true));
         sendAsyncHop(new AsyncExchange<>(exchange, inFlight, discardingIntermediateBodies(bodyHandler)), request, 0);
         return exchange;
     }
@@ -748,7 +748,7 @@ public final class HttpHandler implements AutoCloseable {
             AtomicReference<@Nullable CompletableFuture<?>> reference = new AtomicReference<>();
             ExchangeFuture<T> root = new ExchangeFuture<>(reference);
             reference.set(root);
-            root.whenComplete((_, _) -> reference.set(null));
+            root.whenComplete((ignoredResult, ignoredFailure) -> reference.set(null));
             return root;
         }
 
@@ -1259,7 +1259,7 @@ public final class HttpHandler implements AutoCloseable {
         HttpRequest.Builder builder;
         try {
             builder = requestBuilder();
-        } catch (IllegalArgumentException _) {
+        } catch (IllegalArgumentException ignored) {
             // Caught around requestBuilder() alone, which throws it for a URI the JDK client cannot
             // send to: an IllegalArgumentException from the exchange below is a programming error
             // and still shows. The message of the caught exception names the same target and adds
@@ -1709,7 +1709,7 @@ public final class HttpHandler implements AutoCloseable {
             URL verifiedUrl;
             try {
                 verifiedUrl = resolvedUri.toURL();
-            } catch (MalformedURLException | IllegalArgumentException | NullPointerException _) {
+            } catch (MalformedURLException | IllegalArgumentException | NullPointerException ignored) {
                 // Not kept as the cause: its message quotes what it read as the port, which is the
                 // start of a password where that holds a / that was not escaped.
                 throw new IllegalStateException("Failed to convert URI to URL: " + targetForMessage(resolvedUri.toString())

@@ -207,7 +207,7 @@ class HttpAdapterDeadlineContractTest {
     @DisplayName("A finished exchange whose completion another callback holds up is reported at the deadline")
     void finishedOutcomeIsReportedAtTheDeadlineThoughItsCompletionIsHeldUp() throws Exception {
         HttpResult<String> finished = HttpResult.success("finished", null, 200);
-        HeldDeliveryExchange exchange = new HeldDeliveryExchange(_ -> {
+        HeldDeliveryExchange exchange = new HeldDeliveryExchange(ignored -> {
         });
         CompletableFuture<HttpResult<String>> bounded = HttpAdapter.withDeadline(exchange, Duration.ofMillis(500));
 
@@ -395,7 +395,7 @@ class HttpAdapterDeadlineContractTest {
         private static void awaitQuietly(CountDownLatch latch) {
             try {
                 assertTrue(latch.await(2 * WAIT_SECONDS, TimeUnit.SECONDS), "the test ends every wait");
-            } catch (InterruptedException _) {
+            } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
         }
