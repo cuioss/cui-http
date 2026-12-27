@@ -164,6 +164,12 @@ landed; the 3.4 release and the two notices remain.
   property has the name the release looks for. Six other repositories no longer name a property it does not
   have, and the release job fails when an update reports an error (cuioss-organization pull request 384).
   `cui-java-tools` on Java 25 and the missing check in this repository stay open.
+- 2026-12-27 — Preparing the close (operator: "prepare to close"): both notices are filed, each as
+  `inbox/cui-http-3-4-gateway-contract-001.md` of the epic `quality-report-2026-12`, one in API Sheriff (re-ground
+  and un-park PLAN-09) and one in TokenSheriff (VS-1, VS-33, CL-2, VS-10). The release watch and the Token-Sheriff
+  watch are retired on that account. Neither receiving ledger was otherwise touched.
+- 2026-12-27 — `cui-java-tools` on `main` compiles for Java 21 (`maven.compiler.release` 21 in its POM, read at
+  `f54bbca`), so that point of the release entry is closed. The missing check in this repository stays open.
 
 ## Open Defects
 
@@ -171,15 +177,9 @@ landed; the 3.4 release and the two notices remain.
 
 ## Watches
 
-Three entries are live, the first two from history.md:78-82; the third (history.md:83-84) was retired by `handle-open`, see Decisions.
+One entry is live. The release watch and the Token-Sheriff watch (history.md:78-82) are retired, see Decisions of
+2026-12-27; the third (history.md:83-84) was retired by `handle-open` earlier.
 
-- Fired, every plan has landed: cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
-  PLAN-09 is re-grounded and un-parked.
-  [keep: owed_outside — PLAN-09 is a plan of the API Sheriff repository; the release and the notice are still owed]
-  [decided 2026-12-27: open until 3.4 is released and the notice is out — see Decisions, `handle-open` after PLAN-07]
-- After 3.4 is released: tell Token-Sheriff that the deadline and the sanitised failure text exist, so its
-  findings VS-1, VS-33, CL-2 and VS-10 can use them.
-  [decided 2026-12-26: stays armed until 3.4 is released — see Decisions, `handle-open`]
 - Code-scanning alerts 98 and 103 (`java/internal-representation-exposure` on `ForwardedResolverConfig`) are open
   on `main` and false positives, both sets are unmodifiable. The operator dismisses them; no plan does.
   [keep: owed_outside — the dismissal is an act of the operator on GitHub and still owed]
