@@ -21,6 +21,7 @@ import de.cuioss.http.client.result.HttpResult;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.net.http.HttpRequest;
 import java.time.Duration;
@@ -39,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * Tests for {@link HttpAdapter} interface default methods.
  * Tests that blocking methods correctly delegate to async methods.
  */
+@Timeout(60)
 class HttpAdapterTest {
 
     private TestHttpAdapter adapter;

@@ -209,7 +209,10 @@ closing one leaves the other untouched.
   state check; a new request is rejected by the JDK client, which accepts none once the shutdown
   has begun. `send(...)` then throws the JDK client's `IOException`, and `sendAsync(...)` returns a
   future completed exceptionally with it. `pingGet()` / `pingHead()` catch that `IOException`, log
-  a WARN (`HTTP-106`) and return `HttpStatusFamily.UNKNOWN`. Through an adapter the failure arrives
+  a WARN (`HTTP-106`) and return `HttpStatusFamily.UNKNOWN`; they return `UNKNOWN` as well, with
+  a WARN of its own (`HTTP-118`), for a URI the JDK client cannot send to, such as one with the
+  host `my_host`, for which `requestBuilder()` throws an `IllegalArgumentException` before
+  anything is sent. Through an adapter the `IOException` of the closed client arrives
   as an `HttpResult` failure instead of an exception; `HttpErrorCategory.fromException` classifies
   an `IOException` as the retryable `NETWORK_ERROR`, so a `ResilientHttpAdapter` still wrapped
   around a closed handler retries a retry-eligible request against it until its attempts are

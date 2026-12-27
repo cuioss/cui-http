@@ -28,6 +28,7 @@ import de.cuioss.test.mockwebserver.dispatcher.ModuleDispatcherElement;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
@@ -66,6 +67,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnableTestLogger
 @EnableMockWebServer(useHttps = false)
 @DisplayName("ResilientHttpAdapter Integration Tests")
+@Timeout(60)
 class ResilientHttpAdapterIntegrationTest {
 
     private final TestApiDispatcher dispatcher = new TestApiDispatcher();

@@ -36,6 +36,7 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -67,6 +68,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnableTestLogger
 @EnableMockWebServer(useHttps = false)
 @DisplayName("ETagAwareHttpAdapter Integration Tests")
+@Timeout(60)
 class ETagAwareHttpAdapterIntegrationTest {
 
     private static final String SEED_CONTENT = "{\"id\":1,\"name\":\"seeded\"}";

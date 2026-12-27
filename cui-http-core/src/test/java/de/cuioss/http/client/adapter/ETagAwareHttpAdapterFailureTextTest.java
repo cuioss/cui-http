@@ -40,6 +40,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -69,6 +70,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnableGeneratorController
 @EnableMockWebServer(useHttps = false)
 @DisplayName("ETagAwareHttpAdapter failure text")
+@Timeout(60)
 class ETagAwareHttpAdapterFailureTextTest {
 
     /** Escape, bell, carriage return and line feed: the characters that reshape a log line. */

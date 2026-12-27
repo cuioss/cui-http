@@ -18,7 +18,7 @@ when a table row, its level, its message text or a range summary below no longer
 
 LogMessages Classes:
 
-- `de.cuioss.http.client.HttpLogMessages` - HTTP client operations (HTTP-106–108, HTTP-110–117, HTTP-200–201)
+- `de.cuioss.http.client.HttpLogMessages` - HTTP client operations (HTTP-106–108, HTTP-110–118, HTTP-200–201)
 - `de.cuioss.http.forwarded.ForwardedLogMessages` - Forwarded / reverse-proxy header resolution (HTTP-120–127) - source: xref:../cui-http-core/src/main/java/de/cuioss/http/forwarded/ForwardedLogMessages.java[ForwardedLogMessages.java]
 
 == HttpLogMessages
@@ -83,6 +83,11 @@ LogMessages Classes:
 |Handler
 |Refusing to follow redirect from %s to %s: %s
 |Logged when a redirect hop is refused by the handler's RedirectPolicy and therefore not followed. Parameters: source URI and refused target URI, each as a target (see xref:#failure-text[Failure Text in HttpLogMessages]); refusal reason.
+
+|HTTP-118
+|Handler
+|Cannot ping URI %s: it names no host the HTTP client accepts
+|Logged when a ping is not sent because the JDK client does not accept the URI of the handler: it names no host, or one the client refuses, such as `my_host`. The ping returns `HttpStatusFamily.UNKNOWN`. Parameters: URI being pinged, as a target (see xref:#failure-text[Failure Text in HttpLogMessages]).
 |===
 
 === ERROR Level (200-299)
@@ -132,8 +137,8 @@ Two messages are not the text of the exception as a whole:
   the failure result carries neither the value nor the exception of the JDK, whose message holds
   it. A header value can be a credential.
 
-A request or redirect target (HTTP-106, HTTP-107, HTTP-115, HTTP-116, HTTP-117, and the redirect
-refusal inside HTTP-200) is written without the parts that can carry a credential, and is then
+A request or redirect target (HTTP-106, HTTP-107, HTTP-115, HTTP-116, HTTP-117, HTTP-118, and the
+redirect refusal inside HTTP-200) is written without the parts that can carry a credential, and is then
 sanitised in the same way:
 
 * The query string and the fragment are left out: the target ends before its first `?` or `#`.
@@ -170,7 +175,7 @@ Scheme, host, port and path stay otherwise. The messages of the exceptions that
 and the DEBUG line about a URL without a scheme, name the URI in the same way, and so does the
 `toString()` of `HttpHandler` and of its builder and the message of the exception that
 `HttpHandler.requestBuilder()` throws for a URI the JDK client cannot send to, which HTTP-201
-repeats. Where a URL string, or the `Location` of a
+repeats. A ping of such a URI does not throw that exception: it logs HTTP-118. Where a URL string, or the `Location` of a
 redirect, does not parse as a URI, the message adds the reason and the index the parser gave. The
 exception has no cause then: the parser's own exception quotes the complete text, and a stack trace
 prints the message of every cause. The DEBUG lines of

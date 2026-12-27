@@ -19,6 +19,7 @@ import de.cuioss.http.client.converter.HttpRequestConverter;
 import de.cuioss.http.client.result.HttpErrorCategory;
 import de.cuioss.http.client.result.HttpResult;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import javax.net.ssl.SSLHandshakeException;
 import java.io.IOException;
@@ -36,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Tests for {@link ResilientHttpAdapter}.
  */
+@Timeout(60)
 class ResilientHttpAdapterTest {
 
     /**

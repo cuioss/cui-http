@@ -227,6 +227,21 @@ class RedirectPolicyTest {
             assertEquals(Set.of("cdn.example.net"), policy.getAllowedHosts());
             assertPermitted(policy, ORIGIN, URI.create("https://CDN.EXAMPLE.net/asset"));
         }
+
+        @Test
+        @DisplayName("Should refuse a target whose host the JDK client does not accept with CROSS_ORIGIN, also when it is allowlisted")
+        void shouldRefuseTargetWithoutAParsedHost() {
+            URI cleartextOrigin = URI.create("http://api.example.com/v1/resource");
+            URI target = URI.create("http://my_host/asset");
+            RedirectPolicy allowlisted = RedirectPolicy.builder()
+                    .allowedHosts(List.of("my_host"))
+                    .build();
+
+            assertNull(target.getHost(), "java.net.URI reads no host from an authority with an underscore");
+            assertRefused(RedirectPolicy.sameOrigin(), cleartextOrigin, target, RedirectRefusal.CROSS_ORIGIN);
+            assertRefused(allowlisted, cleartextOrigin, target, RedirectRefusal.CROSS_ORIGIN);
+            assertRefused(allowlisted, ORIGIN, URI.create("https://my_host/asset"), RedirectRefusal.CROSS_ORIGIN);
+        }
     }
 
     @Nested
