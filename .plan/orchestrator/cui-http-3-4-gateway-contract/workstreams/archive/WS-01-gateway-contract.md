@@ -21,9 +21,9 @@ landed and cui-http 3.4 is released to Maven Central.
 
 | Plan | Status | Notes |
 |------|--------|-------|
-| PLAN-01-canonical-path-contract | staged | Two-form path result, decoded-input validation, matrix-parameter rejection |
-| PLAN-02-header-and-forwarded-hardening | staged | Header-name folding, header-value pattern stage, unmanaged forwarded family |
-| PLAN-07-ping-unknown | staged | Ping answers `UNKNOWN` for a refused host, limits for blocking test calls, two passages of the upgrade notes |
+| PLAN-01-canonical-path-contract | shipped | Two-form path result, decoded-input validation, matrix-parameter rejection |
+| PLAN-02-header-and-forwarded-hardening | shipped | Header-name folding, header-value pattern stage, unmanaged forwarded family |
+| PLAN-07-ping-unknown | shipped | Ping answers `UNKNOWN` for a refused host, limits for blocking test calls, two passages of the upgrade notes |
 | PLAN-06-final-cleanup | shipped | Test races in the client tests and the open points of the PLAN-05 landing; the last plan before the release |
 | PLAN-05-closeout | shipped | Closeout of the minors of all four landings before the release; also covers the client packages of WS-02, whose charter stays archived |
 
