@@ -274,18 +274,18 @@ Shipped 7, closed unshipped 0, parked 0.
 
 ## Watches
 
-One entry is live. The release watch and the Token-Sheriff watch (history.md:78-82) are retired, see Decisions of
+No entry is live. The release watch and the Token-Sheriff watch (history.md:78-82) are retired, see Decisions of
 2026-12-27; the third (history.md:83-84) was retired by `handle-open` earlier.
 
-- Code-scanning alerts 98 and 103 (`java/internal-representation-exposure` on `ForwardedResolverConfig`) are open
-  on `main` and false positives, both sets are unmodifiable. The operator dismisses them; no plan does.
-  [keep: owed_outside — the dismissal is an act of the operator on GitHub and still owed]
-  [decided 2026-12-26: open until dismissed — see Decisions, `handle-open` after PLAN-06]
+- Retired: code-scanning alerts 98 and 103 (`java/internal-representation-exposure` on `ForwardedResolverConfig`).
+  Corrected after the close, on the operator's instruction: both were analysed on `main` at `6e545cf` and dismissed
+  on GitHub as false positives, both sets being unmodifiable. No code-scanning alert is open.
 
 
 ## Carried forward as leads
 
-- Code-scanning alerts 98 and 103: the operator dismisses them; last recorded as open, not re-checked at the close.
+- Code-scanning alerts 98 and 103: closed after the epic, dismissed as false positives (see Watches above). The
+  resume anchor quoted above predates that and is left as it was.
 - No check in this repository keeps the dependencies on Java 21 or earlier.
 
 ## Closing rationale
