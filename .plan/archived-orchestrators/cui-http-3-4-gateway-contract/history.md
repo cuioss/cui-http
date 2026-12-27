@@ -1,4 +1,4 @@
-# Epic: cui-http 3.4: the canonical-path and header contract a gateway needs
+<!-- condense-generation: 1 --> History of the epic cui-http-3-4-gateway-contract: the verbatim record of its narrative, kept append-only, cited as history.md:START-END
 
 slug: cui-http-3-4-gateway-contract
 
@@ -21,6 +21,87 @@ further gaps to this library, both in the HTTP client packages: a blocking call 
 exchange (findings VS-1, VS-33, CL-2 there), and the adapter logs the text of a failed exchange as it arrived
 (VS-10). They ride the same 3.4 as WS-02 / PLAN-03. PLAN-03 landed on 2026-12-25 (pull request 327); the reading
 of its merged code left two major points that PLAN-04 closes. Done therefore means PLAN-01, PLAN-02 and PLAN-04
+landed as well.
+
+## Queue annotations
+
+- PLAN-01 — landed 2026-12-25, pull request 326, `88990dc`; record in `landings/PLAN-01.md`, pair archived.
+  It carried the route-authorisation escape (API Sheriff QR-003) and the decode/re-encode defects (QR-011,
+  QR-012, QR-017, QR-047, QR-052, QR-188).
+- PLAN-02 — carries QR-035, QR-194, QR-073 and QR-130. Was held back until PLAN-01 landed; free since then.
+  PLAN-01 added tests under `security/validation/` and changed `PatternMatchingStage.java` and
+  `SecurityDefaults.java`, which PLAN-02 also touches: it starts from `88990dc` or later.
+- PLAN-03 — landed 2026-12-25, pull request 327, `e7f8093`; record in `landings/PLAN-03.md`, pair archived.
+- PLAN-04 — landed 2026-12-25, pull request 333, `162c935`; record in `landings/PLAN-04.md`, pair archived.
+
+## Decisions
+
+- 2026-12-25 — Target version 3.4; implementation through `/land-spec`, lane `runbook` (operator).
+- 2026-12-25 — Plan profile `consolidating`, parallelization scope 2 (operator; the project default is 1).
+- 2026-12-25 — Two plans instead of three: the attack-database work is a deliverable of each plan rather than a
+  plan of its own, so every new rejection lands together with its corpus (consolidating profile).
+- 2026-12-25 — The 3.4 release is an operator act through the `release` skill, not a staged plan.
+- 2026-12-25 — The `land-spec` project skill is added to this repository by its own pull request, adapted from
+  API Sheriff's; it is repository source and therefore outside this ledger.
+- 2026-12-25 — `next`: PLAN-01 emitted; PLAN-02 held back by the operator over six shared files (weight 5.0).
+- 2026-12-25 — Token-Sheriff's cui-http findings are incorporated on the operator's instruction as a second
+  workstream (WS-02) with one plan (PLAN-03): the client packages are outside WS-01's surface, so no open
+  staged plan fits (consolidating profile). VS-10 is a minor on the Token-Sheriff side; it is planned here
+  because the operator asked for it and because the library already has the sanitising function it does not use.
+  The Token-Sheriff findings themselves stay there; only the statements about this library were removed from
+  its report.
+- 2026-12-25 — `analyze`: PLAN-03 reconciled as shipped (pull request 327). Its two major findings are staged
+  as PLAN-04 in WS-02 on the operator's answer "Stage PLAN-04"; no open staged plan fits, PLAN-02 being the
+  header and forwarded surface of WS-01 (consolidating profile). The minors and infos stay in
+  `landings/PLAN-03.md`.
+- 2026-12-25 — `analyze`: PLAN-01 reconciled as shipped (pull request 326). Its one major is a defect of the
+  spec's own Done-when (`/public/..;/admin` under `lenient()`), settled by the owner in favour of ADR-0028
+  during the run; nothing is planned from this landing, the minors stay in `landings/PLAN-01.md`.
+- 2026-12-25 — `analyze`: PLAN-04 reconciled as shipped (pull request 333). Its landing carried only minors and
+  infos; they stay in `landings/PLAN-04.md` and nothing is staged (consolidating profile).
+
+## Open Defects
+
+- Inbox message `rb-03-client-deadline-and-log-sanitising-001.md` (PLAN-03): landing incomplete,
+  `missing_keys: total_tokens` (the harness measured none, value `unknown`). Reconciled as far as it goes; a
+  paste from that run may still add the figure.
+  [keep: open_item — the figure was never supplied; handle-open decides whether it is accepted as unknown]
+- Inbox message `rb-01-canonical-path-contract-001.md` (PLAN-01): landing incomplete, `missing_keys: total_tokens`
+  (value `unknown`). Reconciled as far as it goes.
+  [keep: open_item — the figure was never supplied; handle-open decides whether it is accepted as unknown]
+- Inbox message `rb-04-client-cancellation-through-derived-futures-001.md` (PLAN-04): landing incomplete,
+  `missing_keys: total_tokens` (value `unknown`). Reconciled as far as it goes.
+  [keep: open_item — the figure was never supplied; handle-open decides whether it is accepted as unknown]
+
+## Watches
+
+- After PLAN-02 landed (PLAN-01, PLAN-03 and PLAN-04 have): cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
+  PLAN-09 is re-grounded and un-parked.
+  [keep: owed_outside — PLAN-09 is a plan of the API Sheriff repository; the release and the notice are still owed]
+- After 3.4 is released: tell Token-Sheriff that the deadline and the sanitised failure text exist, so its
+  findings VS-1, VS-33, CL-2 and VS-10 can use them.
+- All three landings report 0 review-body findings from `review-gate` beside 8, 9 and 4 counted by hand: the gate does
+  not parse CodeRabbit's review body in this repository. A `land-spec` matter, outside this ledger.
+<!-- end-condense-generation: 1 -->
+
+<!-- close: 2026-12-27 -->
+# Close of the epic, 2026-12-27
+
+## Vision as pursued
+
+The API Sheriff quality review of 2026-12 (reports in the API Sheriff repository under `.plan/orchestrator/quality-report-2026-12/archive/quality-report/`,
+section "Dependency note: cui-http 3.3, and what belongs upstream" of `security-review.adoc`) found that several
+gateway defects share one cause on this side: the URL-path pipeline is a one-way, decode-only canonicaliser, so
+a proxy has no validated value to forward, and the header and forwarded packages leave name folding and family
+stripping to the caller. cui-http 3.3 fixes none of them. This epic adds the missing contract in 3.4 so that
+API Sheriff can delete its hand-written path guard. Done means both plans landed, 3.4 is on Maven Central, and
+the API Sheriff epic `quality-report-2026-12` has been told so.
+
+The Token-Sheriff quality review of 2026-12 (Token-Sheriff `doc/quality-report/`, revision `ea244474`) traced two
+further gaps to this library, both in the HTTP client packages: a blocking call has no deadline for the whole
+exchange (findings VS-1, VS-33, CL-2 there), and the adapter logs the text of a failed exchange as it arrived
+(VS-10). They ride the same 3.4 as WS-02 / PLAN-03. PLAN-03 landed on 2026-12-25 (pull request 327); the reading
+of its merged code left two major points that PLAN-04 closes. Done therefore means PLAN-01, PLAN-02 and PLAN-04
 landed as well. On 2026-12-26 the operator added a closeout before the release: PLAN-05 takes up the minors
 of the four landings, because the ledger is not read after it is archived. Done therefore means PLAN-05
 landed too, before 3.4 is cut. PLAN-05 landed on 2026-12-26 (pull request 339); one of its tests failed once
@@ -29,17 +110,33 @@ first. Done therefore means PLAN-06 landed as well, before 3.4 is cut. PLAN-06 l
 request 342) and PLAN-07, with the three small points it left, on 2026-12-27 (pull request 346). Every plan has
 landed; the 3.4 release and the two notices remain.
 
+## START HERE at the close
 
-## Queue annotations
+**Resume anchor**: 2026-12-27: READY TO CLOSE, not closed. 3.4 is released (pull request 355, on Maven Central, Java 21) and nifi-extensions uses it. PLAN-01 to PLAN-07 shipped and archived, queue and inbox empty, no open defect. Both notices are filed (inbox message 001 in API Sheriff and TokenSheriff, epic quality-report-2026-12). Still owed, and no longer read after the archive unless moved out: dismiss code-scanning alerts 98 and 103; decide on a check that keeps the dependencies on Java 21. NEXT: on the operator's word, close, archive and land the ledger a last time.
+**Phase**: orchestrating
+**Plan profile**: consolidating
+**Inbox (derived)**: 0 queued, 9 archived
+**Archived**: 7 rows in queue/archive/, 7 files in plans/archive/ and 2 charters in workstreams/archive/
+**Queue** (staged, in order):
+- (empty)
 
-- Landed and archived: PLAN-01 (pull request 326, `88990dc`, history.md:28-30), PLAN-02 (pull request 336,
-  `36b4ac2`; carried QR-035, QR-194, QR-073 and QR-130, history.md:31-33), PLAN-03 (pull request 327,
-  `e7f8093`, history.md:34) and PLAN-04 (pull request 333, `162c935`, history.md:35). Each has its record under
-  `landings/`.
-- Landed and archived: PLAN-05 (pull request 339, `365bc92`), record `landings/PLAN-05.md`. Its follow-up pull
-  request 340 (two deadline tests wait for the call to end) is merged as `b2cb4c5`.
-- Landed and archived: PLAN-06 (pull request 342, `872dcec`), record `landings/PLAN-06.md`.
-- Landed and archived: PLAN-07 (pull request 346, `b3707dc`), record `landings/PLAN-07.md`. The last plan.
+| # | Plan | Workstream | Status | Surface (expected) | Lane |
+|---|------|------------|--------|--------------------|------|
+| — | (empty) | — | — | — | — |
+
+## Queue outcome
+
+Shipped 7, closed unshipped 0, parked 0.
+
+| Plan | Slug | Status | Pull request | Record |
+|---|---|---|---|---|
+| PLAN-01 | canonical-path-contract | shipped | 326 | landings/PLAN-01.md |
+| PLAN-02 | header-and-forwarded-hardening | shipped | 336 | landings/PLAN-02.md |
+| PLAN-03 | client-deadline-and-log-sanitising | shipped | 327 | landings/PLAN-03.md |
+| PLAN-04 | client-cancellation-through-derived-futures | shipped | 333 | landings/PLAN-04.md |
+| PLAN-05 | closeout | shipped | 339 | landings/PLAN-05.md |
+| PLAN-06 | final-cleanup | shipped | 342 | landings/PLAN-06.md |
+| PLAN-07 | ping-unknown | shipped | 346 | landings/PLAN-07.md |
 
 ## Decisions
 
@@ -154,6 +251,22 @@ landed; the 3.4 release and the two notices remain.
   has fired, nothing holds 3.4 any more; follow-up: the operator cuts it with the `release` skill, then the notice
   to API Sheriff goes out. The Token-Sheriff watch stays armed until the release. The alert watch stays open until
   the operator has dismissed 98 and 103; it does not hold the release. Decided by the orchestrator, confidence 95.
+- 2026-12-27 — The operator released 3.4 with the `release` skill (pull request 355, tag `3.4`, on Maven Central;
+  every class of both jars has class file version 65). It contains pull request 352 (`063a023`), which compiles
+  the library for Java 21 again and was made outside this epic. Open around it, and in no plan: `cui-java-tools`
+  on `main` still compiles for Java 25, so its next release breaks this library on Java 21; no check here
+  would show it; `nifi-extensions` got no update to 3.4, because `project.yml` names `version.cui.http` and
+  its POM has `version.cui-http`. The two notices can go out now.
+- 2026-12-27 — The `nifi-extensions` point of the entry above is closed: it uses 3.4 (its pull request 759) and the
+  property has the name the release looks for. Six other repositories no longer name a property it does not
+  have, and the release job fails when an update reports an error (cuioss-organization pull request 384).
+  `cui-java-tools` on Java 25 and the missing check in this repository stay open.
+- 2026-12-27 — Preparing the close (operator: "prepare to close"): both notices are filed, each as
+  `inbox/cui-http-3-4-gateway-contract-001.md` of the epic `quality-report-2026-12`, one in API Sheriff (re-ground
+  and un-park PLAN-09) and one in TokenSheriff (VS-1, VS-33, CL-2, VS-10). The release watch and the Token-Sheriff
+  watch are retired on that account. Neither receiving ledger was otherwise touched.
+- 2026-12-27 — `cui-java-tools` on `main` compiles for Java 21 (`maven.compiler.release` 21 in its POM, read at
+  `f54bbca`), so that point of the release entry is closed. The missing check in this repository stays open.
 
 ## Open Defects
 
@@ -161,18 +274,21 @@ landed; the 3.4 release and the two notices remain.
 
 ## Watches
 
-Three entries are live, the first two from history.md:78-82; the third (history.md:83-84) was retired by `handle-open`, see Decisions.
+One entry is live. The release watch and the Token-Sheriff watch (history.md:78-82) are retired, see Decisions of
+2026-12-27; the third (history.md:83-84) was retired by `handle-open` earlier.
 
-- Fired, every plan has landed: cut 3.4, then notify the API Sheriff epic `quality-report-2026-12` so its parked
-  PLAN-09 is re-grounded and un-parked.
-  [keep: owed_outside — PLAN-09 is a plan of the API Sheriff repository; the release and the notice are still owed]
-  [decided 2026-12-27: open until 3.4 is released and the notice is out — see Decisions, `handle-open` after PLAN-07]
-- After 3.4 is released: tell Token-Sheriff that the deadline and the sanitised failure text exist, so its
-  findings VS-1, VS-33, CL-2 and VS-10 can use them.
-  [decided 2026-12-26: stays armed until 3.4 is released — see Decisions, `handle-open`]
 - Code-scanning alerts 98 and 103 (`java/internal-representation-exposure` on `ForwardedResolverConfig`) are open
   on `main` and false positives, both sets are unmodifiable. The operator dismisses them; no plan does.
   [keep: owed_outside — the dismissal is an act of the operator on GitHub and still owed]
   [decided 2026-12-26: open until dismissed — see Decisions, `handle-open` after PLAN-06]
 
-<!-- condensed: history.md -->
+
+## Carried forward as leads
+
+- Code-scanning alerts 98 and 103: the operator dismisses them; last recorded as open, not re-checked at the close.
+- No check in this repository keeps the dependencies on Java 21 or earlier.
+
+## Closing rationale
+
+Every plan has shipped, 3.4 is on Maven Central, and the epics `quality-report-2026-12` of API Sheriff and
+TokenSheriff have been told through their inboxes. The operator ordered close, archive and land on 2026-12-27.

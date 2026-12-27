@@ -1,7 +1,7 @@
 {
   "kind": "orchestrator",
   "title": "cui-http 3.4: the canonical-path and header contract a gateway needs",
-  "phase": "orchestrating",
+  "phase": "closed",
   "workstreams": [
     {
       "id": "WS-01",
