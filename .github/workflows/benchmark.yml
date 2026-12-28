@@ -32,7 +32,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           # This job runs a full Maven build with third-party dependencies. It holds no
           # deployment token, that belongs to the deploy job alone. Under egress-policy: audit
@@ -156,7 +156,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           # The GitHub API for the token, Git for the website, and the artifact service with its
           # storage for the results. The benchmark job explains the storage hosts and what to do
