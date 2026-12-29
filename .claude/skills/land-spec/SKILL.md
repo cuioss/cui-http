@@ -10,7 +10,7 @@ allowed-tools: Bash, Read, Edit, Write, Agent, Skill, AskUserQuestion
 
 Implement one staged spec until it has landed. For a capable model working in one session. The call names the spec and
 the effort: `/land-spec <spec> effort=<level>`. `<spec>` is the path of the spec file. These are outcomes and gates; the
-way there is yours. `CLAUDE.md` and `agents.md` apply. Do not load `/plan-marshall` or the runbook lane skill; the
+way there is yours. `AGENTS.md` and `CLAUDE.md` apply. Do not load `/plan-marshall` or the runbook lane skill; the
 runbook-lane scripts named below are tools, not a workflow to follow.
 
 Started by the user only. The spec is `plans/PLAN-NN-<slug>.md` of an orchestrator epic: objective, numbered
@@ -19,7 +19,7 @@ deliverables with `Skills:` and `Persona:` lines, "Done when", claim labels and 
 ## Run on your own
 
 Work until the pull request is merged and the landing message is filed. Do not ask for confirmation, not before
-merging either: a `/land-spec` run merges as plan-marshall work does (`CLAUDE.md`, _Git Workflow_, Scope), not
+merging either: a `/land-spec` run merges as plan-marshall work does (`AGENTS.md`, _Git Workflow_, Scope), not
 under the ad-hoc approval of its step 7. An approval the
 spec records counts; do not ask for it again. Decide what you can, and put each such decision in the landing.
 
@@ -50,7 +50,7 @@ of this: `resolve` and the cleanup of _After the merge_ run in the main checkout
 answered `spec_outside_orchestrator`). The call that removes the worktree can end with an error about its directory
 although every step succeeded, and the command after it is then not run: read the output and issue that command again.
 
-- CI and pull requests: `plan-marshall:tools-integration-ci:ci`, not the `gh` commands `CLAUDE.md` shows (same merge
+- CI and pull requests: `plan-marshall:tools-integration-ci:ci`, not the `gh` commands `AGENTS.md` shows (same merge
   queue). Bodies: `ci pr prepare-body` (`--for create|edit`) / `prepare-comment` (`--for reply|thread-reply`) with
   `--plan-id NO_PLAN --slot <body_slot>`, write the file it returns, then the consuming verb with the same flags. The
   consuming verb removes the file. An update of the body starts from the body `ci pr view` returns right before you
@@ -80,17 +80,8 @@ although every step succeeded, and the command after it is then not run: read th
    only change is a version or a citation second). Count again before you add anything to an open pull request, and
    count what it draws in, as an index or the documents that link to a file you delete; when that passes the limit,
    leave it to a follow-up and name it under Residue. Leave the first part room: the fixes of a review add files, and a
-   first part at 100 files has reached 108 after one review and needed a second split. A split runs like this:
-   - Do the whole work on the first branch. Then one commit returns the files of the second part to the state of
-     `main`; keep their list and their diff in the progress directory.
-   - Cut along commits, one per deliverable, and not along files when the parts share classes: parts cut by file did not
-     compile on their own. Compile the first part with its tests before the push.
-   - Before the first push, search the first part for what only the second one brings: links to its new files and its
-     rows in a register or a traceability table. Two such leftovers have cost a commit of their own.
-   - The first pull request passes every gate and merges. Its body says which "Done when" waits for the second.
-   - The second part is a new branch from `origin/main` in the same worktree, with the same body slot: apply the kept
-     diff, pass every gate, merge.
-   - The landing is filed once, after the last part. _After the merge_ prunes every branch of the plan.
+   first part at 100 files has reached 108 after one review and needed a second split. A split runs as
+   `.claude/skills/land-spec/references/split.md` says.
 2. `plan-marshall:runbook-lane:runbook_lane executor-skew`. `skew` means the executor is behind the lane. When
    `executor_version` and `lane_version` differ in their last number only, by at most 10, continue and name both
    versions in the landing (owner's decision of 2026-12-22). A larger distance, or a difference in another number:
@@ -112,82 +103,12 @@ although every step succeeded, and the command after it is then not run: read th
 ## Builds
 
 `plan-marshall:build-maven:maven run --command-args "<goals>" --project-dir <worktree>`, with a Bash timeout of 600000.
+Read `.claude/skills/land-spec/references/builds.md` before your first build: routing, timeouts, waiting on a queued
+build, the tests of one module and reading a result.
 
-- Before the first build, record both:
-  `plan-marshall:build-server-client:build_server preflight --project-path <worktree>` (`ready|disabled|down`) and
-  `plan-marshall:runbook-lane:runbook_lane build-routing --worktree <worktree>`.
-- Pass no `--execution-mode`: the default sends the build to the build server when it is `ready`, else runs it
-  in-process. Only if `build-routing` answers `in_process`, pass `--execution-mode in_process`.
-- Pass no `--timeout` but where this section names one. The build then runs under the bound the project has learned for
-  that command (the measured duration with a margin, kept for all worktrees in the run configuration of the main
-  checkout), which fits the long `verify -Ppre-commit` as well as a short one. An explicit `--timeout` replaces the
-  learned bound, also with a lower one: the one number `resolve` gives is below the duration of `verify -Ppre-commit`
-  and ends it as `timeout`.
-- `running` or `queued` with a `job_id` is the normal answer for a build longer than 300 s, not a failure: the call is a
-  bounded wait. Re-attach with `plan-marshall:build-server-client:build_server wait --job-id <id> --bound 540`, again
-  until `job_status` is terminal. Never background a routed build and never start it a second time.
-- Keep the line `job_id` in what you print of a build call. A filter (`grep`, `tail`) that drops it leaves a queued
-  build you can neither wait for nor start a second time. One run lost the id that way; it is then the newest file in
-  `~/.plan-marshall/marshalld/journal/` whose content names the worktree.
-- A terminal `timeout` means the build ran past its bound. That happens for a command the project has not measured (the
-  default is 300 s), for a measured one the plan has made longer, as a new module does, and for any command while other
-  builds load the machine, as a second session does: the bound comes from a measured duration, which a loaded machine
-  exceeds. Run it once more with an explicit higher `--timeout`; the end of the log says whether a test had failed by
-  then: a failed test is a failure to fix before the retry, never one a green retry passes over. Never blindly retry a
-  `killed` one.
-- One wait per Bash call: a build, a `build_server wait`, a `ci checks wait` or a `wait-for-queue-settle` is the only
-  waiting command of its call. Two of them in one call run past the Bash timeout of 600000, and the call goes to the
-  background.
-- Every full build can wait in the queue behind builds of other sessions: ten of them waited up to 15 minutes each in
-  one run, over an hour together. So make each one count: collect the fixes you already know of into one commit before
-  you submit it, and use the tests of one module (below) in between. The client has no verb to cancel a build, queued or
-  running. Do not edit the worktree while one runs: its result would belong to no commit, and the gate's rewrites would
-  mix with your edits. Reading, and a reviewing agent that edits nothing, can go on beside it.
-- The build server orders every build of the machine, of all repositories, routed or in process: agree no order of
-  builds by message, and watch neither processes nor the free memory. Before a long build, and before you wait for one,
-  read `plan-marshall:build-server-client:build_server queue`. It lists every build with its `state`, `waiting_reason`
-  and `waiting_on`, its `eta` and its expected and latest end (`expected_end_at`, `latest_end_at`); `no_parallel_state`
-  says whether a build that runs alone runs or goes next. The answer of a build call, of `submit` and of a `wait` that
-  returns `running` or `queued` holds the same fields for your own build. `n/a` means that nothing is known, never zero.
-  A build started outside `maven run`, by hand or by a script, takes no part in that order: start every build through
-  it. Never stop a build you did not start.
-- Pass `--no-parallel` to `maven run` for every native-image build: it then starts only when no other build runs, and no
-  other build starts while it runs, over all repositories and both routes. Parallel heavy builds have exhausted the
-  memory of the machine, and the kernel then killed one. While it waits it holds no slot, and the wait does not count
-  against `--timeout`; in process it waits at most 30 minutes and then reports `run_alone_wait_expired`. Its result
-  reads `no_parallel: true` when the flag applied. In process, run such a build as a background command of Bash, since
-  its wait and its build pass the Bash timeout of 600000; a routed one returns within its bound.
-- When `queue` lists builds that run beside yours, give `"verify -Ppre-commit"` `--timeout 1800` at once: the learned
-  bound comes from a quieter machine and has ended such a build as `timeout` with no test failed, at 597 s, which cost
-  the whole build once more.
-- `timeout_source: floor` in a result says that the measured duration was short and the least bound applied, 300 s for
-  Maven: a `verify -Ppre-commit` measured at 80 s ended there at a load of 58. An in-process retry with a bound above
-  540 runs as a background command of Bash, because the Bash timeout of 600000 ends it in the foreground; a routed build
-  is never backgrounded.
-- A run of the tests of one module takes a `--timeout` from the start too:
-  `"test -pl <module> -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=<pattern>" --timeout 900`. Without `-am` the
-  modules below come from `~/.m2`, stale or missing, and the build does not compile; with it, the surefire flag lets
-  their tests pass without a match. `-Dtest` applies to every module of the reactor: name the classes of this module by
-  its package (`<package as path>/**/*Test`), not by a bare class name a module below may match too. The flag also lets
-  the module itself pass without a match: read the test count at the end of the log, and a run that ran no test of the
-  module tested nothing. The command is not measured, so the default bound of 300 s ends it as `timeout`. In-process,
-  the Bash timeout of 600000 ends it first: give it `--timeout 540` there. Before a commit, name the module's whole base
-  package, not only the package you work on: tests that check the whole module, as of assertion messages, builders or
-  test doubles, can lie in another package, and tests green in their own package have failed there, which cost three
-  more runs. When a green log shows no count, read it in `<module>/target/surefire-reports/`. Several patterns are
-  separated by commas; a list separated otherwise ran no test.
-- The exit code of a build call is no result. A call whose output goes through a filter (`| grep …`) ends with the exit
-  code of the filter, and the note of the harness on a background command then reads "exit code 0" for a build that was
-  killed or that Maven ended with `BUILD FAILURE`: both were seen in one run. The result is `status`, or `job_status`
-  for a routed build, and the lines `BUILD SUCCESS` and `Tests run:` at the end of the log.
-- Read `status` in process or `job_status` for a routed build, `errors` and `log_file`, of every result. The answer of
-  `build_server wait` holds no test count: it is at the end of the log `log_file` names. There, `status: success` says
-  only that the wait worked: the result of the build is `job_status`. Wait for a build by its job id and take the log
-  from its own answer, not the newest log of the directory: while a build is queued, that one belongs to the build
-  before it, and was taken for the result twice.
-- Indent a wrapped line of Java as the gate does, 8 columns from the start of its statement and no deeper. The two lines
-  it moved in one run stood deeper: the `:` of a wrapped conditional, and a chained call inside an argument. Each cost a
-  commit of its own and a gate run whose result belonged to the commit before.
+- The exit code of a build call is no result: read `status`, or `job_status` for a routed build.
+- Never background a routed build and never start it a second time.
+- Never stop a build or a process you did not start.
 
 ## Rules
 
@@ -260,9 +181,9 @@ although every step succeeded, and the command after it is then not run: read th
 
 1. Build with `"verify -Ppre-commit"` (the canonical `quality-gate` of `resolve` is the same command). It can exit 0 and
    still rewrite files, hundreds of them unrelated to the branch: run `git status --porcelain`, attribute the dirty
-   tree, revert the churn and keep the rewrite only for files the branch authored (`CLAUDE.md`, _Build Commands_: the
-   gate auto-fixes license headers and applies every configured OpenRewrite recipe). Fix every OpenRewrite marker as
-   `agents.md`, _Before Committing_ says; a marker is never committed. Run the gate again until it leaves the tree as it
+   tree, revert the churn and keep the rewrite only for files the branch authored (`AGENTS.md`, _Before committing_:
+   the gate updates license headers and applies every configured OpenRewrite recipe). Fix every OpenRewrite marker as
+   `AGENTS.md`, _Before committing_ says; a marker is never committed. Run the gate again until it leaves the tree as it
    is. When that last green run rewrote nothing and you commit the tree it left, it stands for the full verify of
    `CLAUDE.md`, _Build Commands_: the profile adds the license headers, OpenRewrite and a Javadoc check to `verify` and skips no test, so it
    compiled and tested that tree. When the tree you commit is not the one it left, as after a reverted churn, build it
@@ -284,7 +205,8 @@ although every step succeeded, and the command after it is then not run: read th
      build in a later call: a call that fetched, counted and built in one chain started a build of 11 minutes on a head
      already behind.
 2. Have one fresh agent, with `plan-marshall:persona-code-reviewer` loaded, check the diff against every "Done when" and
-   against the Sonar rules gate 5 lists as shown by no local build. When the change adds state that is kept from one
+   against the rules of
+   `.claude/skills/land-spec/references/sonar-rules.md` that no local build shows. When the change adds state that is kept from one
    call to the next, ask it also for every place that state is dropped or rebuilt, and for what each leaves behind when
    a call ends early. It reports and does not edit. Fix what holds.
    - Run this review before the first full build of gate 1, on a commit whose module tests are green: its findings
@@ -417,69 +339,8 @@ although every step succeeded, and the command after it is then not run: read th
      (`new_duplicated_lines_density`, above 3 % of the new lines): the same opening lines added to several classes fail
      it in a small pull request. Give them one method.
    - Sonar can report a rule on a line the pull request did not change, in any file it touches, and it counts a
-     renamed line as new code. So look before you push, not after:
-     - An unused `catch` parameter, try-with-resources variable, pattern variable or lambda parameter is `java:S7467`
-       or `java:S1481` and is fixed with the unnamed variable `_` (the owner's decision of 2026-12-21 for API Sheriff,
-       applied here as well; no question needed). The fix has follow-on rules: an unnamed resource is declared with `var` (`java:S7466`; a method
-       reference then takes its type from a cast), and an unnamed record component names no type (`java:S7475`). Fix
-       all of them in the touched files before the first push.
-     - Each `catch` clause renamed this way is a new line to cover. Predict the condition locally: build with
-       `"verify -Pcoverage"` and compare the changed lines of the main sources with the report
-       `target/site/jacoco/jacoco.xml` of each module.
-     - A file you touch later, a test file for the coverage included, brings its own findings into the pull request.
-     - So does a fix: hold the lines you write for a review or a Sonar finding against the list below as well. Two new
-       findings, one of them of the type bug, came from such fixes and turned the quality gate red.
-     - No local build shows these:
-       - `java:S5778`, a lambda of `assertThrows` with more than one call that can throw: build the arguments before
-         the lambda, so that it holds the one call.
-       - `java:S3776`, cognitive complexity, and `java:S1141`, a `try` within a `try`: give the part a method of its
-         own.
-       - `java:S107`, more than seven parameters: give those that belong together a record.
-       - `java:S1845`, two members whose names differ in case only, such as a constant `ID` beside a component `id`.
-       - `java:S2583`, of the type bug, a null check on a value whose type says it is never null: read a value that
-         comes from outside the module through a function typed `@Nullable`.
-       - `java:S8491`, a Javadoc comment with no declaration below it, which a method or a constant inserted between a
-         comment and its declaration leaves.
-       - `java:S1192`, a string literal repeated in one file: give it a constant.
-       - `java:S4144`, two methods with the same body, also two parameterized tests that differ in their values only:
-         make them one test, or give each the shape its case needs.
-       - `java:S9068`, `@Singleton` on a bean or a producer: use `@ApplicationScoped`, or, where the type takes no
-         client proxy (a record, a final class) or must exist at start, keep `@Singleton` and give the reason in a `//`
-         comment on the line above the annotation.
-       - `java:S5738`, a use of an API that is deprecated for removal, as `io.quarkus.arc.DefaultBean` is: move to its
-         replacement.
-       - `java:S5998`, of the type bug, a regular expression that repeats a group: check the form with a character class
-         and plain string tests.
-       - `java:S6916`, an `if` inside a `case` of a `switch`: a guard (`case … when`), or the conditions without a
-         `switch`.
-       - `java:S1130`, a `throws` clause for an exception the method cannot throw, as `throws Exception` on a test:
-         remove it.
-       - `java:S2637`, of the type bug, a `@Nullable` value that reaches a non-null type, also through `Optional.map`
-         over a nullable accessor or an accessor read twice: read it once into a local variable and branch on that.
-       - `java:S4449`, a value that can be null passed to a parameter that is not `@Nullable`: check the value before,
-         or declare `@Nullable` where null is meant.
-       - `java:S6213`, a lambda parameter or local variable named `record` or another restricted identifier: rename it.
-       - `java:S1871`, two branches of an `if` or a `switch` with the same body: join their conditions.
-       - `java:S6126`, a concatenated string of several lines: write a text block.
-       - `java:S6885`, `Math.max` around `Math.min`: use `Math.clamp`. Its first parameter is a `long`, so an `int`
-         subtraction passed there is `java:S2184`, of the type bug: cast one operand,
-         `Math.clamp((long) a - b, low, high)`.
-       - `java:S135`, more than one `break` or `continue` in a loop: give the body a method of its own that answers
-         whether to go on.
-       - `java:S3457`, a `\n` in a format string: where the text needs `\n` on every platform, join the lines
-         (`String.join("\n", …)`) instead of formatting them.
-       - `java:S8786`, a regular expression that backtracks, such as `\s*(.*)`, where both parts match the same
-         characters: drop the first and strip the group in code.
-       - `java:S1117`, a local variable with the name of a field: rename the variable.
-       - `java:S127`, a loop counter changed in the body of its `for`: use a `while` loop.
-       - `java:S1643`, a string put together with `+=` in a loop: use a `StringBuilder` or a joining collector.
-       - `java:S2677`, a `read` whose result is not used: use the result.
-       - `java:S2692`, `indexOf(…) > 0`, which leaves out a match at the start: compare with `>= 0` or `== -1`, or say
-         with another method that the start is meant to be left out.
-       - `java:S6218`, of the type bug, a record with an array component: give it a list, or `equals`, `hashCode` and
-         `toString` of its own.
-       - `java:S3077`, of the type bug, a `volatile` field of a type that is no primitive: keep the object in an
-         `AtomicReference`, or do without the field.
+     renamed line as new code. So look before you push, not after: before the first push, and before you push a
+     fix, check against `.claude/skills/land-spec/references/sonar-rules.md`.
 6. If `origin/main` moved in a path outside `.plan/orchestrator/`, or the pull request reports a conflict, merge it into
    the branch and pass gates 1 and 3 to 5 again. A move confined to the orchestrator ledger needs no merge: it brings no
    source, and the merge queue builds the merge. Before you enqueue, check the release hold: nothing may merge to `main`
@@ -565,5 +426,5 @@ sonar_open_new_issues=<the open count of the Gate 5 read at the final head>
 3. Validate it: `plan-marshall:plan-orchestrator:orchestrator inbox landing-check --slug <slug> --message <name>`.
    The check counts `unknown` as missing: only `total_tokens` may be reported (the user reads the usage before and
    after the run). A `surface_delta` of `unmeasured` in its answer is no missing key.
-4. Last, tell the user what the run taught that would improve this runbook, `CLAUDE.md` or `agents.md`: each point with
+4. Last, tell the user what the run taught that would improve this runbook, `AGENTS.md` or `CLAUDE.md`: each point with
    what it cost. Apply it only when the user asks, on a `chore/` branch.

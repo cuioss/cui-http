@@ -6,7 +6,7 @@
 // adr-metadata
 // summary: Documentation that describes a set of code artifacts names the package that holds them and points at the tree, rather than enumerating the members in prose.
 // tags: documentation, drift, maintenance
-// affects: doc/http-security/specification/testing.adoc, doc/http-security/specification/compliance-traceability.adoc, doc/test-framework-structure.adoc, CLAUDE.md
+// affects: doc/http-security/specification/testing.adoc, doc/http-security/specification/compliance-traceability.adoc, doc/test-framework-structure.adoc, AGENTS.md
 // supersedes:
 // end-adr-metadata
 
@@ -112,4 +112,4 @@ decision removes the duplication instead, which is why it needs no ongoing machi
 * `doc/http-security/specification/testing.adoc` — package-level test-framework map
 * `doc/http-security/specification/compliance-traceability.adoc` — count-free coverage summary
 * `doc/test-framework-structure.adoc` — package-level navigation map
-* `CLAUDE.md` — architecture section describing packages rather than enumerating classes
+* `AGENTS.md` — test sections naming packages rather than enumerating classes

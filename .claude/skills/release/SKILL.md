@@ -132,7 +132,7 @@ If using a scheduled/loop wait, poll roughly every couple of minutes up to ~8 mi
 - If a check fails, read the failing run's log (`gh run view <id> --log-failed`), fix the
   cause on the branch, push, and re-wait. **Never** merge a red PR.
 - If a review bot or a human leaves comments (`gh pr view <pr#> --comments`), address
-  them on the branch per the repo's PR-comment protocol in `CLAUDE.md`: reply to and resolve
+  them on the branch per the repo's PR-comment protocol in `AGENTS.md`: reply to and resolve
   every comment; ask the user when uncertain.
 - Re-run Step 7 after any push.
 
